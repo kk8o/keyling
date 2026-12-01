@@ -49,6 +49,9 @@ stick deploy
 
 ## 双槽与自动回滚
 
+![接收更新：进度 62%，写入内核 B](/assets/img/screens/ota.png "接收更新")
+![开机页：按 BOOT 进入恢复](/assets/img/screens/boot.png "开机提示的 2 秒")
+
 内核更新不会覆盖正在运行的版本：
 
 1. 新内核写进另一个槽，写入时校验签名。
@@ -70,6 +73,8 @@ stick deploy
 | 以上都不行 | 按住 BOOT 插 USB 进入下载模式，重新安装 |
 
 ## 恢复固件
+
+![恢复固件主页：恢复模式，等待推送内核](/assets/img/screens/rescue.png "恢复固件的主页")
 
 设备运行恢复固件时：
 

@@ -28,6 +28,9 @@ order: 60
 
 ## 急停
 
+![停止面板：主机急停，键已松开](/assets/img/screens/stopped.png "急停之后的屏幕")
+![提示条：HID 已急停](/assets/img/screens/toast.png "在别的页面时用提示条告知")
+
 **输出中或已解锁时按下 BOOT，就是急停。**
 
 - 按下那一刻生效，不等松开，不判断手势。
@@ -44,6 +47,8 @@ order: 60
 主机也可以发急停：`stick hid-disarm`，或接口 `POST /v1/hid/disarm`。设备处理请求时不等待队列，网络急停任何时候都立即生效，实测长序列中途约 22 毫秒。
 
 ## 看得见的输出
+
+![监视页：左边是电脑正在收到的按键，右边是状态](/assets/img/screens/monitor.png "监视页")
 
 | 标识 | 含义 |
 |---|---|

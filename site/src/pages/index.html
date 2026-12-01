@@ -46,6 +46,24 @@ nav: home
 .use .tags li { padding: 3px 9px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); font: 0.8125rem/1.5 var(--mono); }
 .use .links { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
 
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 32px 24px; margin: 0; padding: 0; list-style: none; }
+.screens figure { margin: 0; }
+.screens img { display: block; width: 100%; max-width: 320px; height: auto; border: 1px solid #232D3F; border-radius: 10px; background: #06080C; box-shadow: 0 12px 28px var(--shadow); }
+.screens figcaption { margin-top: 14px; max-width: 320px; }
+.screens figcaption b { display: block; font-size: 0.9375rem; font-weight: 650; }
+.screens figcaption span { display: block; margin-top: 2px; color: var(--text-2); font-size: 0.875rem; }
+.screens-note { margin: 32px 0 0; color: var(--text-3); font-size: 0.8125rem; }
+
+.demo { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr); gap: 48px; align-items: center; }
+.demo figure { margin: 0; }
+.demo .result img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-l); background: #fff; box-shadow: 0 16px 40px var(--shadow); }
+.demo figcaption { margin-top: 10px; color: var(--text-3); font-size: 0.8125rem; }
+.demo .side h3 { font-size: 1.1875rem; }
+.demo .side p { margin: 12px 0 0; color: var(--text-2); font-size: 0.9375rem; }
+.demo .side .screen-shot { margin-top: 24px; }
+.demo .side .screen-shot img { display: block; width: 100%; max-width: 320px; height: auto; border: 1px solid #232D3F; border-radius: 10px; background: #06080C; }
+.demo .side .more { display: inline-flex; margin-top: 20px; }
+
 .start { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .start > li { padding: 24px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
 .start h3 { display: flex; align-items: center; gap: 12px; font-size: 1.0625rem; margin-bottom: 10px; }
@@ -78,6 +96,7 @@ nav: home
   .hero { padding-block: 48px 56px; }
   .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 48px; }
   .agent { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .demo { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .start { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
@@ -117,8 +136,6 @@ nav: home
         <title id="dev-title">键灵设备示意图</title>
         <desc id="dev-desc">一块带横屏的小型开发板，左端是 USB-A 插头。屏幕显示监视页：四周琥珀色描边，左侧是正在按下的 Ctrl 与 S 键，右侧是循环运行中的宏、第 12 轮第 3 步与进度条。</desc>
         <defs>
-          <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0D1119"/><stop offset="1" stop-color="#06080C"/></linearGradient>
-          <linearGradient id="key" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46B4F2"/><stop offset="1" stop-color="#1B74B4"/></linearGradient>
           <linearGradient id="plug" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--metal)"/><stop offset="1" stop-color="var(--metal-2)"/></linearGradient>
           <clipPath id="scr-clip"><rect x="116" y="56" width="320" height="172" rx="10"/></clipPath>
         </defs>
@@ -131,40 +148,8 @@ nav: home
         <!-- 板身 -->
         <rect x="92" y="36" width="366" height="212" rx="20" fill="var(--board)" stroke="var(--board-2)" stroke-width="1.5"/>
         <rect x="108" y="48" width="336" height="188" rx="14" fill="#05070B"/>
-        <!-- 屏幕 320×172：监视页 -->
-        <g clip-path="url(#scr-clip)">
-          <rect x="116" y="56" width="320" height="172" fill="url(#scr)"/>
-          <g transform="translate(116 56)">
-            <text x="14" y="18" font-size="15" fill="#C3CBD8">填单</text>
-            <!-- 键盘标志、Wi-Fi -->
-            <g fill="none" stroke="#FFB020" stroke-width="1.4" stroke-linecap="round"><rect x="265" y="6.5" width="18" height="11.5" rx="2.5"/><path d="M269 10.5h.01M273 10.5h.01M277 10.5h.01M269.5 14.5h9"/></g>
-            <g fill="none" stroke="#4CC9FF" stroke-width="1.6" stroke-linecap="round"><path d="M292 10.5a9 9 0 0 1 14 0M295 13.6a5 5 0 0 1 8 0"/><circle cx="299" cy="16.6" r="0.9" fill="#4CC9FF"/></g>
-            <!-- 左：电脑正在收到的输入 -->
-            <rect x="12" y="32" width="144" height="128" rx="14" fill="#1A2231" stroke="#2C3850"/>
-            <rect x="24" y="43" width="62" height="62" rx="12" fill="url(#key)" stroke="#8AD8FF"/>
-            <rect x="27" y="46" width="56" height="24" rx="9" fill="#fff" opacity=".16"/>
-            <text x="55" y="86" text-anchor="middle" font-size="34" font-weight="600" fill="#fff">S</text>
-            <rect x="96" y="43" width="50" height="18" rx="9" fill="#4CC9FF"/>
-            <text x="121" y="56.5" text-anchor="middle" font-size="13" font-weight="600" fill="#06121C">Ctrl</text>
-            <g font-size="13" fill="#566178" text-anchor="middle"><text x="121" y="77">Shift</text><text x="121" y="95">Alt</text><text x="121" y="113">Win</text></g>
-            <path d="M24 122h120" stroke="#2C3850"/>
-            <text x="24" y="146" font-size="16" fill="#9AA5B8">^S  Tab  ab</text>
-            <!-- 右：状态 -->
-            <rect x="168" y="33" width="58" height="22" rx="11" fill="#3EE08F"/>
-            <text x="197" y="49.5" text-anchor="middle" font-size="14" font-weight="700" fill="#052414">LOOP</text>
-            <text x="236" y="50" font-size="15" fill="#6B768B">Lua</text>
-            <circle cx="175" cy="80" r="5" fill="#3EE08F"/>
-            <text x="187" y="90" font-size="28" font-weight="600" fill="#F2F5F9">运行中</text>
-            <text x="168" y="119" font-size="17" fill="#F2F5F9">第 12 轮</text>
-            <text x="308" y="119" text-anchor="end" font-size="17" fill="#C3CBD8">3/7</text>
-            <rect x="168" y="129" width="140" height="8" rx="4" fill="#1C2433"/>
-            <rect x="168" y="129" width="56" height="8" rx="4" fill="#3EE08F"/>
-            <text x="168" y="157" font-size="15" fill="#6B768B">40%</text>
-            <text x="308" y="157" text-anchor="end" font-size="15" fill="#6B768B">剩 2 分</text>
-          </g>
-        </g>
-        <!-- 输出中：整屏琥珀色描边 -->
-        <rect x="117.5" y="57.5" width="317" height="169" rx="9" fill="none" stroke="#FFB020" stroke-width="3"/>
+        <!-- 屏幕 320×172：监视页，按真实像素画的界面（site/tools/gen_screens.py） -->
+        <image href="/assets/img/screens/monitor.png" x="116" y="56" width="320" height="172" clip-path="url(#scr-clip)" preserveAspectRatio="none"/>
       </svg>
       <figcaption>
         <ul class="legend">
@@ -247,6 +232,52 @@ nav: home
           <a class="more" href="/docs/cli">命令行<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         </div>
       </article>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="screens" aria-labelledby="scr-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">设备界面</p>
+      <h2 id="scr-h">状态都在这块屏上</h2>
+      <p>1.47 寸，320×172 像素。联没联网、在不在输出、停在哪一步，看一眼就知道。</p>
+    </div>
+    <ul class="screens">
+      <li><figure><img src="/assets/img/screens/home.png" width="320" height="172" alt="主页：时间、日期、设备地址、固件版本与运行时长" loading="lazy" decoding="async"><figcaption><b>主页</b><span>时间、设备地址、固件版本与运行时长。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/provision.png" width="320" height="172" alt="配网页：二维码、热点名、8 位密码与配网页地址" loading="lazy" decoding="async"><figcaption><b>配网</b><span>手机扫码连上设备热点，在网页上选 Wi-Fi。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/pair-agent.png" width="320" height="172" alt="配对请求：来自 Claude Code，显示 4 位数字，单击 BOOT 允许、双击拒绝" loading="lazy" decoding="async"><figcaption><b>配对请求</b><span>核对 4 位数字，单击 BOOT 允许，双击拒绝。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/monitor.png" width="320" height="172" alt="监视页：左侧是电脑正在收到的 Ctrl 与 S 键，右侧是循环运行中的宏与进度，整屏琥珀色描边" loading="lazy" decoding="async"><figcaption><b>监视页</b><span>输出时整屏琥珀色描边，左边是电脑正在收到的按键，右边是进度。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/stopped.png" width="320" height="172" alt="停止面板：已停止，主机急停，键已松开，停在第 12 轮第 3 步" loading="lazy" decoding="async"><figcaption><b>急停之后</b><span>写明谁停的、停在哪一步，键已全部松开。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/ota.png" width="320" height="172" alt="接收更新：进度环 62%，写入内核 B，请勿断电" loading="lazy" decoding="async"><figcaption><b>接收更新</b><span>新内核写进另一个槽，确认之后才生效。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/rescue.png" width="320" height="172" alt="恢复固件主页：状态栏标着恢复模式，等待推送内核" loading="lazy" decoding="async"><figcaption><b>恢复固件</b><span>内核起不来时落到这里，仍然联网，等待重装。</span></figcaption></figure></li>
+      <li><figure><img src="/assets/img/screens/boot.png" width="320" height="172" alt="开机页：键灵标志，按 BOOT 进入恢复，内核 0.1.0" loading="lazy" decoding="async"><figcaption><b>开机</b><span>头 2 秒内按 BOOT，直接进恢复固件。</span></figcaption></figure></li>
+    </ul>
+    <p class="screens-note">界面按 320×172 实际像素绘制，与固件用同一套设计值；图中的设备编号与地址是示例。</p>
+  </div>
+</section>
+
+<section class="section" id="demo" aria-labelledby="demo-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">实际效果</p>
+      <h2 id="demo-h">271 步，画一只骑自行车的鹈鹕</h2>
+      <p>仓库自带的示例宏「画图测试」。电脑上没有装任何软件，画和字都是设备经 USB 输出的。</p>
+    </div>
+    <div class="demo">
+      <figure class="result">
+        <img src="/assets/img/demo-pelican.png" width="1152" height="648" alt="画图窗口里的结果：线条画的鹈鹕骑着自行车，下方打了一行中英文" loading="lazy" decoding="async">
+        <figcaption>宏运行结束后的画图窗口（真机运行）。</figcaption>
+      </figure>
+      <div class="side">
+        <h3>鼠标画线，键盘打字</h3>
+        <p>宏先打开画图，用鼠标一笔一笔画出轮廓，再用键盘打一行字。每一步在约定的时刻发出，单击 BOOT 开始，再按一下随时停。</p>
+        <figure class="screen-shot">
+          <img src="/assets/img/screens/real-macro-running.png" width="320" height="172" alt="宏运行时的设备屏幕：单次模式，运行中，第 12 步，进度 40%" loading="lazy" decoding="async">
+          <figcaption>运行时的设备屏幕（真机截屏）。</figcaption>
+        </figure>
+        <a class="more" href="/docs/macros">宏的写法<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </div>
     </div>
   </div>
 </section>

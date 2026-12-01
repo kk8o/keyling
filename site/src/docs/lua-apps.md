@@ -161,6 +161,9 @@ Agent 用同名的 MCP 工具做同样的事：`stick_push`、`stick_try`、`sti
 
 ## 示例应用
 
+![时钟应用的应用区](/assets/img/screens/real-app-clock.png "clock：数码管时钟（真机截屏，应用区 320×148）")
+![hello 应用的应用区](/assets/img/screens/real-app-hello.png "hello：计数与进度条（真机截屏）")
+
 仓库的 [apps/](https://github.com/kk8o/keyling/tree/main/apps) 目录里有三个应用：
 
 | 应用 | 内容 |

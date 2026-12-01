@@ -22,6 +22,10 @@ http://stick-xxxxxx.local/
 
 ## 配对
 
+![配对请求：来自浏览器，显示 4 位数字](/assets/img/screens/pair.png "浏览器发起的配对请求")
+![配对请求：来自 Claude Code](/assets/img/screens/pair-agent.png "Agent 发起的配对请求")
+![已配对的提示条](/assets/img/screens/paired.png "允许之后")
+
 没配对的浏览器只能看状态。改宏、调接口、改设置都要先配对。
 
 1. 点右上角「配对」。页面显示一个 4 位数字。

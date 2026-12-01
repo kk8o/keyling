@@ -34,6 +34,26 @@ const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quo
 const stripTags = (s) => unesc(s.replace(/<[^>]*>/g, ''));
 const posix = (p) => p.split(path.sep).join('/');
 
+// PNG 的像素尺寸（IHDR），给 <img> 写 width / height，图没到之前页面不跳
+function pngSize(file) {
+  try {
+    const b = fs.readFileSync(file);
+    return b.readUInt32BE(12) === 0x49484452 ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
+  } catch { return null; }
+}
+
+// 文档里的截图。/assets/img/screens/ 下是设备屏幕的 2 倍图（最近邻放大），按一半尺寸显示，高分屏下像素仍然清楚
+function shotFigure({ href, title, text }, notes) {
+  const screen = href.startsWith('/assets/img/screens/');
+  const size = href.startsWith('/assets/') ? pngSize(path.join(SRC, href.slice(1))) : null;
+  if (!size) notes.push(`图片「${href}」读不到尺寸（不在 src/assets/ 下，或不是 PNG）`);
+  if (!text) notes.push(`图片「${href}」没有替代文字`);
+  const k = screen ? 2 : 1;
+  const dim = size ? ` width="${size.w / k}" height="${size.h / k}"` : '';
+  return `<figure class="shot${screen ? ' screen' : ''}"><img src="${esc(href)}" alt="${esc(text)}"${dim} loading="lazy" decoding="async">` +
+    `${title ? `<figcaption>${esc(title)}</figcaption>` : ''}</figure>`;
+}
+
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
@@ -159,6 +179,13 @@ function renderMarkdown(md, file) {
       },
       code({ text, lang }) {
         return codeBlock(text, lang);
+      },
+      // 一段里只有图（可以几张）：排成一行截图，图的 title 当图注
+      paragraph({ tokens }) {
+        const imgs = tokens.filter((t) => t.type === 'image');
+        const others = tokens.filter((t) => t.type !== 'image' && t.type !== 'br' && !(t.type === 'text' && !t.text.trim()));
+        if (!imgs.length || others.length) return `<p>${this.parser.parseInline(tokens)}</p>\n`;
+        return `<div class="shots">${imgs.map((t) => shotFigure(t, notes)).join('')}</div>\n`;
       },
       blockquote({ tokens }) {
         const body = this.parser.parse(tokens);

@@ -23,6 +23,10 @@ order: 20
 
 ## 屏幕
 
+![主页：时间、日期、设备地址、固件版本](/assets/img/screens/home.png "主页")
+![监视页：正在输出的按键与进度，整屏琥珀色描边](/assets/img/screens/monitor.png "监视页：输出中")
+![停止面板：已停止，键已松开](/assets/img/screens/stopped.png "停止面板")
+
 默认横屏 320×172。顶部 24 像素是状态栏，下面 320×148 是应用区。
 
 | 画面 | 什么时候出现 |

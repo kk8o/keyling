@@ -379,6 +379,14 @@ html:not(.js) .toc-toggle svg { display: none; }
 .prose blockquote { margin: 1.25em 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--line-2); color: var(--text-2); }
 .prose blockquote p:last-child { margin: 0; }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+/* 截图：一段里只放图时排成一行。.screen 是设备屏幕（320×172 的 2 倍图，按一半显示） */
+.shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 20px; margin: 1.5em 0; }
+.shot { margin: 0; max-width: 100%; }
+.shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-m); background: #06080C; }
+.shot.screen img { border-color: #232D3F; border-radius: 10px; box-shadow: 0 8px 20px var(--shadow); }
+.shot:not(.screen) img { background: #fff; }
+.shot figcaption { margin-top: 8px; color: var(--text-3); font-size: 0.8125rem; line-height: 1.5; }
+.shot.screen figcaption { max-width: 320px; }
 .prose .doc-group { margin: 1.6em 0 0.6em; color: var(--text-3); font-size: 0.8125rem; font-weight: 650; letter-spacing: 0.06em; }
 .doc-list { list-style: none; margin: 0 0 1em !important; padding: 0 !important; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .doc-list li { margin: 0; }

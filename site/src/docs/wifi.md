@@ -13,6 +13,9 @@ order: 30
 
 ## 配网流程
 
+![配网页：二维码、热点名、密码与地址](/assets/img/screens/provision.png "配网：扫码或手动连上热点")
+![配网页底行提示按住 5 秒退出](/assets/img/screens/provision-exit.png "底行与「按住 5 秒退出」轮换显示")
+
 设备在两种情况下打开配网热点：
 
 - 没有记住任何网络，或 60 秒内一个都连不上。
