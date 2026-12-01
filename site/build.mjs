@@ -45,13 +45,16 @@ function pngSize(file) {
 // 文档里的截图。/assets/img/screens/ 下是设备屏幕的 2 倍图（最近邻放大），按一半尺寸显示，高分屏下像素仍然清楚
 function shotFigure({ href, title, text }, notes) {
   const screen = href.startsWith('/assets/img/screens/');
+  const web = href.startsWith('/assets/img/web/');   // 设备网页的截图：1440×900 的视口按 1.5 倍出的图（site/tools/web_shots.mjs）
   const size = href.startsWith('/assets/') ? pngSize(path.join(SRC, href.slice(1))) : null;
   if (!size) notes.push(`图片「${href}」读不到尺寸（不在 src/assets/ 下，或不是 PNG）`);
   if (!text) notes.push(`图片「${href}」没有替代文字`);
-  const k = screen ? 2 : 1;
+  const k = screen ? 2 : web ? 1.5 : 1;
   const dim = size ? ` width="${size.w / k}" height="${size.h / k}"` : '';
-  return `<figure class="shot${screen ? ' screen' : ''}"><img src="${esc(href)}" alt="${esc(text)}"${dim} loading="lazy" decoding="async">` +
-    `${title ? `<figcaption>${esc(title)}</figcaption>` : ''}</figure>`;
+  const img = `<img src="${esc(href)}" alt="${esc(text)}"${dim} loading="lazy" decoding="async">`;
+  const cap = title ? `<figcaption>${esc(title)}</figcaption>` : '';
+  if (web) return `<figure class="shot web"><a href="${esc(href)}" title="看原图">${img}</a>${cap}</figure>`;
+  return `<figure class="shot${screen ? ' screen' : ''}">${img}${cap}</figure>`;
 }
 
 function walk(dir, out = []) {

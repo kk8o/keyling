@@ -16,6 +16,8 @@ order: 100
 
 ## 最快的办法
 
+![设备网页首页的「接入 Agent」卡片](/assets/img/web/home.png "首页的「接入 Agent」卡片：复制这段话发给 Agent")
+
 1. 浏览器打开设备网页首页，见 [设备网页](/docs/device-web)。
 2. 在「接入 Agent」卡片里点「复制」，把提示语发给 Agent。
 3. Agent 读取 `http://<设备地址>/llms.txt`，自己安装工具并请求配对。

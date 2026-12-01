@@ -387,6 +387,14 @@ html:not(.js) .toc-toggle svg { display: none; }
 .shot:not(.screen) img { background: #fff; }
 .shot figcaption { margin-top: 8px; color: var(--text-3); font-size: 0.8125rem; line-height: 1.5; }
 .shot.screen figcaption { max-width: 320px; }
+/* 设备网页的截图：套一个窗口边框，点开看原图 */
+.shot.web { width: 100%; }
+.shot.web a { display: block; overflow: hidden; border: 1px solid #232D3F; border-radius: var(--r-m); background: #0A0E15; box-shadow: 0 8px 24px var(--shadow); }
+.shot.web a::before { content: ""; display: block; height: 26px; border-bottom: 1px solid #1C2433; background:
+  radial-gradient(circle at 16px 50%, #2A3447 0 4.5px, transparent 5px),
+  radial-gradient(circle at 32px 50%, #2A3447 0 4.5px, transparent 5px),
+  radial-gradient(circle at 48px 50%, #2A3447 0 4.5px, transparent 5px), #0E131C; }
+.shot.web img { width: 100%; border: 0; border-radius: 0; background: #0A0E15; }
 .prose .doc-group { margin: 1.6em 0 0.6em; color: var(--text-3); font-size: 0.8125rem; font-weight: 650; letter-spacing: 0.06em; }
 .doc-list { list-style: none; margin: 0 0 1em !important; padding: 0 !important; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .doc-list li { margin: 0; }

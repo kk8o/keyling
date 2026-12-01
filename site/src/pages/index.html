@@ -54,6 +54,23 @@ nav: home
 .screens figcaption span { display: block; margin-top: 2px; color: var(--text-2); font-size: 0.875rem; }
 .screens-note { margin: 32px 0 0; color: var(--text-3); font-size: 0.8125rem; }
 
+.webshots .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.webshots:not(.js) .tabs { display: none; }
+.webshots [role="tab"] { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font: 550 0.875rem/1.3 var(--sans); cursor: pointer; }
+.webshots [role="tab"]:hover { color: var(--text); }
+.webshots [role="tab"][aria-selected="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.win { overflow: hidden; border: 1px solid #232D3F; border-radius: 14px; background: #0A0E15; box-shadow: 0 24px 60px var(--shadow); }
+.win-bar { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-bottom: 1px solid #1C2433; background: #0E131C; }
+.win-bar i { width: 11px; height: 11px; border-radius: 50%; background: #2A3447; }
+.win-bar span { margin-left: 12px; padding: 3px 14px; border-radius: 999px; background: #151B27; color: #8A95A8; font: 0.75rem/1.5 var(--mono); }
+.win figure { margin: 0; }
+.win figure + figure { border-top: 1px solid #1C2433; }
+.win a { display: block; }
+.win img { display: block; width: 100%; height: auto; }
+.win figcaption { padding: 14px 18px; border-top: 1px solid #1C2433; background: #0E131C; color: #9AA5B8; font-size: 0.9375rem; }
+.win figcaption b { margin-right: 0.6em; color: #F2F5F9; font-weight: 650; }
+.webshots-note { margin: 20px 0 0; color: var(--text-3); font-size: 0.8125rem; }
+
 .demo { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr); gap: 48px; align-items: center; }
 .demo figure { margin: 0; }
 .demo .result img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-l); background: #fff; box-shadow: 0 16px 40px var(--shadow); }
@@ -236,7 +253,80 @@ nav: home
   </div>
 </section>
 
-<section class="section band" id="screens" aria-labelledby="scr-h">
+<section class="section band" id="web" aria-labelledby="web-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">设备网页</p>
+      <h2 id="web-h">浏览器打开设备地址，就能管它</h2>
+      <p>网页存在设备上，不用联网，电脑上不装软件。配对之后可以编辑宏、调试接口、改设置。</p>
+    </div>
+    <div class="webshots" data-tabs>
+      <div class="tabs" role="tablist" aria-label="设备网页的各页">
+        <button type="button" role="tab" id="wt-edit" aria-controls="wp-edit" aria-selected="true">积木编辑器</button>
+        <button type="button" role="tab" id="wt-macros" aria-controls="wp-macros" aria-selected="false">宏</button>
+        <button type="button" role="tab" id="wt-home" aria-controls="wp-home" aria-selected="false">首页</button>
+        <button type="button" role="tab" id="wt-api" aria-controls="wp-api" aria-selected="false">接口</button>
+        <button type="button" role="tab" id="wt-settings" aria-controls="wp-settings" aria-selected="false">设置</button>
+        <button type="button" role="tab" id="wt-guide" aria-controls="wp-guide" aria-selected="false">说明</button>
+      </div>
+      <div class="win">
+        <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>http://192.168.1.50</span></div>
+        <figure role="tabpanel" id="wp-edit" aria-labelledby="wt-edit">
+          <a href="/assets/img/web/edit.png" title="看原图"><img src="/assets/img/web/edit.png" width="1440" height="900" alt="积木编辑器：左边是一列积木，右边是模式、步数、录制与试运行" loading="lazy" decoding="async"></a>
+          <figcaption><b>积木编辑器</b>竖排积木：按键、打字、等待、鼠标、重复。可以直接录键，随时试运行。</figcaption>
+        </figure>
+        <figure role="tabpanel" id="wp-macros" aria-labelledby="wt-macros">
+          <a href="/assets/img/web/macros.png" title="看原图"><img src="/assets/img/web/macros.png" width="1440" height="900" alt="宏列表：设备上四个宏、TF 卡上一个，当前宏带 BOOT 标记" loading="lazy" decoding="async"></a>
+          <figcaption><b>宏</b>设备与 TF 卡上的宏。设为当前的那个由 BOOT 运行。</figcaption>
+        </figure>
+        <figure role="tabpanel" id="wp-home" aria-labelledby="wt-home">
+          <a href="/assets/img/web/home.png" title="看原图"><img src="/assets/img/web/home.png" width="1440" height="900" alt="首页：设备地址与 Wi-Fi、当前宏、接入 Agent 的提示语" loading="lazy" decoding="async"></a>
+          <figcaption><b>首页</b>设备状态、当前宏，以及一段可以直接复制给 Agent 的接入提示。</figcaption>
+        </figure>
+        <figure role="tabpanel" id="wp-api" aria-labelledby="wt-api">
+          <a href="/assets/img/web/api.png" title="看原图"><img src="/assets/img/web/api.png" width="1440" height="900" alt="接口页：左边是接口列表，右边是 /v1/info 的返回" loading="lazy" decoding="async"></a>
+          <figcaption><b>接口</b>全部接口的说明，可以在线发请求、看返回。</figcaption>
+        </figure>
+        <figure role="tabpanel" id="wp-settings" aria-labelledby="wt-settings">
+          <a href="/assets/img/web/settings.png" title="看原图"><img src="/assets/img/web/settings.png" width="1440" height="900" alt="设置页：Wi-Fi、宏播放器、配对、时间与时区、设备与固件" loading="lazy" decoding="async"></a>
+          <figcaption><b>设置</b>记住的 Wi-Fi、宏播放器开机启动、配对、时区与固件信息。</figcaption>
+        </figure>
+        <figure role="tabpanel" id="wp-guide" aria-labelledby="wt-guide">
+          <a href="/assets/img/web/guide.png" title="看原图"><img src="/assets/img/web/guide.png" width="1440" height="900" alt="说明页：这是什么、BOOT 键的手势表、宏、安全须知" loading="lazy" decoding="async"></a>
+          <figcaption><b>说明</b>BOOT 手势、宏的规则与安全须知，随设备带着。</figcaption>
+        </figure>
+      </div>
+      <p class="webshots-note">按 1440×900 的桌面窗口截图，点图看原图。图里的设备编号、地址与 Wi-Fi 名是示例。</p>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var root = document.querySelector('[data-tabs]');
+    if (!root) return;
+    var tabs = [].slice.call(root.querySelectorAll('[role="tab"]'));
+    function show(t, focus) {
+      tabs.forEach(function (x) {
+        var on = x === t;
+        x.setAttribute('aria-selected', on ? 'true' : 'false');
+        x.tabIndex = on ? 0 : -1;
+        document.getElementById(x.getAttribute('aria-controls')).hidden = !on;
+      });
+      if (focus) t.focus();
+    }
+    tabs.forEach(function (t, i) {
+      t.addEventListener('click', function () { show(t); });
+      t.addEventListener('keydown', function (e) {
+        var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (d) { e.preventDefault(); show(tabs[(i + d + tabs.length) % tabs.length], true); }
+      });
+    });
+    root.classList.add('js');
+    show(tabs[0]);
+  })();
+  </script>
+</section>
+
+<section class="section" id="screens" aria-labelledby="scr-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">设备界面</p>
@@ -257,7 +347,7 @@ nav: home
   </div>
 </section>
 
-<section class="section" id="demo" aria-labelledby="demo-h">
+<section class="section band" id="demo" aria-labelledby="demo-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">实际效果</p>
@@ -282,7 +372,7 @@ nav: home
   </div>
 </section>
 
-<section class="section band" id="features" aria-labelledby="feat-h">
+<section class="section" id="features" aria-labelledby="feat-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">特性</p>
@@ -334,7 +424,7 @@ nav: home
   </div>
 </section>
 
-<section class="section" id="start" aria-labelledby="start-h">
+<section class="section band" id="start" aria-labelledby="start-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">三步上手</p>
@@ -362,7 +452,7 @@ nav: home
   </div>
 </section>
 
-<section class="section band" id="agent" aria-labelledby="agent-h">
+<section class="section" id="agent" aria-labelledby="agent-h">
   <div class="wrap agent">
     <div>
       <p class="eyebrow">交给 Agent</p>
@@ -400,7 +490,7 @@ stick_hid_disarm  {}
   </div>
 </section>
 
-<section class="section" id="specs" aria-labelledby="spec-h">
+<section class="section band" id="specs" aria-labelledby="spec-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">规格</p>
@@ -427,7 +517,7 @@ stick_hid_disarm  {}
   </div>
 </section>
 
-<section class="section band" id="open" aria-labelledby="open-h">
+<section class="section" id="open" aria-labelledby="open-h">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">开源与边界</p>

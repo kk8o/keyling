@@ -53,14 +53,20 @@ http://stick-xxxxxx.local/
 
 ### 首页
 
+![设备网页首页：设备地址与 Wi-Fi、当前宏、接入 Agent 的提示语](/assets/img/web/home.png "首页")
+
 - 设备卡显示设备地址、主机名 `stick-xxxxxx.local`、运行时长、固件版本与构建号。
 - 「当前宏」是单击 BOOT 时运行的那个宏。宏播放器没在运行时，这里标「BOOT 未生效」，并给出「启动」与「开机自动启动」按钮。
 
 ### 宏
 
+![宏列表：设备与 TF 卡两组，当前宏带 BOOT 标记](/assets/img/web/macros.png "宏")
+
 宏的编辑与运行见 [宏](/docs/macros)。
 
 ### 接口
+
+![接口页：接口列表与 /v1/info 的返回](/assets/img/web/api.png "接口：在线调试")
 
 - 按分组列出全部接口：设备、Wi-Fi、配对、HID 键盘鼠标、应用与宏、存储区文件、TF 卡、屏幕、更新与引导、调试与演练。
 - 选中一个接口，填参数与请求体，在线发送。签名在浏览器里完成。
@@ -69,6 +75,8 @@ http://stick-xxxxxx.local/
 协议说明见 [HTTP 接口](/docs/http-api)。
 
 ### 设置
+
+![设置页：Wi-Fi、宏播放器、配对、时区、设备与固件](/assets/img/web/settings.png "设置")
 
 | 项 | 能做什么 |
 |---|---|
