@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=6.1"
+  joltwallet/littlefs:
+    version: "^1.23.3"
+    require: private
+  espressif/cjson:
+    version: "^1.7.18"
+    require: public

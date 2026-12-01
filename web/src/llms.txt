@@ -1,0 +1,91 @@
+# 键灵 Keyling
+
+> 一块 Wi-Fi 可编程键盘（ESP32-S3，USB 接到用户电脑上当键盘 + 鼠标）。两种用法：设备上跑宏（BOOT 键启动），或由 Agent 实时控制。你正在读的这个文件由设备自己提供，下文的 <设备地址> 就是你取这个文件用的地址（如 192.168.1.20）。
+
+## 先读这些规矩
+
+- 按键会打进用户电脑**当前在前台的窗口**。发任何按键前，先问用户、确认前台窗口是对的。
+- 设备上的 BOOT 键：输出中按下 = 急停（立即松开所有键）。告诉用户这一点。
+- 只用标准 87 键（到 F12）；中文要经输入法，键盘设备不能直接打中文。用户电脑的拼音输入法在中文模式时，英文也会被吞，打字前请用户切到英文。
+- 不要清 Wi-Fi（不带名字的 wifi-forget 会让设备离线，你自己恢复不了）。
+
+## 1. 装工具（推荐）
+
+设备自己提供主机工具安装包：命令行 `stick` 和 MCP 服务 `stick-mcp`，版本和设备固件配套。需要先有 uv（https://docs.astral.sh/uv/）。
+
+1. 配对并记住设备。命令会显示 4 位数字，请用户在设备屏幕上看到同样的数字时**单击 BOOT** 允许（30 秒内）：
+
+       uvx --from http://<设备地址>/{{wheel}} stick --url http://<设备地址> pair --wifi --name "Claude Code"
+
+   密钥存在 `~/.esp-stick/secrets/devices.json`，之后不用再带。
+2. 试一下：
+
+       uvx --from http://<设备地址>/{{wheel}} stick --url http://<设备地址> info
+
+3. 接成 MCP（Claude Code）：
+
+       claude mcp add stick -e STICK_URL=http://<设备地址> -- uvx --from http://<设备地址>/{{wheel}} stick-mcp
+
+   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
+
+命令行帮助：`stick --help`；每个命令 `stick <命令> --help`。
+
+## 2. 宏
+
+宏是一份 JSON，存在设备上，单击 BOOT 运行当前宏（双击换下一个）。格式：
+
+    {"v": 1, "name": "示例", "mode": "once", "steps": [
+      {"key": "ctrl+s", "label": "保存"}, {"type": "hello"}, {"wait": 500},
+      {"repeat": 3, "steps": [{"key": "tab"}]},
+      {"moveto": [50, 50]}, {"click": "left"},
+      {"moveto": [10, 10]}, {"press": "left"}, {"moveto": [30, 20]}, {"release": "left"}]}
+
+- `mode`：`once` 单击跑一遍；`loop` 单击开始、再单击停止。
+- 步骤：`key`（组合键，`+` 连接，修饰键 ctrl / shift / alt / gui）、`down` / `up`（按住 / 松开一个键）、`type`（只限英文与符号）、`wait`（毫秒，或 [最小, 最大] 随机）、`move`（相对像素）、`moveto`（主屏百分比 0–100）、`click`（`n` 次数）、`press` / `release`（鼠标键按住 / 松开，拖动画线用）、`scroll`、`repeat`（可嵌套 4 层）。每步可带 `label`，设备屏幕显示。
+- 上传：`stick macro put 文件.json`（会先校验），`stick macro select 名字` 设为当前；用户也可以在网页 http://<设备地址>/ 的「宏」页编辑。
+- 宏播放器要在运行，单击 BOOT 才有用：`stick apps` 看；网页「设置」可设开机启动。
+
+## 3. 不装工具：直接用 HTTP
+
+### 配对
+
+1. `POST /v1/pair`，JSON `{"name":"Claude Code"}`（≤ 32 字节，会显示在设备屏幕上）→ `{"ok":true,"id":"..","code":"4821","expires_s":30}`。
+2. 告诉用户：「设备屏幕上会出现 4821，单击 BOOT 允许」。
+3. 每秒 `GET /v1/pair?id=<id>`，直到 `state` 为 `approved`（带 `key`，64 位十六进制，只给这一次）、`denied` 或 `expired`。
+
+### 签名
+
+除 `GET /v1/info`、`GET /v1/nonce`、`/v1/pair` 外都要签名：
+
+- `GET /v1/nonce` → `{"nonce":"..","ttl_s":60}`（每个 nonce 只能用一次；鉴权过的回复头 `X-Stick-Nonce` 会附送下一个）。
+- 头 `X-Stick-Sha256: <请求体的 SHA-256 十六进制，空体也要算>`。
+- 头 `Authorization: Stick <nonce>:<mac>`，`mac = HMAC-SHA256(key, "stick-v1\n<方法>\n<URI，含查询串，原样>\n<nonce>\n<体哈希>")` 的十六进制。
+
+Python：
+
+```python
+import hashlib, hmac, json, urllib.request
+def call(base, key_hex, method, uri, obj=None):
+    body = json.dumps(obj).encode() if obj is not None else b""
+    nonce = json.load(urllib.request.urlopen(base + "/v1/nonce"))["nonce"]
+    sha = hashlib.sha256(body).hexdigest()
+    mac = hmac.new(bytes.fromhex(key_hex), f"stick-v1\n{method}\n{uri}\n{nonce}\n{sha}".encode(), "sha256").hexdigest()
+    req = urllib.request.Request(base + uri, data=body if body else None, method=method, headers={
+        "X-Stick-Sha256": sha, "Authorization": f"Stick {nonce}:{mac}", "Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req))
+```
+
+### 常用接口
+
+| 接口 | 用途 |
+|---|---|
+| `GET /v1/info` | 设备信息（开放） |
+| `POST /v1/hid/arm` `{"seconds":60}` | 解锁 HID 输出（租约，到期自动上锁并松开所有键） |
+| `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | 发键盘鼠标动作 |
+| `POST /v1/hid/disarm` | 急停并上锁 |
+| `GET /v1/monitor` / `POST /v1/monitor` | 设备屏幕监视页的状态 |
+| `GET /v1/fs/list?path=/data/macro`、`GET` / `PUT` / `DELETE /v1/fs?path=..` | 存储区文件；宏是 `/data/macro/<宏名>.json` |
+| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload |
+| `GET /v1/button` | BOOT 键事件（让用户按键确认） |
+
+全部接口与在线调试：网页 http://<设备地址>/#/api 。

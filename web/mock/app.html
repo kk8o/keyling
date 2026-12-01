@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stick-cb1fd4</title>
+<link rel="stylesheet" href="../src/core/tokens.css">
+<link rel="stylesheet" href="../src/core/base.css">
+<style>
+  /* 只给样张的小补丁 */
+  .hero-ip{font:600 30px/1.1 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:.01em;margin:10px 0 4px}
+  .macro-name{font-size:24px;font-weight:700;margin:8px 0 6px}
+  .quick{display:flex;flex-direction:column;gap:8px;padding:16px;color:var(--t1)}
+  .quick .icon{width:22px;height:22px;color:var(--accent)}
+  .quick b{font-size:15px}.quick span{font-size:12px;color:var(--t3)}
+  .steps-mini{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--t2)}
+  .steps-mini b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--surf2);color:var(--accent);font-size:12px;margin-right:6px}
+  .rel{position:relative}
+  .count{font:700 96px/1 system-ui;text-align:center;color:var(--accent);text-shadow:0 0 40px rgba(76,201,255,.4)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></symbol>
+  <symbol id="i-macro" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.5"/><rect x="6" y="11" width="15" height="4" rx="1.5"/><rect x="3" y="17" width="12" height="4" rx="1.5"/></symbol>
+  <symbol id="i-api" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="i-sd" viewBox="0 0 24 24"><path d="M7 3h8l4 4v14H7z"/><path d="M10 3v4M13 3v4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="M11 11l9-9M16 6l3 3"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+</svg>
+<div id="root"></div>
+<script>
+const P = new URLSearchParams(location.search);
+const page = P.get('page') || 'home', state = P.get('state') || '';
+const ic = (n, cls = '') => `<svg class="icon ${cls}"><use href="#i-${n}"/></svg>`;
+const DEV = {id: 'stick-cb1fd4', ip: '192.168.4.31', ver: '0.1.0', build: 'f458215a', up: '3 小时 12 分',
+  ssid: 'MyWiFi', rssi: -48, known: 2, sd: state === 'nocard' ? null : {total: '3.74 GB', used: '210 MB'}, www: '1.0.0'};
+const FS = [
+  {name: '自动填单', mode: 'loop', steps: 7, author: 'blocks', t: '12-01 14:20', cur: true},
+  {name: '每日签到', mode: 'once', steps: 12, author: 'agent', t: '12-01 09:05'},
+  {name: '截图归档', mode: 'once', steps: 5, author: 'blocks', t: '11-30 21:40'},
+  {name: '关机前清理', mode: 'once', steps: 9, author: 'agent', t: '11-29 18:12'},
+];
+const SD = [
+  {name: '长录制 · 表格整理', mode: 'once', steps: 1840, author: 'hand', t: '11-30 16:03'},
+  {name: '自动填单 v2 备份', mode: 'loop', steps: 8, author: 'blocks', t: '11-30 10:11'},
+];
+const running = !['idle', 'unpaired', 'empty', 'nocard'].includes(state);
+const paired = state !== 'unpaired' && state !== 'pair';
+const AUTHOR = {blocks: '积木', agent: 'Agent', hand: '手写'};
+const mode = m => m === 'loop' ? '<span class="pill loop">LOOP</span>' : '<span class="pill once">单次</span>';
+
+function shell(active, body) {
+  const nav = [['home', '首页', 'home'], ['macros', '宏', 'macro'], ['api', '接口', 'api'], ['settings', '设置', 'set'], ['guide', '说明', 'guide']]
+    .map(([k, t, i]) => `<a href="?page=${k}" class="${k === active ? 'on' : ''}">${ic(i)}<span>${t}</span></a>`).join('');
+  return `<div class="top"><div class="brand"><div class="logo"></div>${DEV.id}</div><nav class="nav">${nav}</nav>
+    <div class="right">${paired ? '<span class="dot"></span><span class="dim" style="font-size:13px">已配对</span>'
+      : '<button class="btn sm" onclick="go(\'pair\')">' + ic('key') + '配对</button>'}</div></div><main>${body}</main>`;
+}
+const live = () => running ? `<div class="live">${ic('play', 'ok')}<div class="grow"><div class="row"><b>自动填单</b>${mode('loop')}
+  <span class="dim ell">第 12 轮 · 第 3/7 步 · 保存</span></div><div class="bar" style="margin-top:8px"><i style="width:43%"></i></div></div>
+  <button class="btn sm ghost">${ic('stop')}停止</button></div>` : '';
+
+// ---------------- 首页 ----------------
+function home() {
+  const cur = FS[0];
+  let h = '';
+  if (!paired) h += `<div class="note" style="margin-bottom:14px">${ic('key', 'warn')}<span class="grow">这个浏览器还没配对：能看状态，改宏、调接口要先配对。</span>
+    <button class="btn sm" onclick="go('pair')">配对</button></div>`;
+  h += `<div class="grid g2">
+    <div class="card"><div class="row"><span class="dot"></span><span class="dim">在线</span><span class="grow"></span><span class="tag">内核 ${DEV.ver} · ${DEV.build}</span></div>
+      <div class="hero-ip">${DEV.ip}</div><div class="faint" style="font-size:13px">${DEV.id}.local · 运行 ${DEV.up}</div>
+      <div style="margin-top:12px">
+        <div class="kv"><span class="row">${ic('wifi')}Wi-Fi</span><span>${DEV.ssid} · ${DEV.rssi} dBm · 记住 ${DEV.known} 个</span></div>
+        <div class="kv"><span class="row">${ic('sd')}TF 卡</span><span>${DEV.sd ? DEV.sd.total + ' · 已用 ' + DEV.sd.used : '<span class="faint">没插卡</span>'}</span></div>
+      </div></div>
+    <div class="card ${running ? 'hl' : ''}"><div class="row"><span class="dim">当前宏</span><span class="pill boot">BOOT</span><span class="grow"></span>
+      <button class="link">换一个</button></div>
+      <div class="macro-name">${cur.name}</div>
+      <div class="row">${mode(cur.mode)}<span class="dim" style="font-size:13px">${cur.steps} 步 · ${AUTHOR[cur.author]} · ${cur.t}</span></div>
+      ${running ? `<div style="margin-top:14px"><div class="row" style="font-size:13px"><span class="ok">● 运行中</span><span class="dim grow">第 12 轮 · 第 3/7 步 · 保存</span><span class="faint">43%</span></div>
+        <div class="bar" style="margin-top:6px"><i style="width:43%"></i></div></div>`
+        : `<div class="dim" style="margin-top:14px;font-size:13px">单击 BOOT 开始，再单击停止并复位 · 双击换下一个宏</div>`}
+      <div class="row" style="margin-top:16px"><button class="btn sm ghost">${ic('edit')}编辑</button>
+        ${running ? `<button class="btn sm ghost">${ic('stop')}停止</button>` : `<button class="btn sm ghost">${ic('play')}试运行</button>`}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="row">${ic('bot', 'ok')}<h2>接入 Agent</h2></div>
+    <div class="dim" style="font-size:13px;margin-top:4px">把这句话发给 Claude 等 Agent，它会自己装好工具并请求配对</div>
+    <div class="code has-copy" style="margin-top:12px">我有一个键灵（Keyling）可编程键盘，地址 http://${DEV.ip} 。请先读 http://${DEV.ip}/llms.txt ，按里面的步骤接入它的 MCP；配对时我会按设备上的 BOOT 键。<button class="btn sm ghost copy">${ic('copy')}复制</button></div>
+    <div class="steps-mini"><span><b>1</b>复制这句话</span><span><b>2</b>发给 Agent</span><span><b>3</b>设备屏幕弹出配对时单击 BOOT</span></div></div>
+  <div class="sec">常用</div>
+  <div class="grid g4">
+    <a class="card flat quick" href="?page=macros">${ic('macro')}<b>宏</b><span>设备 4 个 · TF 卡 2 个</span></a>
+    <a class="card flat quick" href="?page=api">${ic('api')}<b>接口与调试</b><span>52 个接口，在线试</span></a>
+    <a class="card flat quick" href="?page=settings">${ic('set')}<b>设置</b><span>Wi-Fi、配对、时区</span></a>
+    <a class="card flat quick" href="?page=guide">${ic('guide')}<b>说明</b><span>BOOT 手势、急停</span></a>
+  </div>`;
+  return h;
+}
+
+// ---------------- 宏 ----------------
+function itemHtml(m, where, i) {
+  const run = running && m.cur;
+  const menu = state === 'menu' && where === 'fs' && i === 1;
+  return `<div class="item ${m.cur ? 'cur' : ''}">
+    <div class="grow"><div class="row"><b class="ell">${m.name}</b>${mode(m.mode)}${m.cur ? '<span class="pill boot">BOOT</span>' : ''}</div>
+      <div class="meta">${m.steps.toLocaleString()} 步 · ${AUTHOR[m.author]} · ${m.t}${run ? ' · <span class="ok">运行中 3/7</span>' : ''}</div></div>
+    <button class="btn sm ghost">${ic('edit')}<span class="hide-sm">编辑</span></button>
+    ${m.cur ? '' : `<button class="btn sm ghost" ${where === 'sd' ? 'disabled title="当前宏要在设备上"' : ''}>设为当前</button>`}
+    <span class="rel"><button class="btn sm ghost icon-only">${ic('more')}</button>${menu ? `<div class="menu">
+      <button>${ic('play')}试运行</button><button>${ic('copy')}复制一份</button><button>${ic('sd')}移到 TF 卡</button>
+      <button>${ic('import')}导出 JSON</button><hr><button class="err">删除</button></div>` : ''}</span></div>`;
+}
+function macros() {
+  let h = `<div class="row"><h1>宏</h1><span class="grow"></span><button class="btn sm ghost">${ic('import')}导入</button><button class="btn sm">${ic('plus')}新建</button></div>`;
+  if (running) h += `<div style="margin-top:16px">${live()}</div>`;
+  if (state === 'empty') {
+    return h + `<div class="sec">设备 <span class="n">0</span></div><div class="list"><div class="empty">还没有宏。<br>点「新建」用积木写一个，或者让 Agent 写好传上来。</div></div>`;
+  }
+  h += `<div class="sec">${ic('macro')}设备 <span class="n">${FS.length}</span><span class="right faint">单击 BOOT 运行当前宏 · 双击换下一个</span></div>
+    <div class="list">${FS.map((m, i) => itemHtml(m, 'fs', i)).join('')}</div>`;
+  h += `<div class="sec">${ic('sd')}TF 卡 <span class="n">${DEV.sd ? SD.length : ''}</span><span class="right faint">${DEV.sd ? '长录制、备份放这里' : ''}</span></div>`;
+  h += DEV.sd ? `<div class="list">${SD.map((m, i) => itemHtml(m, 'sd', i)).join('')}</div>`
+    : `<div class="list"><div class="empty">${ic('sd')} 没插 TF 卡。设备上的宏不受影响。</div></div>`;
+  h += `<div class="faint" style="font-size:12px;margin-top:14px">设备上还能放约 400 个宏 · 当前宏必须在设备上，卡被拔掉 BOOT 照样能用</div>`;
+  return h;
+}
+
+// ---------------- 弹层 ----------------
+function overlay() {
+  if (state === 'pair') return `<div class="scrim"><div class="card sheet"><div class="row">${ic('key')}<h2>配对这个浏览器</h2></div>
+    <p class="dim" style="font-size:14px">设备屏幕上会弹出同样的数字，看一眼一致就<b style="color:var(--t1)">单击 BOOT</b> 允许；双击拒绝。</p>
+    <div class="big-num">4821</div><div class="bar" style="margin:16px 0 6px"><i style="width:70%"></i></div>
+    <div class="row faint" style="font-size:12px"><span class="grow">等待确认…</span><span>还剩 21 秒</span></div>
+    <button class="btn ghost" style="width:100%;margin-top:16px">取消</button></div></div>`;
+  if (state === 'trial') return `<div class="scrim"><div class="card sheet" style="text-align:center"><div class="dim">试运行「每日签到」</div>
+    <div class="count" style="margin:14px 0">3</div><b>现在切到要操作的窗口</b>
+    <p class="dim" style="font-size:13px">倒数结束后开始按键；按 BOOT 或 Esc 立即停止。<br>按键会打进当前在前台的窗口，包括这个浏览器。</p>
+    <button class="btn ghost" style="width:100%;margin-top:8px">取消</button></div></div>`;
+  if (state === 'conflict') return `<div class="scrim"><div class="card sheet"><div class="row">${ic('bot', 'warn')}<h2>「自动填单」已被修改</h2></div>
+    <p class="dim" style="font-size:14px">你打开之后，Agent 在 14:32 保存过一版（第 4 版，你改的是第 3 版）。</p>
+    <div class="stack" style="gap:8px;margin-top:14px"><button class="btn">载入 Agent 的版本</button>
+    <button class="btn ghost">另存为「自动填单 副本」</button><button class="btn danger">覆盖 Agent 的版本</button></div></div></div>`;
+  return '';
+}
+function go(s) { location.search = `?page=${page}&state=${s}`; }
+
+document.getElementById('root').innerHTML = shell(page, page === 'macros' ? macros() : page === 'home' ? home()
+  : `<div class="list"><div class="empty">这一页下一轮出样张</div></div>`) + overlay();
+</script>
+</body>
+</html>

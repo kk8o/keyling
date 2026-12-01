@@ -1,0 +1,810 @@
+"""MCP 服务（stdio）：工具与 stick 命令一一对应（stick_ 前缀），调同一批 ops 函数，返回同样的 dict。
+
+入口 stick-mcp；项目根 .mcp.json 注册。设备参数 device / url / key 都可省，语义同命令行 -d / --url / --key；
+也可用环境变量 STICK_DEVICE、STICK_URL、STICK_KEY 给默认值（如指向假设备）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Annotated, Any, Literal, Optional
+
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import Field
+
+from . import builds, devices, discover, ops
+from .client import StickError
+from .paths import ROOT
+
+INSTRUCTIONS = """esp-stick（ESP32-S3 小屏设备）的开发工具：构建与经 Wi-Fi 更新固件、日志、截屏、崩溃转储、Lua 应用、USB HID。
+结果是 JSON：看 ok，失败看 error（与设备协议的错误代码一致）。设备参数 device / url / key 只配对了一台时都可省。
+改应用：stick_push 传目录并启动（带回启动结果、日志、事件），再 stick_events / stick_logs / stick_snap 看效果；试一小段代码用 stick_try。
+改固件：stick_deploy（构建 → 上传 → 等重启 → 健康检查 → 确认；失败自动回滚并带回日志），失败再 stick_crash decode=true；上线后 stick_selftest 体检硬件层（会按 F13–F24、动光标）。
+HID：先 stick_hid_arm（租约，到期设备停下松手）再 stick_hid_send，收尾用 stick_hid_release（只松开）或 stick_hid_disarm（急停上锁）；会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
+精确节奏的长序列用 stick_hid_play 下发时间线；大宏先 stick_sd_put 放上 TF 卡，再 stick_sd_play 让设备边读边发；拟人模型不在这里（esp-stick-sdk）。
+宏 JSON（web/spec/macro.schema.json）给设备上的宏播放器（应用 macro）播：stick_macro_put 上传、stick_macro_select 设为当前（人单击 BOOT 就跑）、stick_macro_run 跑（会按键）；网页工具 stick_www_build → stick_www_push；新电脑经 Wi-Fi 配对 stick_pair wifi=true（人按 BOOT 允许）。
+协议见 docs/interfaces.md，Lua API 见 docs/lua.md。"""
+
+mcp = MCPServer("stick", instructions=INSTRUCTIONS)
+
+Device = Annotated[Optional[str], Field(description="设备编号（或唯一前缀 / 后缀）；只配对了一台时省略")]
+Url = Annotated[Optional[str], Field(description="设备地址如 http://192.168.1.20，跳过 mDNS 查找；通常省略")]
+Key = Annotated[Optional[str], Field(description="密钥（64 位十六进制）；省略时用 secrets/devices.json 里的")]
+Tag = Annotated[Optional[str], Field(description="批次标签（1–32 个 [A-Za-z0-9_.:-]），只用于在 stick_hid 的 batch 里对照")]
+
+RO = ToolAnnotations(read_only_hint=True, destructive_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
+DANGER = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+FOLLOW_MAX = 60.0
+
+
+def _connect(device: Optional[str], url: Optional[str], key: Optional[str]):
+    env = os.environ.get
+    return ops.make_connect(device or env("STICK_DEVICE") or None, url or env("STICK_URL") or None,
+                            key or env("STICK_KEY") or None)
+
+
+def _client(device, url, key):
+    return _connect(device, url, key)()
+
+
+def _abs(p: str) -> Path:
+    q = Path(p)
+    return q if q.is_absolute() else ROOT / q
+
+
+def _result(r: Any, image: bool = True) -> CallToolResult:
+    """dict → JSON 文本；ok 为 false 时标 is_error；带 snap 路径的附上图片。"""
+    content: list = [TextContent(text=json.dumps(r, ensure_ascii=False))]
+    if image and isinstance(r, dict) and r.get("snap") and _abs(r["snap"]).is_file():
+        content.append(Image(path=_abs(r["snap"])).to_image_content())
+    return CallToolResult(content=content, is_error=isinstance(r, dict) and r.get("ok") is False)
+
+
+def _do(f, image: bool = True) -> CallToolResult:
+    try:
+        return _result(f(), image)
+    except StickError as e:
+        return _result(e.to_dict(), image=False)
+
+
+def _until(seconds: float) -> float:
+    return time.time() + min(max(seconds, 0.3), FOLLOW_MAX)
+
+
+# ==== 构建与固件 ====
+@mcp.tool(annotations=WRITE)
+def stick_keygen() -> CallToolResult:
+    """生成固件签名密钥 secrets/signing_key.pem（RSA-3072），第一次构建前跑一次。已有就拒绝（key_exists），不覆盖：
+    设备只认签它的那把钥，换钥后只能 USB 重刷恢复固件。密钥不进 git，提醒用户另存备份。"""
+    return _do(lambda: builds.keygen())
+
+
+@mcp.tool(annotations=WRITE)
+def stick_build(target: Annotated[Literal["kernel", "rescue"], Field(description="kernel 内核 / rescue 恢复固件")]
+                = "kernel") -> CallToolResult:
+    """构建固件并归档到 out/builds/，报大小与分区剩余。只构建不上传；要上设备用 stick_deploy。耗时一两分钟。"""
+    return _do(lambda: builds.build(target))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_release(kernel: Annotated[Optional[str], Field(description="归档里的内核构建号或前缀；省略用最近一次构建")] = None,
+                  rescue: Annotated[Optional[str], Field(description="归档里的恢复固件构建号或前缀；省略用最近一次构建")] = None,
+                  build: Annotated[bool, Field(description="先各构建一次再打包")] = False,
+                  storage: Annotated[bool, Field(description="带存储区镜像（网页、完整字库、应用、示例宏）")] = True,
+                  channel: Annotated[Literal["beta", "stable"], Field(description="写进 release.json")] = "beta",
+                  verified: Annotated[bool, Field(description="这组构建已在真机上经网页刷机验证过")] = False,
+                  out: Annotated[Optional[str], Field(description="输出目录，默认 out/release/firmware")] = None
+                  ) -> CallToolResult:
+    """打发布包（docs/web-flash.md）：把归档的恢复固件与内核连同引导程序、分区表、otadata、存储区镜像，
+    打成浏览器可刷的一组文件与 ESP Web Tools 的 manifest，给官网在线安装页用。只在本机生成文件，不碰设备、不上传。
+    要求两个固件是同一把密钥签的；发出去的固件只接受这把密钥签的 Wi-Fi 更新，所以只用官方密钥打包。
+    存储区镜像要先 stick_www_build，并且 out/fonts/cjk.ttf 在。"""
+    from . import release
+    return _do(lambda: release.make(kernel=kernel, rescue=rescue, out=out, storage=storage, channel=channel,
+                                    verified=verified, build=build))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_deploy(target: Annotated[Literal["kernel", "rescue"],
+                                   Field(description="kernel（默认）；rescue 会重写恢复固件，见说明")] = "kernel",
+                 no_build: Annotated[bool, Field(description="不构建，用最近一次构建")] = False,
+                 image: Annotated[Optional[str], Field(description="直接上传这个镜像文件")] = None,
+                 confirm: Annotated[bool, Field(description="健康就确认；false 时 60 秒后设备自动回滚")] = True,
+                 timeout: Annotated[float, Field(description="等重启的秒数")] = 40,
+                 settle: Annotated[float, Field(description="上线后等几秒再做健康检查")] = 3.0,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """改完固件后用：构建 → 经 Wi-Fi 上传 → 等重启 → 核对构建号 → 健康检查 → 确认。
+    失败时 error 为 rolled_back（新版本没起来）或 unhealthy（主动回滚），附日志；再用 stick_crash decode=true 看崩溃。
+    target=rescue 危险：内核把新恢复固件写进 factory 分区，还会清掉另一个内核槽里的回退版本；恢复固件坏了只能 USB 救砖。"""
+    return _do(lambda: ops.deploy(_connect(device, url, key), target=target, image=image, build=not no_build,
+                                  confirm=confirm, timeout=timeout, settle=settle))
+
+
+@mcp.tool(annotations=RO)
+def stick_ls(timeout: Annotated[float, Field(description="mDNS 搜索秒数")] = 2.0) -> CallToolResult:
+    """列出设备：mDNS 找到的与已配对的（编号、模式、版本、构建号、IP、是否在线）。"""
+    def run():
+        found = {d["id"]: dict(d, online=True) for d in discover.browse(timeout)}
+        for dev_id, e in devices.load()["devices"].items():
+            d = found.setdefault(dev_id, {"id": dev_id, "ip": e.get("last_ip"), "online": False})
+            d["paired"] = True
+        return {"ok": True, "devices": sorted(found.values(), key=lambda d: d["id"])}
+    return _do(run)
+
+
+@mcp.tool(annotations=RO)
+def stick_info(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备信息：模式（kernel / rescue）、版本与构建号、IP、内存、OTA 槽、崩溃转储摘要、hid、apps 与 sd（TF 卡）段。"""
+    return _do(lambda: _client(device, url, key).info())
+
+
+@mcp.tool(annotations=RO)
+def stick_status(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """状态总线快照：当前状态（active，如 WIFI_UP、FAULT、HID_ARMED）与最近事件（recent）。"""
+    return _do(lambda: _client(device, url, key).status())
+
+
+@mcp.tool(annotations=RO)
+def stick_logs(since: Annotated[Optional[int], Field(description="从这个序号读起；省略 = 最后 200 行")] = None,
+               max: Annotated[Optional[int], Field(description="最多几行，上限 500")] = None,
+               follow_seconds: Annotated[float, Field(description="大于 0 时跟踪这么多秒再返回（≤ 60）")] = 0,
+               boots: Annotated[bool, Field(description="列 TF 卡黑匣子里各次开机的日志（n、build、reason、size、"
+                                                        "ended = 结束方式）")] = False,
+               boot: Annotated[Optional[int], Field(description="取某次开机的黑匣子日志：> 0 按编号 n；0 = 这次；"
+                                                                "-1 = 上一次，依此类推")] = None,
+               tail: Annotated[Optional[int], Field(description="配 boot：只取最后几行", ge=1)] = None,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备日志。回复的 next 是下次的 since；boot 变了说明重启过。follow_seconds 用来看一段时间内的新日志。
+    实时日志只有这次开机的；重启、断电、崩溃之前的看 TF 卡黑匣子：先 boots=true 列各次开机，ended 是那次怎么结束的
+    （running 运行中、panic 崩溃、poweron 断电、sw 软件重启、*wdt 看门狗、brownout 欠压、null 未知），
+    再 boot=-1（上一次）或 boot=<n> 取日志，配 tail 只看最后几行。超过 512 KB 的存到 out/logs/（saved），
+    lines 只放最后 200 行（truncated）。没卡时 boots 为空并带 note。崩溃现场另看 stick_crash。"""
+    def run():
+        if boots or boot is not None:
+            if follow_seconds > 0 or since is not None or max is not None:
+                raise StickError("bad_args", "boots / boot 不能和 since、max、follow_seconds 一起用")
+            if boots and boot is not None:
+                raise StickError("bad_args", "boots 与 boot 只能给一个")
+            if boots and tail is not None:
+                raise StickError("bad_args", "tail 要和 boot 一起用")
+            c = _client(device, url, key)
+            return ops.log_boots(c) if boots else ops.log_boot(c, boot, tail=tail)
+        if tail is not None:
+            raise StickError("bad_args", "tail 要和 boot 一起用（实时日志用 max）")
+        c = _client(device, url, key)
+        if follow_seconds <= 0:
+            return c.logs(since=since, max_lines=max)
+        lines = list(ops.follow_logs(c, since=since, until=_until(follow_seconds)))
+        seqs = [x["seq"] for x in lines if x.get("seq") is not None]
+        return {"ok": True, "lines": lines, "next": seqs[-1] + 1 if seqs else since}
+    return _do(run)
+
+
+@mcp.tool(annotations=RO)
+def stick_snap(path: Annotated[Optional[str], Field(description="PNG 存哪；默认 out/snap/")] = None,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """截屏：返回 PNG 图片（屏幕原样 320×172，含顶部 24 像素状态栏，应用区 320×148），并存到本地。"""
+    def run():
+        r = ops.snap(_client(device, url, key), path)
+        r["note"] = f"{r['width']}×{r['height']}，含状态栏；已存 {r['path']}"
+        return r
+    try:
+        r = run()
+    except StickError as e:
+        return _result(e.to_dict(), image=False)
+    return CallToolResult(content=[Image(path=_abs(r["path"])).to_image_content(),
+                                   TextContent(text=json.dumps(r, ensure_ascii=False))])
+
+
+@mcp.tool(annotations=WRITE)
+def stick_crash(decode: Annotated[bool, Field(description="用归档里对应构建的 ELF 解码出回溯")] = False,
+                elf: Annotated[Optional[str], Field(description="指定 ELF 文件")] = None,
+                delete: Annotated[bool, Field(description="取完清掉设备上的转储")] = False,
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """取崩溃转储存 out/crash/；decode=true 解码出任务、PC 与回溯。没有转储时 present=false。"""
+    return _do(lambda: ops.crash(_client(device, url, key), decode=decode, elf=elf, delete=delete))
+
+
+def _simple(method: str):
+    def run(device, url, key):
+        r = getattr(_client(device, url, key), method)()
+        r.setdefault("ok", True)
+        return r
+    return run
+
+
+@mcp.tool(annotations=WRITE)
+def stick_identify(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """让设备屏幕与灯珠提示 5 秒，用来认出是哪一台。"""
+    return _do(lambda: _simple("identify")(device, url, key))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_reboot(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """重启设备（回复后 0.5 秒）。待确认的内核重启等于回滚。"""
+    return _do(lambda: _simple("reboot")(device, url, key))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_rollback(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """切到另一个有效内核槽并重启：当前版本被放弃。没有可回的版本时 error=no_fallback。"""
+    return _do(lambda: _simple("rollback")(device, url, key))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_confirm(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """确认待确认的内核（stick_deploy confirm=false 之后手动确认用）。不在待确认时 error=not_pending。"""
+    return _do(lambda: _simple("confirm")(device, url, key))
+
+
+@mcp.tool(annotations=RO)
+def stick_wifi(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备记住的 Wi-Fi 网络（最多 max 个，最近连上的在前；last_ok 上次连上的 Unix 时间，channel 信道），
+    current 是正连着的。不含密码。设备开机先直连最近那个，连不上再扫描、换记住的别的网络，都不行才进配网。"""
+    return _do(lambda: _client(device, url, key).wifi_list())
+
+
+@mcp.tool(annotations=DANGER)
+def stick_wifi_forget(ssid: Annotated[Optional[str], Field(
+                          description="只忘记这一个网络（连着的先连着，掉线后不再回来）；省略 = 全部清掉并进配网")] = None,
+                      device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：忘记 Wi-Fi 网络。不带 ssid 时清掉全部并进配网：之后设备离线，要有人用手机连设备热点重新配网，
+    Agent 无法自己恢复。带 ssid 只删那一个；没记住它 error=not_found。"""
+    def run():
+        r = _client(device, url, key).wifi_forget(ssid)
+        r.setdefault("ok", True)
+        return r
+    return _do(run)
+
+
+@mcp.tool(annotations=WRITE)
+def stick_boot(target: Annotated[Literal["rescue", "kernel", "kernel_a", "kernel_b"],
+                                 Field(description="切到哪个固件")],
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """切固件并重启。rescue = 恢复固件（有 USB 串口、没有应用与 HID）；kernel = 有效的内核。"""
+    return _do(lambda: _client(device, url, key).boot(target))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_pair(port: Annotated[Optional[str], Field(description="串口，如 COM3；省略自动找（USB 串口配对用）")] = None,
+               wifi: Annotated[bool, Field(description="经 Wi-Fi 配对：设备屏幕弹 4 位数字，要人单击 BOOT 允许")] = False,
+               name: Annotated[Optional[str], Field(description="wifi 时显示在设备屏幕上的请求方名字（≤ 32 字节），"
+                                                              "默认 本机名 · stick")] = None,
+               device: Device = None, url: Url = None) -> CallToolResult:
+    """配对，密钥存进 secrets/devices.json。默认经 USB 串口给设备写新密钥（设备要在恢复固件或 USB 模式 serial 下插着 USB；
+    换密钥后旧密钥失效）。wifi=true 经 Wi-Fi：POST /v1/pair 后设备屏幕弹「配对请求」与 4 位数字（结果里的 code），
+    要人在 30 秒内单击 BOOT 允许（双击拒绝）；先告诉用户去看设备屏幕再调用，这个调用会一直等到允许、拒绝或过期。
+    设备用 device / url 指定，都省略时 mDNS 只找到一台就用它。拒绝 error=denied，过期 expired，已有请求在等 busy，
+    旧固件 unsupported。拿到的是设备现有的那把密钥（不换密钥）。"""
+    def run():
+        if not wifi:
+            if name is not None or device or url:
+                raise StickError("bad_args", "name / device / url 只和 wifi=true 一起用")
+            return ops.pair(port)
+        if port:
+            raise StickError("bad_args", "port 是 USB 串口配对用的，不和 wifi 一起用")
+        from . import webops
+
+        return webops.pair_wifi(webops.find_url(device or os.environ.get("STICK_DEVICE") or None,
+                                                url or os.environ.get("STICK_URL") or None), name)
+    return _do(run)
+
+
+@mcp.tool(annotations=DANGER)
+def stick_usb_flash(port: Annotated[Optional[str], Field(description="串口，如 COM3；省略自动找")] = None,
+                    build: Annotated[bool, Field(description="先构建恢复固件")] = False,
+                    pair: Annotated[bool, Field(description="烧完自动配对")] = True) -> CallToolResult:
+    """危险：USB 首刷，重写引导程序、分区表与恢复固件，并换新密钥。只在第一次装机或救砖时用；平时一律用 stick_deploy。"""
+    return _do(lambda: ops.usb_flash(port, do_pair=pair, build=build))
+
+
+# ==== HID ====
+@mcp.tool(annotations=RO)
+def stick_hid(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """HID 状态：USB 模式、电脑是否枚举（mounted）、是否解锁与租约剩余秒数、队列、已发数、键盘灯、最近一次急停
+    （stopped.why：boot / host / lease）；新固件另有 held（按着的键用途码、鼠标键位、多媒体码）与 batch（正在执行的批次）。"""
+    return _do(lambda: ops.hid_state(_client(device, url, key)))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_hid_arm(seconds: Annotated[int, Field(description="解锁时长 1–600 秒", ge=1, le=600)] = 60,
+                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """解锁网络来源的 HID 输出（stick_hid_send 之前必须），也用来续期：剩余时间改为 seconds。租约到期设备清队列、
+    松开全部并上锁；按设备 BOOT 键急停。"""
+    return _do(lambda: ops.hid_arm(_client(device, url, key), seconds))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_hid_disarm(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """急停：清队列、松开所有键与鼠标键、上锁。发完 HID 后用来收尾。"""
+    return _do(lambda: ops.hid_disarm(_client(device, url, key)))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_hid_send(actions: Annotated[list[dict[str, Any]], Field(
+                       description='动作列表，每个对象只用一种写法：{"tap":"S","mods":["ctrl"]}、{"down":"A"}、'
+                                   '{"up":"all"}、{"text":"hi\\n"}、{"move":[dx,dy]}、{"click":"left"}、'
+                                   '{"wheel":-3}、{"media":"volume_up"}、{"wait":100}；详见 docs/interfaces.md 第 8 节')],
+                   wait: Annotated[bool, Field(description="等执行完再返回（主机按规划时长等，再查 done_seq）")] = False,
+                   tag: Tag = None,
+                   extended: Annotated[bool, Field(description="放开 F13–F24、NUMLOCK（标准 87 键以外，自检与演练用）")]
+                   = False,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """经设备向插着的电脑发键盘、鼠标、多媒体输入（要先 stick_hid_arm）。会真的在那台电脑上打字、点击、移动鼠标，
+    只在用户要求时用。键默认只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）。
+    没解锁 error=hid_locked；写法不对或键不在 87 键里 bad_action（整批不发）；电脑没枚举 not_mounted。"""
+    return _do(lambda: ops.hid_send(_client(device, url, key), actions, wait=wait, tag=tag, extended=extended))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_hid_release(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """松开所有键、鼠标键与多媒体键（发一条 RELEASE_ALL 时间线记录，排在队列已有项之后），不上锁。
+    要先 stick_hid_arm（没解锁 hid_locked）；要立即停下并清队列用 stick_hid_disarm。旧固件 unsupported。"""
+    return _do(lambda: ops.hid_release_all(_client(device, url, key)))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_hid_check(settle: Annotated[float, Field(description="发完等几秒再核对")] = 0.8,
+                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """HID 回环自检（只在 Windows、设备插在本机时）：用 Raw Input 只收本设备输入，真的发 F13–F24 各一次与鼠标
+    右移 40 再左移 40，逐项核对按下 / 松开与鼠标净位移。前台程序会收到这些按键。"""
+    return _do(lambda: ops.hid_check(_client(device, url, key), settle=settle))
+
+
+Wait = Annotated[bool, Field(description="等执行完再返回（默认）；false 时入队就返回")]
+_HID_OUT = ("要先 stick_hid_arm（不会自动解锁）。会真的在插着的电脑上{what}，只在用户要求时用。"
+            "等待期间自己续租约（返回 renewals）；返回记录数、批数、规划与实际时长（planned_ms / elapsed_ms）；"
+            "没解锁 error=hid_locked，期间按 BOOT 急停 hid_stopped，租约到期 hid_lease_expired，旧固件 unsupported。")
+
+
+@mcp.tool(annotations=DANGER, description="下发本地二进制时间线文件（6 字节一条，格式见 docs/interfaces.md 第 8 节、"
+                                          "host/stick/hidtl.py），按设备队列分批续传，设备按每条的 dt 准时执行。"
+                                          "时间线由上层（如 esp-stick-sdk）生成。" + _HID_OUT.format(what="按键、动鼠标"))
+def stick_hid_play(file: Annotated[str, Field(description="本地时间线文件路径")],
+                   wait: Wait = True,
+                   tag: Tag = None,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    return _do(lambda: ops.hid_play_file(_client(device, url, key), file, wait=wait, tag=tag))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_selftest(quick: Annotated[bool, Field(description="只跑 info、latency、memory、hid_loop（约 5 秒）")] = False,
+                   pointer: Annotated[bool, Field(description="测绝对指针（会移动光标，最后放回原处）")] = True,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：硬件层一键体检，改完固件后用（约 25 秒）。依次：info（能连、kernel、无崩溃转储）、latency（30 次签名请求）、
+    memory（内部内存，结束时再查有没有泄漏）、hid_loop（同 stick_hid_check）、timing（Raw Input 计时 80 帧 F13–F24
+    时间线）、pointer（绝对指针移到主屏 4 点再回来，读光标核对）、lease（解锁 2 秒按住 F13，看到期松开）、
+    estop（5 秒 F14 序列中途 disarm）。会真的往插着的电脑按 F13–F24、移动光标（不点击），前台程序收得到；只在用户要求时用。
+    结果 checks 每项 ok 为 true / false / null（跳过：非 Windows 或设备不在本机时依赖 Raw Input 的项跳过），
+    带实测值 value 与阈值 limit；结束时一定 disarm。"""
+    from . import selftest
+
+    return _do(lambda: selftest.run(_client(device, url, key), pointer=pointer, quick=quick))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_drill(name: Annotated[str, Field(description="演练名（stick.drills.NAMES：kill-host、reboot、concurrent、"
+                                                         "soak、usb、wifi、crash、crash-wdt）")],
+                minutes: Annotated[Optional[float], Field(description="演练时长（分钟，soak 用）；省略用默认")] = None,
+                lease: Annotated[Optional[int], Field(description="解锁租约秒数；省略用演练自己的默认")] = None,
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：跑一项故障演练（stick.drills），可能持续数分钟（soak 默认 30 分钟）；有的要人配合（如拔插 USB、断 Wi-Fi），
+    有的会重启设备。会真的往插着的电脑按 F13–F24（不点鼠标），前台程序收得到；只在用户要求时用。结束时 disarm 并核对 held。
+    返回 ok（true / false / null = 没观测到要的动作）、name、detail、observed。未知名称 error=bad_args；
+    演练模块不可用 error=unsupported。"""
+    def run():
+        from .cli import _drills
+
+        drills = _drills()
+        names = list(getattr(drills, "NAMES", []))
+        if names and name not in names:
+            raise StickError("bad_args", f"没有演练 {name!r}，可选：{' '.join(names)}")
+        return drills.run(_client(device, url, key), name, minutes=minutes, lease=lease)
+    return _do(run)
+
+
+@mcp.tool(annotations=DANGER)
+def stick_usb(mode: Annotated[Literal["hid", "serial"], Field(description="hid 默认；serial 调试内核用")],
+              device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：设 USB 模式后设备立即重启。hid：作为键盘鼠标，USB 串口消失（配对、串口调试要先 stick_boot rescue）；
+    serial：保留 USB 串口，HID 不可用。"""
+    return _do(lambda: ops.usb_mode(_client(device, url, key), mode))
+
+
+# ==== 应用 ====
+@mcp.tool(annotations=RO)
+def stick_apps(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备上的应用（编号、名称、版本、权限、自启动、大小；清单坏的带 error）、当前运行的应用与状态、内存。"""
+    return _do(lambda: ops.apps_list(_client(device, url, key)))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_push(dir: Annotated[str, Field(description="本地应用目录（manifest.json + main.lua …），目录名要等于清单 id")],
+               start: Annotated[bool, Field(description="传完启动")] = True,
+               settle: Annotated[float, Field(description="启动后收日志与事件的秒数")] = 1.0,
+               snap: Annotated[bool, Field(description="之后截屏并附上图片")] = False,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """改完应用后用：校验清单 → 上传全部文件到 /apps/<id>/ → 删掉本地已没有的 → 启动 → 带回启动结果、
+    新日志（logs）、本应用错误行（errors）、app.emit 事件、运行状态，可选截屏。启动失败 error=app_error，message 是 Lua 错误。"""
+    return _do(lambda: ops.push(_client(device, url, key), dir, start=start, settle=settle, snap_path=snap or None))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_start(id: Annotated[str, Field(description="应用编号")],
+                settle: Annotated[float, Field(description="启动后收日志与事件的秒数")] = 1.0,
+                snap: Annotated[bool, Field(description="之后截屏并附上图片")] = False,
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """启动（或重启）设备上已有的应用，带回结果、新日志、事件、状态。没有这个应用 error=no_app。"""
+    return _do(lambda: ops.start(_client(device, url, key), id, settle=settle, snap_path=snap or None))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """停当前应用，回主页。"""
+    return _do(lambda: ops.stop(_client(device, url, key)))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_auto(id: Annotated[Optional[str], Field(description="应用编号；null 取消自启动")],
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设开机自启动的应用（开机 3 秒后启动）。_ 开头的临时应用不能设。"""
+    return _do(lambda: ops.auto(_client(device, url, key), id))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_rm_app(id: Annotated[str, Field(description="应用编号")],
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：删掉设备上的应用目录 /apps/<id>/（在跑就先停，清自启动），不能撤销；应用数据 /data/<id>/ 保留。"""
+    return _do(lambda: ops.rm_app(_client(device, url, key), id))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_msg(data: Annotated[Any, Field(description="任意 JSON 值，交给应用的 app.on_message")],
+              device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """给当前运行的应用发消息。没有应用在跑 error=no_app_running。"""
+    return _do(lambda: ops.msg(_client(device, url, key), data))
+
+
+@mcp.tool(annotations=RO)
+def stick_events(since: Annotated[Optional[int], Field(description="从这个序号读起；省略 = 最近的")] = None,
+                 max: Annotated[Optional[int], Field(description="最多几条，上限 64")] = None,
+                 follow_seconds: Annotated[float, Field(description="大于 0 时跟踪这么多秒再返回（≤ 60）")] = 0,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """应用用 app.emit 发给主机的事件（seq、ms、app、data）。next 是下次的 since。"""
+    def run():
+        c = _client(device, url, key)
+        if follow_seconds <= 0:
+            return ops.events(c, since=since, max_n=max)
+        evs = list(ops.follow_events(c, since=since, until=_until(follow_seconds)))
+        seqs = [e["seq"] for e in evs if e.get("seq") is not None]
+        return {"ok": True, "events": evs, "next": seqs[-1] + 1 if seqs else since}
+    return _do(run)
+
+
+@mcp.tool(annotations=WRITE)
+def stick_try(code: Annotated[Optional[str], Field(description="Lua 代码（与 file 二选一）")] = None,
+              file: Annotated[Optional[str], Field(description="本地 .lua 文件（与 code 二选一）")] = None,
+              seconds: Annotated[float, Field(description="跑几秒再收结果")] = 3.0,
+              snap: Annotated[bool, Field(description="截屏并附上图片")] = True,
+              hid: Annotated[bool, Field(description="清单带 hid 权限（应用能直接发 HID，不用 arm）")] = False,
+              device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """试一段应用代码：作为临时应用 _try 推上去启动，跑 seconds 秒，带回启动结果、日志、错误行、事件与截屏。
+    跑完不停（stick_stop 停）。验证 Lua API 或界面写法用它，正式应用用 stick_push。"""
+    return _do(lambda: ops.try_(_client(device, url, key), code=code, file=file, seconds=seconds,
+                                snap_path=snap, hid=hid))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_eval(code: Annotated[str, Field(description="Lua 代码，用 return 带回值，如 return sys.heap()")],
+               timeout_ms: Annotated[int, Field(description="超时毫秒，上限 10000")] = 2000,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """在当前应用的 Lua 状态里跑一段代码（没有应用就用临时状态），返回 result 与 prints。查看或改应用内部状态用。"""
+    return _do(lambda: ops.eval_(_client(device, url, key), code, timeout_ms))
+
+
+@mcp.tool(annotations=RO)
+def stick_button(since: Annotated[int, Field(description="只要这个序号之后的（上次结果的 next）；0 = 最近的")] = 0,
+                 wait_s: Annotated[float, Field(description="大于 0 时等这么多秒，直到有单击 / 双击 / 长按")] = 0,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备 BOOT 键的事件：ev 为 down up click double long hold（hold = 按住 5 秒，系统进配网），
+    stop 为真表示这一按是急停（按下时 HID 正在输出或已解锁）。用来让人按键确认、开始 / 停止一段操作。"""
+    def run():
+        c = _client(device, url, key)
+        if wait_s > 0:
+            return ops.button_wait(c, timeout=wait_s, since=since or None)
+        return ops.button_events(c, since)
+    return _do(run)
+
+
+@mcp.tool(annotations=WRITE)
+def stick_monitor(status: Annotated[Optional[dict[str, Any]], Field(
+                      description='监视页右边的状态（整体替换）：name（状态栏名字）、mode（徽章，如 "LOOP"）、source、'
+                                  'state（ready running stopped error）、title、line1、line2、progress（0–100）；'
+                                  '省略只查看')] = None,
+                  ttl_s: Annotated[int, Field(description="多少秒后自动清（1–3600）")] = 60,
+                  clear: Annotated[bool, Field(description="清掉状态（不论谁设的）")] = False,
+                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备屏幕的监视页：左边是电脑正在收到的键盘 / 鼠标，右边是状态。网络来源解锁时自动显示「实时控制」；
+    给了 status 就改成你的说明（如当前在第几步），ttl_s 秒后自动清。只改屏幕，不发任何输入。"""
+    def run():
+        c = _client(device, url, key)
+        if clear:
+            return ops.monitor_clear(c)
+        if status is not None:
+            return ops.monitor_set(c, status, ttl_s)
+        return ops.monitor_get(c)
+    return _do(run)
+
+
+@mcp.tool(annotations=WRITE)
+def stick_preview(image: Annotated[Optional[str], Field(
+                      description="图片路径（PNG 等，相对项目根或绝对），必须正好 320×172，不缩放；省略只查看")] = None,
+                  seconds: Annotated[int, Field(description="显示几秒（1–600），到时设备自动撤掉")] = 30,
+                  stop: Annotated[bool, Field(description="立即撤掉预览")] = False,
+                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """整屏样张预览：把一张 320×172 的图盖在设备屏幕最上层（连状态栏、HID 安全描边一起盖住）显示 seconds 秒，
+    用来在真机上看界面样张；再推一张就换图并重新计时。回 active、left_s。只改屏幕，之后可用 stick_snap 核对。"""
+    def run():
+        c = _client(device, url, key)
+        if stop:
+            return ops.ui_preview_stop(c)
+        if image:
+            return ops.ui_preview(c, _abs(image), seconds)
+        return ops.ui_preview_status(c)
+    return _do(run, image=False)
+
+
+@mcp.tool(annotations=RO)
+def stick_ui(layer: Annotated[Literal["app", "top", "all"],
+                              Field(description="app 应用区（默认）/ top 状态栏与系统页 / all")] = "app",
+             device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """界面对象树（类型、屏幕绝对坐标、宽高、文字、是否隐藏、子对象）。核对布局时比截图更精确。"""
+    return _do(lambda: ops.ui_tree(_client(device, url, key), layer))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_tz(zone: Annotated[Optional[str], Field(description="IANA 时区名，如 Asia/Shanghai；省略用本机时区")] = None,
+             show: Annotated[bool, Field(description="只看设备与本机时区（host、same），不改")] = False,
+             device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设设备时区（存 NVS，立即生效，sys.date 与时钟应用跟着变）。省略 zone 就设成本机时区；
+    stick_deploy 确认后发现与本机不一致也会自动同步。"""
+    c = lambda: _client(device, url, key)  # noqa: E731
+    return _do(lambda: ops.tz_show(c()) if show else ops.tz_sync(c(), zone))
+
+
+# ==== 文件 ====
+@mcp.tool(annotations=RO)
+def stick_fs_ls(path: Annotated[str, Field(description="存储区路径，以 / 开头，如 /apps")] = "/",
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """列存储区目录（/apps 应用、/data 应用数据、/fonts 字库），带已用与总容量。"""
+    return _do(lambda: ops.fs_ls(_client(device, url, key), path))
+
+
+@mcp.tool(annotations=RO)
+def stick_fs_get(path: Annotated[str, Field(description="存储区路径，如 /data/clock/kv.json")],
+                 out: Annotated[Optional[str], Field(description="存到本地这个路径；省略时文本直接返回")] = None,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """取设备上的文件。不给 out 时 64 KB 以内的文本放在 text 里，其它存到 out/fs/ 并给出 saved 路径。"""
+    return _do(lambda: ops.fs_get(_client(device, url, key), path, out))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_fs_put(local: Annotated[str, Field(description="本地文件")],
+                 path: Annotated[str, Field(description="存储区路径，如 /apps/clock/logo.bin")],
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """传一个文件到设备（≤ 2 MB，自动建上级目录，覆盖同名文件）。传整个应用用 stick_push。"""
+    return _do(lambda: ops.fs_put(_client(device, url, key), local, path))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_fs_rm(path: Annotated[str, Field(description="存储区路径")],
+                recursive: Annotated[bool, Field(description="连目录与其中文件一起删")] = False,
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：删设备上的文件或目录，不能撤销。目录不空时要 recursive=true。"""
+    return _do(lambda: ops.fs_rm(_client(device, url, key), path, recursive))
+
+
+SdPath = Annotated[str, Field(description="卡上路径，以 / 开头，≤ 160 字节，不含 : * ? \" < > |")]
+
+
+@mcp.tool(annotations=RO)
+def stick_sd_ls(path: Annotated[str, Field(description="卡上路径，以 / 开头")] = "/",
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """列 TF 卡目录（最多 256 项，超了 truncated=true），带已用与总容量。没插卡或挂不上 error=no_card，message 说原因。"""
+    return _do(lambda: ops.sd_ls(_client(device, url, key), path))
+
+
+@mcp.tool(annotations=RO)
+def stick_sd_get(path: SdPath,
+                 out: Annotated[Optional[str], Field(description="存到本地这个路径（已有目录就存到它下面）；"
+                                                              "省略时小文本直接返回")] = None,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """取 TF 卡上的文件，按 256 KB 分块读。不给 out 时 64 KB 以内的文本放在 text 里，其它存到 out/sd/ 并给出 saved 路径。
+    先写 .part，中断后再调会续传（resumed 是续传起点）。返回 size 与计时 seconds、kbps（KB/s）。"""
+    return _do(lambda: ops.sd_get(_client(device, url, key), path, out))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_sd_put(local: Annotated[str, Field(description="本地文件或目录")],
+                 path: SdPath,
+                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """传到 TF 卡，按 256 KB 分块写（设备先写临时文件，最后一块改名，覆盖同名文件），自动建上级目录。
+    local 是目录时整棵树传到 path 下，返回 files 与 bytes；是文件时 path 是目标文件路径。卡满 error=no_space。"""
+    return _do(lambda: ops.sd_put(_client(device, url, key), local, path))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_sd_rm(path: SdPath,
+                recursive: Annotated[bool, Field(description="连目录与其中文件一起删")] = False,
+                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：删 TF 卡上的文件或目录，不能撤销。目录不空时要 recursive=true；不能删根。"""
+    return _do(lambda: ops.sd_rm(_client(device, url, key), path, recursive))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_sd_play(path: Annotated[str, Field(description="卡上的时间线文件，如 /stick/macros/a.tl（规则同 stick_sd_get）")],
+                  tag: Annotated[Optional[str], Field(description="批次标签（1–32 个 [A-Za-z0-9_.:-]）；省略时设备用 sdplay")]
+                  = None,
+                  wait: Annotated[bool, Field(description="等播完或被停再返回（每 0.5 秒查一次，期间自己续租约）；"
+                                                          "false 开播就返回")] = False,
+                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """让设备播 TF 卡上的时间线文件：设备边读边送进 HID 队列，不经网络，适合大宏。文件格式 = 第 8 节的 6 字节时间线
+    记录首尾相接、没有文件头（同 stick_hid_play 的文件，host/stick/hidtl.py 生成），先用 stick_sd_put 传上卡。
+    会真的在插着的电脑上按键、动鼠标，只在用户要求时用。网络来源：要先 stick_hid_arm（不会自动解锁），租约照常，
+    到期设备停播并松手；长宏要续租（wait=true 时自己续，返回 renewals；wait=false 要自己再 stick_hid_arm）。
+    返回 records 与 duration_ms（预计时长）；wait 时另有 state（done / stopped）、done、elapsed_ms、why、completed。
+    设备先整个校验：不合法 error=bad_action（message「第 N 条记录：原因」或长度原因），没卡 no_card，不在 not_found，
+    是目录 is_dir，正在播 busy，没解锁 hid_locked。停播用 stick_sd_play_stop，看进度用 stick_sd_play_status。"""
+    return _do(lambda: ops.sd_play(_client(device, url, key), path, tag=tag, wait=wait))
+
+
+@mcp.tool(annotations=RO)
+def stick_sd_play_status(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """卡上时间线的播放状态：state（idle 开机后没播过 / checking 开播前校验中 / playing / done / stopped）、path、
+    src（net 主机 / app 应用）、
+    tag、records、sent（已交给 HID）、done（已执行完，最多落后一批）、duration_ms、elapsed_ms、why（stopped 的原因：
+    stop 停播、flushed 闸门清了队列〔急停、租约到期、应用停止〕、sd_read 读卡出错、file_changed 播放中文件被改、
+    bad_action 校验不过、locked 闸门没开、not_mounted 电脑没枚举；细节在 message）。"""
+    return _do(lambda: ops.sd_play_status(_client(device, url, key)))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_sd_play_stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """停播卡上的时间线：送料停止，清掉队列里没发的项、松开全部；不算急停（不上锁）。没在播也回 ok。"""
+    return _do(lambda: ops.sd_play_stop(_client(device, url, key)))
+
+
+# ==== 网页工具（docs/web.md 第 5、10 节） ====
+Dist = Annotated[Optional[str], Field(description="构建输出目录，默认 web/dist")]
+
+
+@mcp.tool(annotations=WRITE)
+def stick_www_build() -> CallToolResult:
+    """在仓库根下跑 node web/tools/build.mjs，产出 web/dist/（各文件的 <路径>.gz 与 manifest.json）。
+    返回 version、files、size（原大小）、gz（压缩后）、tail（构建输出最后几行）。没有脚本 not_found，没有 node no_node，
+    构建失败 build_failed（tail 里有输出）。"""
+    from . import webops
+
+    return _do(lambda: webops.www_build())
+
+
+@mcp.tool(annotations=WRITE)
+def stick_www_push(dir: Dist = None, device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """把构建好的网页工具推到设备：按 manifest 逐个写存储区 /www/<路径>.gz，最后写 /www/manifest.json，
+    再删掉 /www 下清单里没有的旧文件（deleted）。返回 uploaded、bytes、version。之后浏览器打开设备 IP 就是新版。"""
+    from . import webops
+
+    return _do(lambda: webops.www_push(_client(device, url, key), dir))
+
+
+@mcp.tool(annotations=RO)
+def stick_www_status(dir: Dist = None, device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """本地构建（web/dist/manifest.json）与设备上网页工具（/v1/info 的 www）的版本：local、device（null = 没装）、
+    same（一致）。"""
+    from . import webops
+
+    return _do(lambda: webops.www_status(_client(device, url, key), dir))
+
+
+# ==== 宏（docs/web.md 第 7、10 节） ====
+MacroName = Annotated[str, Field(description="宏名（设备上的文件名去掉 .json）")]
+Sd = Annotated[bool, Field(description="TF 卡上的（/sd/stick/data/macro/）；false = 设备存储区（/fs/data/macro/）")]
+
+
+@mcp.tool(annotations=RO)
+def stick_macro_ls(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """列宏：fs（设备）与 sd（TF 卡，null = 读不了，原因在 sd_error）两组，每个带 mode、steps（展开前步骤数）、
+    expanded（展开 repeat 后一轮的步数）、rev、author、current；current 是当前宏 {where,name}；
+    player 是宏播放器（应用 macro）状态：installed、running、monitor（监视页上的名字、模式、第几步）。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_ls(_client(device, url, key)))
+
+
+@mcp.tool(annotations=RO)
+def stick_macro_get(name: MacroName, sd: Sd = False,
+                    out: Annotated[Optional[str], Field(description="存到本地这个文件（缩进的 JSON）；省略只返回")] = None,
+                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """取宏 JSON（doc）。格式见 web/spec/macro.schema.json：{"v":1,"name","mode":"once|loop","author","rev",
+    "steps":[{"key":"ctrl+a"},{"type":"hello"},{"wait":500},{"wait":[300,800]},{"move":[dx,dy]},{"moveto":[x%,y%]},
+    {"click":"left","n":2},{"scroll":-3},{"down":"shift"},{"up":"shift"},{"repeat":3,"steps":[..]}]}，每步可带 label。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_get(_client(device, url, key), name, sd=sd, out=out))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_macro_put(file: Annotated[Optional[str], Field(description="本地宏 JSON 文件（与 doc 二选一）；成功后它的 rev 会改成新值")]
+                    = None,
+                    doc: Annotated[Optional[dict[str, Any]], Field(description="宏 JSON 对象（与 file 二选一）")] = None,
+                    sd: Sd = False,
+                    name: Annotated[Optional[str], Field(description="宏名；默认用 JSON 的 name，再没有用文件名")] = None,
+                    force: Annotated[bool, Field(description="设备上的 rev 与本地不同也覆盖")] = False,
+                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """校验后上传宏（键名只认标准 87 键，type 只限 ASCII，展开前 ≤ 500 步，≤ 16 KB，repeat 1–1000 最多嵌套 4 层）。
+    不合法 error=bad_macro（errors 列出每处，带步骤路径如 steps[3].steps[0]）。设备上已有同名宏且 rev 与本地不同
+    error=conflict（remote_rev、local_rev）：先 stick_macro_get 合并，或 force=true。成功返回新 rev（= 原 rev + 1）。
+    更新的是当前宏且播放器空闲时让它 reload。只上传，不按键。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_put(_client(device, url, key), file=file, doc=doc, sd=sd, name=name, force=force))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_macro_rm(name: MacroName, sd: Sd = False,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：删设备（或 TF 卡）上的宏文件，不能撤销。删的是当前宏时结果带 note。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_rm(_client(device, url, key), name, sd=sd))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_macro_select(name: MacroName, sd: Sd = False,
+                       device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设为当前宏（之后单击设备 BOOT 就跑它）。宏播放器没在跑就先启动它（会停掉别的应用，player_started、stopped_app）。
+    宏坏了或不在 error=macro_error；没装播放器 no_player（先 stick_push apps/macro）。不按键。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_select(_client(device, url, key), name, sd=sd))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_macro_run(name: Annotated[Optional[str], Field(description="试跑的宏名（不改当前宏，按 once 跑一遍，"
+                                                                    "loop 的也只跑一轮）；省略跑当前宏")] = None,
+                    sd: Sd = False,
+                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：让设备上的宏播放器跑宏，会真的往插着的电脑按键、打字、动鼠标、点击。调用前先跟用户确认电脑的前台窗口是
+    要操作的那个（否则会打进别的程序，比如这个对话框），只在用户要求时用。立即返回（started 事件在 event 里：name、
+    mode、total）；进度看 stick_monitor，事件看 stick_events，停用 stick_macro_stop 或人单击 BOOT。
+    宏播放器没在跑就先启动它；HID 没就绪（电脑没认到、急停后没按 BOOT 恢复）error=macro_error。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_run(_client(device, url, key), name, sd=sd))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_macro_stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """停下正在跑的宏（取消后面的步骤、松开全部键）；最多再执行完当前这一步（打字最多再打 16 个字符）。
+    播放器没在跑就什么都不做（running=false）。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_stop(_client(device, url, key)))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_fonts_push(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """推完整中文字库 out/fonts/cjk.ttf 到设备 /fonts/，删掉旧的 cjk14.bin、cjk20.bin。字库开机载入，推完要 stick_reboot 才生效。"""
+    return _do(lambda: ops.fonts_push(_client(device, url, key)))
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

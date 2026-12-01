@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /firmware/
+
+Sitemap: https://keyling.dev/sitemap.xml

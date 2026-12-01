@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:esp-stick:plan:1",
+  "title": "stick_sdk 计划（plan 1）",
+  "description": "与 docs/sdk.md 第 3 节同步修订；校验实现见 stick_sdk/plan.py（Plan.from_json / validate）。本文件只管结构；键名是否认得（hidtl.KEYS / MODS）、timeline 记录的字段规则（hidtl.check）由代码检查。",
+  "type": "object",
+  "required": ["plan", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "plan": {"const": 1, "description": "格式版本"},
+    "style": {"$ref": "#/$defs/style", "description": "省略即 robot"},
+    "guard": {"$ref": "#/$defs/guard"},
+    "frame": {"$ref": "#/$defs/frame"},
+    "dry_run": {"type": "boolean", "default": false, "description": "true 只编译不执行"},
+    "verify": {"type": "boolean", "default": false,
+               "description": "true 时执行期间用 Raw Input 核对设备实际发出的输入，结果多一个 verify 段（docs/sdk.md 第 8 节）；只在 Windows、设备插在本机时有效，否则 verify 为 {\"ok\": null, \"skipped\": 原因}，不影响执行结果"},
+    "checkpoint_ms": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 200,
+                      "description": "前置条件巡检间隔（毫秒）：执行期间每隔这么久在本机检查一次 guard，不满足就急停；0 = 只在开始前查"},
+    "keyset": {"enum": ["87", "full"], "default": "87",
+               "description": "key 步骤认哪些键：87 = 标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）；full 放开 F13–F24、NUMLOCK（自检与演练用）"},
+    "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}
+  },
+
+  "$defs": {
+    "point": {
+      "description": "[x, y]：屏幕物理像素，或计划带 frame 时的单位坐标",
+      "type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}],
+      "minItems": 2, "maxItems": 2
+    },
+    "button": {"enum": ["left", "right", "middle", "back", "forward"]},
+
+    "style": {"oneOf": [{"$ref": "#/$defs/robot"}, {"$ref": "#/$defs/human"}]},
+    "robot": {
+      "type": "object", "required": ["kind"], "additionalProperties": false,
+      "properties": {"kind": {"const": "robot"}}
+    },
+    "human": {
+      "type": "object", "required": ["kind"], "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "human"},
+        "wpm": {"type": "number", "minimum": 5, "maximum": 250, "default": 55},
+        "typos": {"type": "number", "minimum": 0, "maximum": 0.2, "default": 0},
+        "think": {
+          "description": "步骤之间的停顿 [最短, 最长] 毫秒，最短 ≤ 最长",
+          "type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}],
+          "minItems": 2, "maxItems": 2, "default": [150, 600]
+        },
+        "seed": {"type": ["integer", "null"], "description": "省略或 null：编译随机生成并写进结果"}
+      }
+    },
+
+    "window_query": {
+      "description": "按 class / process / title 找窗口；match 管 title 的匹配方式",
+      "type": "object", "additionalProperties": false,
+      "anyOf": [{"required": ["class"]}, {"required": ["process"]}, {"required": ["title"]}],
+      "properties": {
+        "class": {"type": "string", "minLength": 1},
+        "process": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "match": {"enum": ["exact", "contains"], "default": "exact"}
+      }
+    },
+    "guard": {
+      "description": "前置条件，执行前与每个校验点检查；foreground 与 within 可同时有",
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "foreground": {"$ref": "#/$defs/window_query"},
+        "within": {
+          "type": "object", "required": ["window"], "additionalProperties": false,
+          "properties": {
+            "window": {"$ref": "#/$defs/window_query"},
+            "area": {"enum": ["client", "window"], "default": "client"}
+          }
+        }
+      }
+    },
+    "frame": {
+      "description": "单位坐标系：window（+area）或 rect 二选一",
+      "type": "object", "required": ["units"], "additionalProperties": false,
+      "oneOf": [
+        {"required": ["window"], "not": {"required": ["rect"]}},
+        {"required": ["rect"], "not": {"anyOf": [{"required": ["window"]}, {"required": ["area"]}]}}
+      ],
+      "properties": {
+        "window": {"$ref": "#/$defs/window_query"},
+        "rect": {
+          "description": "[left, top, right, bottom] 屏幕像素，left < right、top < bottom",
+          "type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4
+        },
+        "area": {"enum": ["client", "window"], "default": "client"},
+        "units": {
+          "type": "array", "prefixItems": [{"type": "number", "exclusiveMinimum": 0}, {"type": "number", "exclusiveMinimum": 0}],
+          "minItems": 2, "maxItems": 2
+        },
+        "fit": {"enum": ["contain", "stretch"], "default": "contain"},
+        "margin": {"type": "integer", "minimum": 0, "default": 0}
+      }
+    },
+
+    "combo": {
+      "description": "一个组合：\"ctrl+shift+s\"。最后一段是键名（hidtl.KEYS，不分大小写；也可以是单个可打印字符，如 \"a\" \"/\" \"?\"，要 Shift 的自动加），前面是修饰名 ctrl shift alt gui rctrl rshift ralt rgui；\"+\" 本身写 \"+\" 或 \"ctrl++\"",
+      "type": "string", "minLength": 1
+    },
+    "record": {
+      "description": "硬件层时间线记录（hidtl.Rec.to_dict()）；字段规则见 hidtl.check",
+      "type": "object", "required": ["dt", "op"], "additionalProperties": false,
+      "properties": {
+        "dt": {"type": "integer", "minimum": 0, "maximum": 5000},
+        "op": {
+          "oneOf": [
+            {"enum": ["nop", "key_down", "key_up", "move", "btn_down", "btn_up", "wheel", "release_all", "consumer", "abs_x", "moveto"]},
+            {"type": "integer", "minimum": 0, "maximum": 10}
+          ]
+        },
+        "a": {"type": "integer", "minimum": 0, "maximum": 255, "default": 0},
+        "b": {"type": "integer", "minimum": -127, "maximum": 255, "default": 0},
+        "c": {"type": "integer", "minimum": -127, "maximum": 127, "default": 0}
+      }
+    },
+
+    "step": {
+      "type": "object", "required": ["do"],
+      "properties": {"do": {"enum": ["move_to", "click", "drag", "type", "key", "scroll", "wait", "timeline"]}},
+      "oneOf": [
+        {"$ref": "#/$defs/move_to"}, {"$ref": "#/$defs/click"}, {"$ref": "#/$defs/drag"}, {"$ref": "#/$defs/type"},
+        {"$ref": "#/$defs/key"}, {"$ref": "#/$defs/scroll"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/timeline"}
+      ]
+    },
+    "move_to": {
+      "description": "移到该点，不按键",
+      "type": "object", "required": ["do", "at"], "additionalProperties": false,
+      "properties": {"do": {"const": "move_to"}, "at": {"$ref": "#/$defs/point"}, "style": {"$ref": "#/$defs/style"}}
+    },
+    "click": {
+      "description": "省略 at 就在当前位置点",
+      "type": "object", "required": ["do"], "additionalProperties": false,
+      "properties": {
+        "do": {"const": "click"},
+        "at": {"$ref": "#/$defs/point"},
+        "button": {"$ref": "#/$defs/button", "default": "left"},
+        "count": {"enum": [1, 2], "default": 1},
+        "style": {"$ref": "#/$defs/style"}
+      }
+    },
+    "drag": {
+      "description": "移到起点、按下、沿路径走、松开",
+      "type": "object", "required": ["do", "path"], "additionalProperties": false,
+      "properties": {
+        "do": {"const": "drag"},
+        "path": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2},
+        "button": {"$ref": "#/$defs/button", "default": "left"},
+        "speed": {"type": "number", "exclusiveMinimum": 0, "default": 750, "description": "像素/秒（Robot 用；Human 按距离定时）"},
+        "style": {"$ref": "#/$defs/style"}
+      }
+    },
+    "type": {
+      "description": "美式布局 ASCII 可打印字符与 \\n \\t；别的字符报 bad_text",
+      "type": "object", "required": ["do", "text"], "additionalProperties": false,
+      "properties": {
+        "do": {"const": "type"},
+        "text": {"type": "string", "pattern": "^[\\t\\n -~]*$"},
+        "style": {"$ref": "#/$defs/style"}
+      }
+    },
+    "key": {
+      "description": "一个组合，或数组依次按",
+      "type": "object", "required": ["do", "keys"], "additionalProperties": false,
+      "properties": {
+        "do": {"const": "key"},
+        "keys": {"oneOf": [{"$ref": "#/$defs/combo"}, {"type": "array", "items": {"$ref": "#/$defs/combo"}, "minItems": 1}]},
+        "style": {"$ref": "#/$defs/style"}
+      }
+    },
+    "scroll": {
+      "description": "格数，向上 / 向右为正；dy 与 dx 不能都是 0",
+      "type": "object", "required": ["do"], "additionalProperties": false,
+      "anyOf": [
+        {"required": ["dy"], "properties": {"dy": {"not": {"const": 0}}}},
+        {"required": ["dx"], "properties": {"dx": {"not": {"const": 0}}}}
+      ],
+      "properties": {
+        "do": {"const": "scroll"},
+        "dy": {"type": "integer", "default": 0},
+        "dx": {"type": "integer", "default": 0},
+        "at": {"$ref": "#/$defs/point"},
+        "style": {"$ref": "#/$defs/style"}
+      }
+    },
+    "wait": {
+      "type": "object", "required": ["do", "ms"], "additionalProperties": false,
+      "properties": {"do": {"const": "wait"}, "ms": {"type": "integer", "minimum": 0, "maximum": 600000}}
+    },
+    "timeline": {
+      "description": "原样插入硬件层时间线；file 与 records 二选一",
+      "type": "object", "required": ["do"], "additionalProperties": false,
+      "oneOf": [{"required": ["file"]}, {"required": ["records"]}],
+      "properties": {
+        "do": {"const": "timeline"},
+        "file": {"type": "string", "minLength": 1},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/record"}, "minItems": 1}
+      }
+    }
+  }
+}

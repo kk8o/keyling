@@ -1,0 +1,34 @@
+[project]
+name = "stick-sdk"
+version = "0.1.0"
+description = "esp-stick 之上的软件层：拟人输入模型（按键时长、字符间隔、鼠标轨迹）与意图级接口、MCP 服务"
+requires-python = ">=3.10"
+dependencies = [
+    "stick",
+    "mcp>=2.3.0",
+]
+
+[project.scripts]
+stick-sdk-mcp = "stick_sdk.mcp_server:main"
+stick-sdk = "stick_sdk.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv.sources]
+# 硬件层：仓库根目录 host/ 的主机包（设备协议、时间线格式、分批下发）
+stick = { path = "../host", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["stick_sdk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# 只用发布满两周的版本；升级依赖时把日期往后挪
+exclude-newer = "2026-11-15T00:00:00Z"

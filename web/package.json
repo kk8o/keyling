@@ -1,0 +1,16 @@
+{
+  "name": "stick-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "tokens": "node tools/gen_tokens.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "htm": "3.1.1",
+    "preact": "10.24.3"
+  }
+}

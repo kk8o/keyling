@@ -1,0 +1,33 @@
+# 部署官网 keyling.dev
+
+官网是纯静态站：源文件在 `site/`，`node site/build.mjs` 构建到 `site/dist/`（不进 git），服务器的网站根目录是它的一份副本。在线安装用的固件包由 `stick release` 生成在 `out/release/firmware/`（不进 git），构建时拷进 `site/dist/firmware/`。
+
+## 日常发布
+
+```bash
+# Git Bash，仓库根目录；<主机> 是 ~/.ssh/config 里的别名
+cd site && npm install && cd ..        # 第一次
+uv run --project host stick www build  # 发布包里的设备网页
+uv run --project host stick release --kernel <构建号> --rescue <构建号>
+deploy/deploy.sh <主机>                # 构建、上传、验收
+deploy/deploy.sh <主机> --nginx        # 改了 nginx 配置时
+```
+
+- 发布包只用官方签名密钥签的固件打：装了它的设备以后只接受这把密钥签的 Wi-Fi 更新（`docs/web-flash.md` 第 5 节）。密钥只放在发版的那台电脑上。
+- 版本目录 `/firmware/<版本>-<内容哈希>/` 长缓存、内容不再改；`/firmware/latest/` 只有三个 json，不缓存。上传只覆盖不删除，旧版本目录留在服务器上。
+- 这组构建在真机上经网页刷机验证过之后，`stick release --verified` 重新打包再部署，安装页的「测试版」提示就不再显示。
+
+## 服务器第一次配置
+
+1. 域名解析到服务器（经 Cloudflare 代理时 SSL 模式用 Full）。`.dev` 整个后缀由浏览器强制 HTTPS。
+2. 建网站根目录 `/var/www/keyling.dev/`，先放一个只开 80 端口的临时站点配置。
+3. 签证书（不让 certbot 改 nginx 配置），续期后自动 reload：
+
+   ```bash
+   certbot certonly --webroot -w /var/www/keyling.dev -d keyling.dev -d www.keyling.dev
+   certbot reconfigure --cert-name keyling.dev --deploy-hook "systemctl reload nginx"
+   ```
+
+4. `deploy/deploy.sh <主机> --nginx` 装上 `deploy/keyling.dev.nginx.conf`（引用了服务器上的 `snippets/security-headers.conf` 与 `snippets/cloudflare-realip.conf`，没有就先建或删掉那两行 include）。
+
+改 nginx 配置只改仓库里的 `deploy/keyling.dev.nginx.conf` 再重装，不在服务器上手改；脚本会先备份、`nginx -t` 不过就还原，生效用 reload 不用 restart。

@@ -1,0 +1,528 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:esp-stick:ir:1",
+  "title": "esp-stick 技能（IR 1）",
+  "description": "草稿，与 docs/platform.md 第 4、5 节同步修订。本文件只管结构；语义（解析顺序、等待、作用域、静态检查）以 platform.md 为准。",
+  "type": "object",
+  "required": ["ir", "id", "name", "version", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "ir": {"const": 1},
+    "id": {"$ref": "#/$defs/skill_id"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 64},
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
+    "description": {"type": "string", "maxLength": 2000},
+    "params": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/var_name"},
+      "additionalProperties": {"$ref": "#/$defs/param"}
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_ms": {"$ref": "#/$defs/timeout_ms"},
+        "humanize": {"type": "boolean"},
+        "wpm": {"$ref": "#/$defs/wpm"},
+        "check": {"$ref": "#/$defs/check"}
+      }
+    },
+    "requires": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/capability"}
+    },
+    "handlers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/handler"}
+    },
+    "on_fail": {"$ref": "#/$defs/on_fail"},
+    "steps": {"$ref": "#/$defs/steps", "minItems": 1},
+    "returns": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/var_name"},
+      "additionalProperties": {"$ref": "#/$defs/value"}
+    }
+  },
+
+  "$defs": {
+    "skill_id": {"type": "string", "pattern": "^[a-z0-9_-]{1,48}$"},
+    "skill_ref": {"type": "string", "pattern": "^[a-z0-9_-]{1,48}(@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))?$"},
+    "var_name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,31}$"},
+    "step_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+    "asset": {
+      "description": "技能 assets/ 目录里的文件名，不带目录",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 600000},
+    "wpm": {"type": "number", "minimum": 5, "maximum": 300},
+    "capability": {
+      "enum": ["keyboard", "mouse_rel", "mouse_abs", "pointing", "timeline", "unicode_text",
+               "physical_stop", "physical_confirm", "audit",
+               "screen", "uia", "ocr", "cursor", "capture"]
+    },
+    "on_fail": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^(retry:[1-9][0-9]?|abort|human|client|skill:[a-z0-9_-]{1,48}(@[0-9.]+)?)$"
+      }
+    },
+    "check": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["visible", "enabled", "stable", "hittable"]}
+    },
+    "match": {"enum": ["exact", "contains", "regex"]},
+
+    "param": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["string", "int", "number", "bool", "enum", "secret"]},
+        "default": true,
+        "desc": {"type": "string", "maxLength": 500},
+        "enum": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": ["string", "number"]}},
+        "min": {"type": "number"},
+        "max": {"type": "number"}
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "enum"}}}, "then": {"required": ["enum"]}, "else": {"not": {"required": ["enum"]}}},
+        {"if": {"properties": {"type": {"const": "secret"}}}, "then": {"not": {"required": ["default"]}}},
+        {"if": {"properties": {"type": {"enum": ["int", "number"]}}}, "else": {"not": {"anyOf": [{"required": ["min"]}, {"required": ["max"]}]}}},
+        {"if": {"properties": {"type": {"const": "string"}}, "required": ["default"]}, "then": {"properties": {"default": {"type": "string"}}}},
+        {"if": {"properties": {"type": {"const": "int"}}, "required": ["default"]}, "then": {"properties": {"default": {"type": "integer"}}}},
+        {"if": {"properties": {"type": {"const": "number"}}, "required": ["default"]}, "then": {"properties": {"default": {"type": "number"}}}},
+        {"if": {"properties": {"type": {"const": "bool"}}, "required": ["default"]}, "then": {"properties": {"default": {"type": "boolean"}}}}
+      ]
+    },
+
+    "handler": {
+      "type": "object",
+      "required": ["id", "when", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/step_id"},
+        "when": {"$ref": "#/$defs/cond"},
+        "steps": {"$ref": "#/$defs/steps", "minItems": 1},
+        "max": {"type": "integer", "minimum": 1, "maximum": 100},
+        "note": {"type": "string", "maxLength": 500}
+      }
+    },
+
+    "locator": {
+      "description": "platform.md 第 4 节。策略键（uia text image point ref any）恰好一个；其余是修饰。",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uia": {"$ref": "#/$defs/uia"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 256},
+        "source": {"enum": ["ocr", "uia"]},
+        "match": {"$ref": "#/$defs/match"},
+        "image": {"$ref": "#/$defs/asset"},
+        "threshold": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "point": {
+          "type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}],
+          "minItems": 2, "maxItems": 2
+        },
+        "ref": {"$ref": "#/$defs/var_name"},
+        "any": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/locator"}},
+        "scope": {"$ref": "#/$defs/scope"},
+        "near": {"$ref": "#/$defs/near"},
+        "nth": {"type": "integer", "minimum": 0},
+        "offset": {
+          "type": "array", "prefixItems": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "number", "minimum": 0, "maximum": 1}],
+          "minItems": 2, "maxItems": 2
+        },
+        "offset_px": {
+          "type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}],
+          "minItems": 2, "maxItems": 2
+        },
+        "check": {"$ref": "#/$defs/check"},
+        "label": {"type": "string", "maxLength": 64},
+        "snapshot": {"$ref": "#/$defs/asset"}
+      },
+      "oneOf": [
+        {"required": ["uia"]},
+        {"required": ["text"]},
+        {"required": ["image"]},
+        {"required": ["point"]},
+        {"required": ["ref"]},
+        {"required": ["any"]}
+      ],
+      "dependentRequired": {
+        "text": ["source"],
+        "source": ["text"],
+        "match": ["text"],
+        "threshold": ["image"]
+      }
+    },
+    "uia": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "role": {"type": "string", "pattern": "^[a-z]{2,24}$"},
+        "class": {"type": "string", "minLength": 1, "maxLength": 128},
+        "name": {"type": "string", "minLength": 1, "maxLength": 256},
+        "name_match": {"$ref": "#/$defs/match"}
+      },
+      "dependentRequired": {"name_match": ["name"]}
+    },
+    "scope": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "window": {"$ref": "#/$defs/window"},
+        "within": {"$ref": "#/$defs/locator"}
+      }
+    },
+    "window": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "process": {"type": "string", "pattern": "^[^\\\\/:*?\"<>|]{1,64}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 256},
+        "title_match": {"$ref": "#/$defs/match"}
+      },
+      "anyOf": [{"required": ["process"]}, {"required": ["title"]}],
+      "dependentRequired": {"title_match": ["title"]}
+    },
+    "near": {
+      "type": "object",
+      "required": ["of", "dir"],
+      "additionalProperties": false,
+      "properties": {
+        "of": {"$ref": "#/$defs/locator"},
+        "dir": {"enum": ["right", "left", "above", "below"]},
+        "max": {"type": "integer", "minimum": 1, "maximum": 10000}
+      }
+    },
+
+    "value": {
+      "description": "platform.md 5.5。字符串里的 ${...} 是引用。",
+      "anyOf": [
+        {"type": ["string", "number", "boolean", "null"]},
+        {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/value"}},
+        {"$ref": "#/$defs/op_add"},
+        {"$ref": "#/$defs/op_sub"},
+        {"$ref": "#/$defs/op_concat"},
+        {"$ref": "#/$defs/op_len"}
+      ]
+    },
+    "op_add": {"type": "object", "required": ["add"], "additionalProperties": false,
+               "properties": {"add": {"$ref": "#/$defs/pair"}}},
+    "op_sub": {"type": "object", "required": ["sub"], "additionalProperties": false,
+               "properties": {"sub": {"$ref": "#/$defs/pair"}}},
+    "op_concat": {"type": "object", "required": ["concat"], "additionalProperties": false,
+                  "properties": {"concat": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/value"}}}},
+    "op_len": {"type": "object", "required": ["len"], "additionalProperties": false,
+               "properties": {"len": {"$ref": "#/$defs/value"}}},
+    "pair": {"type": "array", "prefixItems": [{"$ref": "#/$defs/value"}, {"$ref": "#/$defs/value"}],
+             "minItems": 2, "maxItems": 2},
+
+    "cond": {
+      "description": "platform.md 5.5 条件。",
+      "anyOf": [
+        {"type": "boolean"},
+        {"type": "string", "pattern": "^\\$\\{[^}]+\\}$"},
+        {"type": "object", "required": ["exists"], "additionalProperties": false,
+         "properties": {"exists": {"$ref": "#/$defs/locator"}}},
+        {"type": "object", "required": ["not"], "additionalProperties": false,
+         "properties": {"not": {"$ref": "#/$defs/cond"}}},
+        {"type": "object", "required": ["and"], "additionalProperties": false,
+         "properties": {"and": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/cond"}}}},
+        {"type": "object", "required": ["or"], "additionalProperties": false,
+         "properties": {"or": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/cond"}}}},
+        {"type": "object", "required": ["eq"], "additionalProperties": false,
+         "properties": {"eq": {"$ref": "#/$defs/pair"}}},
+        {"type": "object", "required": ["ne"], "additionalProperties": false,
+         "properties": {"ne": {"$ref": "#/$defs/pair"}}},
+        {"type": "object", "required": ["lt"], "additionalProperties": false,
+         "properties": {"lt": {"$ref": "#/$defs/pair"}}},
+        {"type": "object", "required": ["gt"], "additionalProperties": false,
+         "properties": {"gt": {"$ref": "#/$defs/pair"}}},
+        {"type": "object", "required": ["match"], "additionalProperties": false,
+         "properties": {"match": {"type": "array", "prefixItems": [{"$ref": "#/$defs/value"}, {"type": "string", "minLength": 1}],
+                                  "minItems": 2, "maxItems": 2}}}
+      ]
+    },
+
+    "keys": {
+      "description": "一个组合，如 ctrl+s、enter、F13；键名见 interfaces.md 第 8 节，修饰名 ctrl shift alt gui 与 r 前缀",
+      "type": "string",
+      "pattern": "^([a-z]+\\+)*[A-Za-z0-9]+$"
+    },
+    "button": {"enum": ["left", "right", "middle"]},
+
+    "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+
+    "step": {
+      "type": "object",
+      "required": ["id", "do"],
+      "properties": {
+        "do": {"enum": ["click", "type", "key", "move", "drag", "scroll", "timeline",
+                        "wait", "wait_for", "read", "set", "call", "fail", "expect",
+                        "if", "repeat", "for_each"]}
+      },
+      "oneOf": [
+        {"$ref": "#/$defs/step_click"},
+        {"$ref": "#/$defs/step_type"},
+        {"$ref": "#/$defs/step_key"},
+        {"$ref": "#/$defs/step_move"},
+        {"$ref": "#/$defs/step_drag"},
+        {"$ref": "#/$defs/step_scroll"},
+        {"$ref": "#/$defs/step_timeline"},
+        {"$ref": "#/$defs/step_wait"},
+        {"$ref": "#/$defs/step_wait_for"},
+        {"$ref": "#/$defs/step_read"},
+        {"$ref": "#/$defs/step_set"},
+        {"$ref": "#/$defs/step_call"},
+        {"$ref": "#/$defs/step_fail"},
+        {"$ref": "#/$defs/step_expect"},
+        {"$ref": "#/$defs/step_if"},
+        {"$ref": "#/$defs/step_repeat"},
+        {"$ref": "#/$defs/step_for_each"}
+      ]
+    },
+    "step_base": {
+      "description": "platform.md 5.4 公共字段",
+      "properties": {
+        "id": {"$ref": "#/$defs/step_id"},
+        "expect": {"$ref": "#/$defs/cond"},
+        "timeout_ms": {"$ref": "#/$defs/timeout_ms"},
+        "retry": {"type": "integer", "minimum": 0, "maximum": 10},
+        "on_fail": {"$ref": "#/$defs/on_fail"},
+        "confirm": {"type": "string", "minLength": 1, "maxLength": 64},
+        "note": {"type": "string", "maxLength": 500},
+        "idempotent": {"type": "boolean"}
+      }
+    },
+
+    "step_click": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["target"],
+      "properties": {
+        "do": {"const": "click"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "additionalProperties": false, "properties": {
+          "button": {"$ref": "#/$defs/button"},
+          "count": {"enum": [1, 2]}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_type": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "type"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "required": ["text"], "additionalProperties": false, "properties": {
+          "text": {"$ref": "#/$defs/value"},
+          "clear": {"type": "boolean"},
+          "humanize": {"type": "boolean"},
+          "wpm": {"$ref": "#/$defs/wpm"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_key": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "key"},
+        "args": {"type": "object", "required": ["keys"], "additionalProperties": false, "properties": {
+          "keys": {"oneOf": [
+            {"$ref": "#/$defs/keys"},
+            {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/keys"}}
+          ]}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_move": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["target"],
+      "properties": {
+        "do": {"const": "move"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "additionalProperties": false, "properties": {
+          "humanize": {"type": "boolean"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_drag": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["target", "args"],
+      "properties": {
+        "do": {"const": "drag"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "required": ["to"], "additionalProperties": false, "properties": {
+          "to": {"$ref": "#/$defs/locator"},
+          "button": {"$ref": "#/$defs/button"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_scroll": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "scroll"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {
+          "dy": {"type": "integer", "minimum": -127, "maximum": 127},
+          "dx": {"type": "integer", "minimum": -127, "maximum": 127}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_timeline": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "timeline"},
+        "args": {"type": "object", "required": ["file"], "additionalProperties": false, "properties": {
+          "file": {"$ref": "#/$defs/asset"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_wait": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "wait"},
+        "args": {"type": "object", "required": ["ms"], "additionalProperties": false, "properties": {
+          "ms": {"type": "integer", "minimum": 0, "maximum": 600000}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_wait_for": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["target"],
+      "properties": {
+        "do": {"const": "wait_for"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "additionalProperties": false, "properties": {
+          "state": {"enum": ["appear", "disappear", "change"]}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_read": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["target", "args"],
+      "properties": {
+        "do": {"const": "read"},
+        "target": {"$ref": "#/$defs/locator"},
+        "args": {"type": "object", "required": ["prop", "as"], "additionalProperties": false, "properties": {
+          "prop": {"enum": ["text", "box", "exists", "count"]},
+          "as": {"$ref": "#/$defs/var_name"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_set": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "set"},
+        "args": {"type": "object", "required": ["var", "value"], "additionalProperties": false, "properties": {
+          "var": {"$ref": "#/$defs/var_name"},
+          "value": {"$ref": "#/$defs/value"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_call": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "call"},
+        "args": {"type": "object", "required": ["skill"], "additionalProperties": false, "properties": {
+          "skill": {"$ref": "#/$defs/skill_ref"},
+          "params": {"type": "object", "propertyNames": {"$ref": "#/$defs/var_name"},
+                     "additionalProperties": {"$ref": "#/$defs/value"}},
+          "as": {"$ref": "#/$defs/var_name"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_fail": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "fail"},
+        "args": {"type": "object", "required": ["message"], "additionalProperties": false, "properties": {
+          "message": {"$ref": "#/$defs/value"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_expect": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["args"],
+      "properties": {
+        "do": {"const": "expect"},
+        "args": {"type": "object", "required": ["cond"], "additionalProperties": false, "properties": {
+          "cond": {"$ref": "#/$defs/cond"}
+        }}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_if": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["cond", "then"],
+      "properties": {
+        "do": {"const": "if"},
+        "cond": {"$ref": "#/$defs/cond"},
+        "then": {"$ref": "#/$defs/steps", "minItems": 1},
+        "else": {"$ref": "#/$defs/steps", "minItems": 1}
+      },
+      "unevaluatedProperties": false
+    },
+    "step_repeat": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["body"],
+      "properties": {
+        "do": {"const": "repeat"},
+        "body": {"$ref": "#/$defs/steps", "minItems": 1},
+        "times": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 100000},
+                            {"type": "string", "pattern": "^\\$\\{[^}]+\\}$"}]},
+        "while": {"$ref": "#/$defs/cond"},
+        "max": {"type": "integer", "minimum": 1, "maximum": 100000}
+      },
+      "oneOf": [
+        {"required": ["times"], "not": {"anyOf": [{"required": ["while"]}, {"required": ["max"]}]}},
+        {"required": ["while", "max"], "not": {"required": ["times"]}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "step_for_each": {
+      "allOf": [{"$ref": "#/$defs/step_base"}],
+      "required": ["in", "as", "body"],
+      "properties": {
+        "do": {"const": "for_each"},
+        "in": {"anyOf": [
+          {"type": "object", "required": ["all"], "additionalProperties": false,
+           "properties": {"all": {"$ref": "#/$defs/locator"}}},
+          {"$ref": "#/$defs/value"}
+        ]},
+        "as": {"$ref": "#/$defs/var_name"},
+        "body": {"$ref": "#/$defs/steps", "minItems": 1}
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

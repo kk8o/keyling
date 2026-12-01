@@ -1,0 +1,17 @@
+{
+  "name": "keyling-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "键灵 Keyling 官网 keyling.dev 的静态站构建",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node build.mjs --serve"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "marked": "18.2.1"
+  }
+}

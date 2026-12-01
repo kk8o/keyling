@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=6.1"
+  espressif/mdns:
+    version: "^1.15.1"
+    require: private
+  espressif/cjson:
+    version: "^1.7.18"
+    require: public

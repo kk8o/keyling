@@ -1,0 +1,13 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+__pycache__/
+*.pyc
+/out/
+/secrets/
+.venv/
+/web/node_modules/
+/web/dist/
+/site/dist/
+/site/node_modules/

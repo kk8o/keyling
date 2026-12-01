@@ -1,0 +1,1309 @@
+// 闸门、队列、输出任务、急停（docs/interfaces.md 第 8 节）
+//
+// 并发：HTTP 处理（httpd 任务）、BOOT 回调（按键任务）、解锁倒计时（esp_timer 任务）、
+// USB 事件（TinyUSB 任务）都只改受 s_lock 保护的共享状态，再通知输出任务；
+// 只有输出任务发报告、碰按键状态（s_held、s_btn、s_consumer），所以报告之间不会交错；
+// 它在锁内给状态查询留一份快照（s_snap_*、s_batch）。
+// 急停不等输出任务：清队列、加代号 s_gen，输出任务在每帧之前看代号，变了就放弃当前动作并发全零报告。
+// 按来源清（租约到期清网络项、应用关闭清应用项）只删该来源的项，另一来源的保留，正在执行的项属于该来源才中止。
+//
+// done_seq：seq ≤ done_seq 的批次都已发完或已丢弃。队列按 seq 排序，所以不在执行时
+// = 队首 seq − 1（队列空 = last_seq），只增不减。
+//
+// 电脑端卡键：设备重启（含崩溃）、拔插、挂起后，电脑把它当新设备或旧状态没收到松开，之前按住的键一直按着
+// （补发全零报告没用，11-30 实测）。所以输出任务每发一帧就把电脑端的按住状态记进 RTC 不掉电内存（s_rtc_held）；
+// 重新枚举或恢复后记录不空，就把记下的键 / 鼠标键 / 多媒体键补按一下再松开（电脑看来 = 多按了一会儿再松开）。
+// 正常重启（esp_restart）前关机钩子先清队列、等输出任务发全零报告，记录随之清空。
+//
+// 时序：输出任务记着上一项执行完的时刻 s_t0_us（发完帧、等完、或任何项结束），
+// 本项在 t0 + dt 执行，且每帧离上一帧不少于下限（JSON 动作 FRAME_US，时间线 TL_FRAME_US）。JSON 动作 dt 为 0。
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stddef.h>
+#include "esp_attr.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_log.h"
+#include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "nvs.h"
+#include "stick_button.h"
+#include "stick_net.h"
+#include "stick_status.h"
+#include "stick_ui.h"
+#include "hid_priv.h"
+
+static const char *TAG = "hid";
+
+#define FRAME_US        8000    // JSON 动作每帧报告间隔下限
+#define TL_FRAME_US     4000    // 时间线每帧报告间隔下限
+#define TL_RESYNC_US    20000   // 时间线落后理想时刻超过这么多就从现在重新排程
+#define ACTIVE_HOLD_MS  300     // 队列空多久清 HID_ACTIVE
+#define READY_WAIT_MS   100     // 等端点空闲的上限，超了按断开处理
+#define HELD_MAGIC      0x48E1D5A1u
+#define RECOVER_DELAY_MS 300    // 枚举后等电脑的键盘驱动接上再补发
+#define SHUTDOWN_WAIT_MS 100    // 关机钩子等全零报告发出的上限
+#define HELD_MAX        16      // 按住的键（含修饰键）；报告里普通键最多 6 个
+#define RELEASE_SPAN_US (2 * TL_FRAME_US)   // 时间线 RELEASE_ALL 三帧：末帧离首帧
+#define BATCH_RING      32      // 记最近几批的标签与条数（PSRAM），下标 seq % BATCH_RING
+
+// 输出任务放 core 1：core 0 有 Wi-Fi / lwIP 与按键任务，core 1 上是 TinyUSB 任务（优先级 5）与 LVGL（4）。
+// 和 TinyUSB 同核同优先级，帧间隔不受网络中断抖动影响，也不会被界面刷新压住。
+#define OUT_CORE        1
+#define OUT_PRIO        5
+#define OUT_STACK       4096
+
+// 队列项：text 已展开成逐字符的 HID_A_TAP；时间线记录入队时映射成同样的类型，tl 标记
+typedef struct {
+    uint32_t seq;
+    uint16_t code;
+    int16_t dx, dy;
+    uint16_t ms;
+    uint16_t dt;      // 距上一项执行完多少毫秒再执行；JSON 动作为 0
+    uint8_t type;     // hid_action_type_t
+    uint8_t mods;
+    uint8_t src;      // hid_src_t
+    bool tl;          // 时间线项：帧间隔下限 TL_FRAME_US，move 恰好发一帧（0,0 也发）
+} hid_item_t;
+
+_Static_assert(HID_TL_MAX <= HID_QUEUE_MAX, "时间线一批要装得进队列");
+_Static_assert(HID_QUEUE_MAX <= UINT16_MAX, "s_head / s_count 是 u16");
+
+typedef struct {
+    uint8_t code, mods;
+} held_t;
+
+// 入队时记下的批次信息
+typedef struct {
+    uint32_t seq;
+    uint16_t count;                 // 队列项数
+    char tag[HID_TAG_MAX + 1];      // 空串 = 无标签
+} batch_rec_t;
+
+// 正在执行的批次（GET /v1/hid 的 batch）
+typedef struct {
+    bool on;
+    uint8_t src;
+    uint16_t done, count;           // 已执行 / 共几项
+    uint32_t seq, started_ms;
+    char tag[HID_TAG_MAX + 1];
+} batch_cur_t;
+
+// ---- 共享状态（s_lock） ----
+static SemaphoreHandle_t s_lock;
+static hid_item_t *s_q;
+static uint16_t s_head, s_count;
+static uint32_t s_last_seq, s_done_seq;
+static uint32_t s_sent;                     // 发完的动作数（text 按字符计）
+static bool s_armed, s_app, s_release;
+static bool s_app_paused;                   // 急停关掉了开着的应用来源，等实体按键恢复
+static volatile bool s_press_stop;          // 最近一次按下 BOOT 是急停
+static int64_t s_arm_until_us;
+static bool s_stopped;
+static char s_stop_why[16];
+static uint32_t s_stop_ms;
+static volatile uint32_t s_gen;             // 每次清队列加一
+static volatile bool s_active;
+static bool s_running;                      // 输出任务正在执行一项
+static uint32_t s_run_seq;                  // 正在执行的项的批次与来源（s_running 时有效）
+static uint8_t s_run_src;
+static batch_rec_t *s_batches;              // BATCH_RING 个（PSRAM）
+static batch_cur_t s_batch;
+// 输出任务留的按住状态快照
+static uint8_t s_snap_keys[HELD_MAX + 8];   // 按住的键 + 修饰位折算的修饰键
+static uint8_t s_snap_nkeys, s_snap_btn;
+static uint16_t s_snap_consumer;
+// 监视页用的输入记录（输出任务执行完一项后在锁内记；ui_hid_snap_t 的字段，见 stick_ui.h）
+static struct {
+    uint8_t recent_code[UI_MON_RECENT], recent_mods[UI_MON_RECENT], nrecent;
+    uint32_t key_seq, key_ms, btn_seq, btn_ms, wheel_ms, rel_ms, abs_seq, abs_ms;
+    uint8_t btn_last;
+    int32_t wheel_sum, rel_x, rel_y;
+    uint16_t abs_x, abs_y;
+} s_mon;
+
+static hid_usb_mode_t s_mode;
+static TaskHandle_t s_task;
+static esp_timer_handle_t s_arm_timer, s_restart_timer;
+
+// ---- 只在输出任务里用 ----
+static held_t s_held[HELD_MAX];
+static uint8_t s_nheld, s_btn;
+static uint16_t s_consumer;                 // 按住的 Consumer 用途码（时间线 CONSUMER）
+static int64_t s_last_frame_us;
+static int64_t s_t0_us;                     // 上一项执行完的时刻（时间线项取理想时刻）
+static int64_t s_frame_ideal_us;            // 上一帧的理想时刻（时间线帧下限按它算，避免取整误差累积）
+
+// 电脑端按住状态：最近一帧键盘报告、鼠标键、多媒体键。RAM 一份（只输出任务写），RTC 一份（重启后读）
+typedef struct {
+    uint32_t magic;
+    uint8_t kb[8];
+    uint8_t btn, pad;
+    uint16_t consumer;
+    uint32_t check;
+} held_rec_t;
+static RTC_NOINIT_ATTR held_rec_t s_rtc_held;
+static held_rec_t s_hrec;
+static volatile bool s_recover;             // 重新枚举 / 恢复了，输出任务看一下要不要补发
+
+#define LOCK()   xSemaphoreTake(s_lock, portMAX_DELAY)
+#define UNLOCK() xSemaphoreGive(s_lock)
+
+static inline int64_t now_us(void) { return esp_timer_get_time(); }
+static void wake(void) { if (s_task) xTaskNotifyGive(s_task); }
+
+// ---------------- USB 模式 ----------------
+
+hid_usb_mode_t hid_usb_mode(void)
+{
+    nvs_handle_t h;
+    char v[8] = {0};
+    size_t n = sizeof(v);
+    if (nvs_open("hid", NVS_READONLY, &h) != ESP_OK) return HID_USB_HID;
+    esp_err_t err = nvs_get_str(h, "usb", v, &n);
+    nvs_close(h);
+    return (err == ESP_OK && strcmp(v, "serial") == 0) ? HID_USB_SERIAL : HID_USB_HID;
+}
+
+esp_err_t hid_usb_mode_set(hid_usb_mode_t mode)
+{
+    nvs_handle_t h;
+    ESP_RETURN_ON_ERROR(nvs_open("hid", NVS_READWRITE, &h), TAG, "nvs_open");
+    esp_err_t err = nvs_set_str(h, "usb", mode == HID_USB_SERIAL ? "serial" : "hid");
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+// ---------------- 队列 ----------------
+
+// 调用方持锁：丢掉整个队列、中止当前项，要求输出任务松开一切
+static uint32_t s_flushes[2];               // 各来源被清过几次（卡上播放据此发现被清、就此停下）
+
+static void flush_locked(void)
+{
+    s_flushes[HID_SRC_NET]++;
+    s_flushes[HID_SRC_APP]++;
+    s_count = 0;
+    s_head = 0;
+    s_done_seq = s_last_seq;
+    s_batch.on = false;
+    s_gen++;
+    s_release = true;
+}
+
+// 调用方持锁：只丢掉 src 来源的项（另一来源的保留、次序不变），要求输出任务松开一切。
+// 正在执行的项属于 src 才中止；done_seq 按剩余项重算，不回退。
+static void flush_src_locked(hid_src_t src)
+{
+    s_flushes[src]++;
+    uint16_t keep = 0;
+    for (uint16_t i = 0; i < s_count; i++) {
+        const hid_item_t *it = &s_q[(s_head + i) % HID_QUEUE_MAX];
+        if (it->src == src) continue;
+        if (keep != i) s_q[(s_head + keep) % HID_QUEUE_MAX] = *it;
+        keep++;
+    }
+    s_count = keep;
+    const bool stop_run = s_running && s_run_src == src;
+    if (stop_run) s_gen++;
+    uint32_t done = s_last_seq;
+    if (s_running && !stop_run) done = s_run_seq - 1;
+    else if (s_count) done = s_q[s_head].seq - 1;
+    if (done > s_done_seq) s_done_seq = done;
+    if (s_batch.on && s_batch.src == src) s_batch.on = false;
+    s_release = true;
+}
+
+bool hid_tag_valid(const char *tag)
+{
+    if (!tag) return false;
+    size_t n = 0;
+    for (; tag[n]; n++) {
+        const char c = tag[n];
+        if (n >= HID_TAG_MAX) return false;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '.' || c == ':' || c == '-')) return false;
+    }
+    return n > 0;
+}
+
+// 调用方持锁：记下新批次的标签与项数（环满了覆盖最老的；查不到时输出任务自己数）
+static void batch_record_locked(uint32_t seq, size_t count, const char *tag)
+{
+    batch_rec_t *b = &s_batches[seq % BATCH_RING];
+    b->seq = seq;
+    b->count = (uint16_t)count;
+    snprintf(b->tag, sizeof(b->tag), "%s", tag ? tag : "");
+}
+
+static bool armed_locked(void) { return s_armed && now_us() < s_arm_until_us; }
+
+size_t hid_count_items(const hid_action_t *actions, size_t n)
+{
+    size_t total = 0;
+    for (size_t i = 0; i < n; i++) total += actions[i].type == HID_A_TEXT ? strlen(actions[i].text) : 1;
+    return total;
+}
+
+static bool action_valid(const hid_action_t *a)
+{
+    switch (a->type) {
+    case HID_A_TAP:
+    case HID_A_DOWN:
+        return hid_key_code_valid(a->code);
+    case HID_A_UP:
+        return a->code == 0 || hid_key_code_valid(a->code);
+    case HID_A_TEXT: {
+        if (!a->text) return false;
+        size_t len = strlen(a->text);
+        if (len == 0 || len > HID_TEXT_MAX) return false;
+        uint8_t code;
+        bool shift;
+        for (size_t i = 0; i < len; i++) {
+            if (!hid_ascii_key(a->text[i], &code, &shift)) return false;
+        }
+        return true;
+    }
+    case HID_A_MOVE:
+        return abs(a->dx) <= HID_MOVE_MAX && abs(a->dy) <= HID_MOVE_MAX;
+    case HID_A_BTN_DOWN:
+    case HID_A_BTN_UP:
+    case HID_A_CLICK:
+        return a->code != 0 && (a->code & ~0x1F) == 0;
+    case HID_A_WHEEL:
+        return abs(a->dx) <= 127 && abs(a->dy) <= 127;
+    case HID_A_MEDIA:
+        return a->code != 0 && a->code <= HID_MEDIA_MAX;
+    case HID_A_WAIT:
+        return a->ms <= HID_WAIT_MAX;
+    case HID_A_RELEASE_ALL:   // 只走时间线
+    case HID_A_CONSUMER:
+    case HID_A_ABS_X:
+    case HID_A_MOVETO:
+        return false;
+    }
+    return false;
+}
+
+static void push_locked(const hid_item_t *it)
+{
+    s_q[(s_head + s_count) % HID_QUEUE_MAX] = *it;
+    s_count++;
+}
+
+esp_err_t hid_submit(const hid_action_t *actions, size_t n, hid_src_t src, uint32_t *seq)
+{
+    return hid_submit_tag(actions, n, src, NULL, seq);
+}
+
+esp_err_t hid_submit_tag(const hid_action_t *actions, size_t n, hid_src_t src, const char *tag, uint32_t *seq)
+{
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    if (!actions || n == 0) return ESP_ERR_INVALID_ARG;
+    if (tag && !hid_tag_valid(tag)) return ESP_ERR_INVALID_ARG;
+    for (size_t i = 0; i < n; i++) {
+        if (!action_valid(&actions[i])) return ESP_ERR_INVALID_ARG;
+    }
+    const size_t need = hid_count_items(actions, n);
+
+    LOCK();
+    const bool open = src == HID_SRC_NET ? armed_locked() : s_app;
+    esp_err_t err = ESP_OK;
+    if (!open) err = ESP_ERR_INVALID_STATE;
+    else if (!hid_mounted()) err = ESP_ERR_NOT_FINISHED;
+    else if (need > (size_t)(HID_QUEUE_MAX - s_count)) err = ESP_ERR_NO_MEM;
+    if (err != ESP_OK) {
+        UNLOCK();
+        return err;
+    }
+    const uint32_t id = ++s_last_seq;
+    batch_record_locked(id, need, tag);
+    for (size_t i = 0; i < n; i++) {
+        const hid_action_t *a = &actions[i];
+        hid_item_t it = {.type = a->type, .mods = a->mods, .code = a->code,
+                         .dx = a->dx, .dy = a->dy, .ms = a->ms, .seq = id, .src = (uint8_t)src};
+        if (a->type == HID_A_TEXT) {
+            for (const char *p = a->text; *p; p++) {
+                uint8_t code;
+                bool shift;
+                hid_ascii_key(*p, &code, &shift);
+                hid_item_t k = {.type = HID_A_TAP, .mods = shift ? 0x02 : 0, .code = code, .seq = id,
+                                .src = (uint8_t)src};
+                push_locked(&k);
+            }
+        } else {
+            push_locked(&it);
+        }
+    }
+    UNLOCK();
+    if (seq) *seq = id;
+    wake();
+    return ESP_OK;
+}
+
+// ---------------- 时间线 ----------------
+
+// 规则与 host/stick/hidtl.py 的 check 一致（原因不带数值，好用静态字符串）
+const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE])
+{
+    if (!rec) return "记录为空";
+    const unsigned dt = rec[0] | (unsigned)rec[1] << 8;
+    const uint8_t op = rec[2], a = rec[3];
+    const int8_t b = (int8_t)rec[4], c = (int8_t)rec[5];
+    if (dt > HID_TL_DT_MAX) return "dt 超出 0–5000";
+    if (op > HID_TL_MOVETO) return "op 认不出";
+    // a 按 u8、c 按 i8 读，不会越界；b 除 KEY_DOWN（修饰位）、CONSUMER（高 8 位）按 u8 读外限 ±127
+    if (op != HID_TL_KEY_DOWN && op != HID_TL_CONSUMER && op != HID_TL_ABS_X && op != HID_TL_MOVETO && b == -128)
+        return "字段超出范围";
+    switch ((hid_tl_op_t)op) {
+    case HID_TL_NOP:
+        return a == 0 && b == 0 && c == 0 ? NULL : "nop 的 a b c 必须为 0";
+    case HID_TL_RELEASE_ALL:
+        return a == 0 && b == 0 && c == 0 ? NULL : "release_all 的 a b c 必须为 0";
+    case HID_TL_CONSUMER:
+        if ((a | (unsigned)(uint8_t)b << 8) > HID_MEDIA_MAX) return "Consumer 用途码超出 0–0x3FF";
+        return c == 0 ? NULL : "consumer 的 c 必须为 0";
+    case HID_TL_ABS_X:
+    case HID_TL_MOVETO:
+        if ((a | (unsigned)(uint8_t)b << 8) > HID_ABS_MAX) return "绝对坐标超出 0–32767";
+        return c == 0 ? NULL : "abs_x / moveto 的 c 必须为 0";
+    case HID_TL_KEY_DOWN:
+        if (!hid_key_code_valid(a)) return "键码不在键名表里";
+        return c == 0 ? NULL : "key_down 的 c 必须为 0";
+    case HID_TL_KEY_UP:
+        if (a != 0 && !hid_key_code_valid(a)) return "键码不在键名表里";
+        return b == 0 && c == 0 ? NULL : "key_up 的 b c 必须为 0";
+    case HID_TL_MOVE:
+        if (a != 0) return "move 的 a 必须为 0";
+        return c == -128 ? "位移超出 ±127" : NULL;
+    case HID_TL_WHEEL:
+        if (a != 0) return "wheel 的 a 必须为 0";
+        return c == -128 ? "位移超出 ±127" : NULL;
+    case HID_TL_BTN_DOWN:
+    case HID_TL_BTN_UP:
+        if (a < 1 || a > 0x1F) return "鼠标键位超出 1–0x1F";
+        if (b == 0 && c == 0) return NULL;
+        return op == HID_TL_BTN_DOWN ? "btn_down 的 b c 必须为 0" : "btn_up 的 b c 必须为 0";
+    }
+    return "op 认不出";
+}
+
+// 已校验的记录 → 队列项（按住表、鼠标键状态与 JSON 动作共用同一套执行逻辑）
+static hid_item_t tl_item(const uint8_t *r, uint32_t seq, hid_src_t src)
+{
+    const uint8_t a = r[3];
+    const int8_t b = (int8_t)r[4], c = (int8_t)r[5];
+    hid_item_t it = {.seq = seq, .dt = (uint16_t)(r[0] | r[1] << 8), .tl = true, .src = (uint8_t)src};
+    switch ((hid_tl_op_t)r[2]) {
+    case HID_TL_NOP:      it.type = HID_A_WAIT; break;   // ms 0：只占 dt
+    case HID_TL_KEY_DOWN: it.type = HID_A_DOWN; it.code = a; it.mods = (uint8_t)b; break;
+    case HID_TL_KEY_UP:   it.type = HID_A_UP; it.code = a; break;
+    case HID_TL_MOVE:     it.type = HID_A_MOVE; it.dx = b; it.dy = c; break;
+    case HID_TL_BTN_DOWN: it.type = HID_A_BTN_DOWN; it.code = a; break;
+    case HID_TL_BTN_UP:   it.type = HID_A_BTN_UP; it.code = a; break;
+    case HID_TL_WHEEL:    it.type = HID_A_WHEEL; it.dy = b; it.dx = c; break;
+    case HID_TL_RELEASE_ALL: it.type = HID_A_RELEASE_ALL; break;
+    case HID_TL_CONSUMER: it.type = HID_A_CONSUMER; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
+    case HID_TL_ABS_X:    it.type = HID_A_ABS_X; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
+    case HID_TL_MOVETO:   it.type = HID_A_MOVETO; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
+    }
+    return it;
+}
+
+esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint32_t *seq, size_t *bad)
+{
+    return hid_submit_timeline_tag(rec, n, src, NULL, seq, bad);
+}
+
+esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
+                                  size_t *bad)
+{
+    if (bad) *bad = n;
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    if (!rec || n == 0) {
+        if (bad) *bad = 0;
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (tag && !hid_tag_valid(tag)) return ESP_ERR_INVALID_ARG;   // *bad = n：不是记录的错
+    for (size_t i = 0; i < n; i++) {
+        if (hid_timeline_check(rec + i * HID_TL_REC_SIZE)) {
+            if (bad) *bad = i;
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
+    LOCK();
+    const bool open = src == HID_SRC_NET ? armed_locked() : s_app;
+    esp_err_t err = ESP_OK;
+    if (!open) err = ESP_ERR_INVALID_STATE;
+    else if (!hid_mounted()) err = ESP_ERR_NOT_FINISHED;
+    else if (n > (size_t)(HID_QUEUE_MAX - s_count)) err = ESP_ERR_NO_MEM;
+    if (err != ESP_OK) {
+        UNLOCK();
+        return err;
+    }
+    const uint32_t id = ++s_last_seq;
+    batch_record_locked(id, n, tag);
+    for (size_t i = 0; i < n; i++) {
+        const hid_item_t it = tl_item(rec + i * HID_TL_REC_SIZE, id, src);
+        push_locked(&it);
+    }
+    UNLOCK();
+    if (seq) *seq = id;
+    wake();
+    return ESP_OK;
+}
+
+void hid_cancel(hid_src_t src)
+{
+    if (!s_lock) return;
+    LOCK();
+    flush_src_locked(src);
+    UNLOCK();
+    wake();
+}
+
+uint32_t hid_flush_count(hid_src_t src)
+{
+    if (!s_lock) return 0;
+    LOCK();
+    const uint32_t n = s_flushes[src];
+    UNLOCK();
+    return n;
+}
+
+bool hid_src_open(hid_src_t src)
+{
+    if (!s_lock) return false;
+    LOCK();
+    const bool open = src == HID_SRC_NET ? armed_locked() : s_app;
+    UNLOCK();
+    return open;
+}
+
+size_t hid_queue_free(void)
+{
+    if (!s_lock) return 0;
+    LOCK();
+    const size_t n = HID_QUEUE_MAX - s_count;
+    UNLOCK();
+    return n;
+}
+
+uint32_t hid_done_seq(void)
+{
+    if (!s_lock) return 0;
+    LOCK();
+    const uint32_t n = s_done_seq;
+    UNLOCK();
+    return n;
+}
+
+bool hid_busy(void)
+{
+    if (!s_lock) return false;
+    LOCK();
+    const bool busy = s_count > 0 || s_running;
+    UNLOCK();
+    return busy;
+}
+
+// ---------------- 闸门 ----------------
+
+static int32_t armed_left_s_locked(void)
+{
+    if (!armed_locked()) return 0;
+    return (int32_t)((s_arm_until_us - now_us() + 999999) / 1000000);
+}
+
+static void set_stopped_locked(const char *why)
+{
+    s_stopped = true;
+    strncpy(s_stop_why, why, sizeof(s_stop_why) - 1);
+    s_stop_why[sizeof(s_stop_why) - 1] = 0;
+    s_stop_ms = (uint32_t)(now_us() / 1000);
+}
+
+// 租约到期：清掉网络项、松开全部、上锁；应用来源照常
+static void lease_expire(void)
+{
+    LOCK();
+    if (!s_armed || armed_locked()) {   // 已上锁，或刚续期
+        UNLOCK();
+        return;
+    }
+    flush_src_locked(HID_SRC_NET);
+    s_armed = false;
+    set_stopped_locked("lease");
+    esp_timer_stop(s_arm_timer);        // 锁内停：不会和并发的续期打架
+    UNLOCK();
+    wake();
+    status_clear(STATUS_HID_ARMED);
+    status_event(STATUS_HID_STOPPED, -1, "lease");
+    ESP_LOGW(TAG, "租约到期：清网络来源、松开全部、上锁");
+}
+
+// 每秒一次：更新倒计时，到期按租约到期处理
+static void arm_tick(void *arg)
+{
+    LOCK();
+    const int32_t left = armed_left_s_locked();
+    UNLOCK();
+    if (left <= 0) lease_expire();
+    else status_set(STATUS_HID_ARMED, left, NULL);
+}
+
+esp_err_t hid_arm(uint32_t seconds)
+{
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    if (seconds < 1 || seconds > 600) return ESP_ERR_INVALID_ARG;
+    LOCK();
+    const bool renew = armed_locked();
+    s_armed = true;
+    s_arm_until_us = now_us() + (int64_t)seconds * 1000000;
+    esp_timer_stop(s_arm_timer);
+    esp_timer_start_periodic(s_arm_timer, 1000000);
+    UNLOCK();
+    status_set(STATUS_HID_ARMED, (int32_t)seconds, NULL);
+    ESP_LOGI(TAG, "网络来源%s %u 秒", renew ? "续期" : "解锁", (unsigned)seconds);
+    return ESP_OK;
+}
+
+// 只上锁；已入队的动作照常发完。主机的 disarm 走 hid_stop
+void hid_disarm(void)
+{
+    if (!s_lock) return;
+    LOCK();
+    s_armed = false;
+    esp_timer_stop(s_arm_timer);
+    UNLOCK();
+    status_clear(STATUS_HID_ARMED);
+}
+
+bool hid_armed(void)
+{
+    if (!s_lock) return false;
+    LOCK();
+    const bool a = armed_locked();
+    UNLOCK();
+    return a;
+}
+
+void hid_app_allow(bool allow)
+{
+    if (!s_lock) return;
+    LOCK();
+    const bool closing = s_app && !allow;
+    s_app = allow;
+    s_app_paused = false;
+    if (closing) flush_src_locked(HID_SRC_APP);   // 清掉应用项、松开全部；网络项照常
+    UNLOCK();
+    if (closing) wake();
+    ESP_LOGI(TAG, "应用来源%s", allow ? "开" : "关");
+}
+
+void hid_stop(const char *why)
+{
+    if (!s_lock) return;
+    if (!why) why = "";
+    LOCK();
+    flush_locked();
+    s_armed = false;
+    if (s_app) s_app_paused = true;
+    s_app = false;
+    set_stopped_locked(why);
+    esp_timer_stop(s_arm_timer);
+    UNLOCK();
+    wake();
+    status_clear(STATUS_HID_ARMED);
+    status_event(STATUS_HID_STOPPED, -1, why);
+    ESP_LOGW(TAG, "急停：%s", why);
+}
+
+bool hid_app_resume(void)
+{
+    if (!s_lock) return false;
+    LOCK();
+    const bool resume = s_app_paused;
+    if (resume) {
+        s_app_paused = false;
+        s_app = true;
+    }
+    UNLOCK();
+    if (resume) ESP_LOGI(TAG, "应用来源恢复（BOOT）");
+    return resume;
+}
+
+bool hid_press_was_stop(void) { return s_press_stop; }
+
+void hid_core_usb_up(void)
+{
+    s_recover = true;
+    wake();
+}
+
+void hid_core_usb_lost(void)
+{
+    if (!s_lock) return;
+    LOCK();
+    const bool busy = s_count > 0 || s_active;
+    flush_locked();
+    UNLOCK();
+    wake();
+    if (busy) ESP_LOGW(TAG, "USB 断开或挂起，丢掉未发的动作");
+}
+
+// ---------------- 输出 ----------------
+
+static inline bool aborted(uint32_t gen) { return gen != s_gen; }
+
+static void set_active(bool on)
+{
+    if (s_active == on) return;
+    s_active = on;
+    if (on) status_set(STATUS_HID_ACTIVE, -1, NULL);
+    else status_clear(STATUS_HID_ACTIVE);
+}
+
+static uint32_t held_check(const held_rec_t *r)
+{
+    uint32_t h = r->magic ^ 0x9E3779B9u;
+    const uint8_t *p = r->kb;
+    for (size_t i = 0; i < offsetof(held_rec_t, check) - offsetof(held_rec_t, kb); i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+static bool held_dirty(const held_rec_t *r)
+{
+    if (r->btn || r->consumer) return true;
+    for (int i = 0; i < 8; i++) {
+        if (r->kb[i]) return true;
+    }
+    return false;
+}
+
+// 发出一帧后记下电脑端的按住状态（只输出任务调）
+static void held_note(uint8_t rid, const uint8_t *d)
+{
+    switch (rid) {
+    case HID_RID_KEYBOARD: memcpy(s_hrec.kb, d, 8); break;
+    case HID_RID_MOUSE:    s_hrec.btn = d[0]; break;
+    case HID_RID_CONSUMER: s_hrec.consumer = (uint16_t)(d[0] | d[1] << 8); break;
+    default: return;
+    }
+    s_hrec.magic = HELD_MAGIC;
+    s_hrec.check = held_check(&s_hrec);
+    s_rtc_held = s_hrec;
+}
+
+// 发一帧：离上一帧不少于 gap_us，等端点空闲；被急停或断开就返回 false
+static bool send_frame(uint32_t gen, uint32_t gap_us, uint8_t rid, const void *data, uint16_t len)
+{
+    for (int64_t left = s_last_frame_us + gap_us - now_us(); left > 0; left = s_last_frame_us + gap_us - now_us()) {
+        vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
+    }
+    for (int i = 0; !hid_usb_ready(); i++) {
+        if (i >= READY_WAIT_MS || aborted(gen) || !hid_mounted()) return false;
+        vTaskDelay(1);
+    }
+    if (aborted(gen) || !hid_usb_send(rid, data, len)) return false;
+    s_last_frame_us = now_us();
+    held_note(rid, data);
+    return true;
+}
+
+// 重新枚举 / 恢复后：电脑端还记着按住的，补按一下再松开（输出任务里调）
+static void recover_held(void)
+{
+    if (!held_dirty(&s_hrec) || !hid_mounted()) return;
+    vTaskDelay(pdMS_TO_TICKS(RECOVER_DELAY_MS));
+    const held_rec_t r = s_hrec;
+    const uint32_t gen = s_gen;
+    static const uint8_t z[8] = {0};
+    bool ok = true;
+    for (int i = 0; i < 8; i++) {
+        if (r.kb[i]) {
+            ok = send_frame(gen, FRAME_US, HID_RID_KEYBOARD, r.kb, 8) && send_frame(gen, FRAME_US, HID_RID_KEYBOARD, z, 8);
+            break;
+        }
+    }
+    if (ok && r.btn) {
+        const uint8_t m[5] = {r.btn};
+        ok = send_frame(gen, FRAME_US, HID_RID_MOUSE, m, 5) && send_frame(gen, FRAME_US, HID_RID_MOUSE, z, 5);
+    }
+    if (ok && r.consumer) {
+        const uint8_t c[2] = {(uint8_t)(r.consumer & 0xFF), (uint8_t)(r.consumer >> 8)};
+        ok = send_frame(gen, FRAME_US, HID_RID_CONSUMER, c, 2) && send_frame(gen, FRAME_US, HID_RID_CONSUMER, z, 2);
+    }
+    ESP_LOGW(TAG, "电脑端还按着（修饰 %02X 键 %02X %02X %02X 鼠标键 %02X 多媒体 %04X），补按再松开%s",
+             r.kb[0], r.kb[2], r.kb[3], r.kb[4], r.btn, r.consumer, ok ? "" : "：没发完，下次枚举再补");
+}
+
+// 正常重启前（esp_restart 的关机钩子，崩溃不走这里）：清队列、等输出任务发全零报告
+static void hid_shutdown(void)
+{
+    if (!s_lock || !hid_mounted()) return;
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(SHUTDOWN_WAIT_MS)) != pdTRUE) return;
+    flush_locked();
+    xSemaphoreGive(s_lock);
+    wake();
+    for (int i = 0; i < SHUTDOWN_WAIT_MS / 5 && held_dirty(&s_hrec); i++) vTaskDelay(pdMS_TO_TICKS(5));
+}
+
+// 键盘报告：按住的键 + 额外一个键（0 = 无）
+static bool send_keyboard(uint32_t gen, uint32_t gap_us, uint8_t extra_code, uint8_t extra_mods)
+{
+    uint8_t r[8] = {0};   // 修饰位、保留、6 个键
+    uint8_t mods = extra_mods;
+    int k = 2;
+    for (int i = 0; i < s_nheld; i++) {
+        const held_t *h = &s_held[i];
+        mods |= h->mods;
+        if (h->code >= HID_KEY_MOD_MIN && h->code <= HID_KEY_MOD_MAX) mods |= 1u << (h->code - HID_KEY_MOD_MIN);
+        else if (k < 8) r[k++] = h->code;
+    }
+    if (extra_code >= HID_KEY_MOD_MIN && extra_code <= HID_KEY_MOD_MAX) mods |= 1u << (extra_code - HID_KEY_MOD_MIN);
+    else if (extra_code && k < 8) r[k++] = extra_code;
+    r[0] = mods;
+    return send_frame(gen, gap_us, HID_RID_KEYBOARD, r, sizeof(r));
+}
+
+static bool send_mouse(uint32_t gen, uint32_t gap_us, int8_t x, int8_t y, int8_t wheel, int8_t pan)
+{
+    const uint8_t r[5] = {s_btn, (uint8_t)x, (uint8_t)y, (uint8_t)wheel, (uint8_t)pan};
+    return send_frame(gen, gap_us, HID_RID_MOUSE, r, sizeof(r));
+}
+
+static bool send_consumer(uint32_t gen, uint32_t gap_us, uint16_t code)
+{
+    const uint8_t r[2] = {(uint8_t)(code & 0xFF), (uint8_t)(code >> 8)};
+    return send_frame(gen, gap_us, HID_RID_CONSUMER, r, sizeof(r));
+}
+
+static int held_find(uint8_t code)
+{
+    for (int i = 0; i < s_nheld; i++) {
+        if (s_held[i].code == code) return i;
+    }
+    return -1;
+}
+
+static int held_plain_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < s_nheld; i++) {
+        if (s_held[i].code < HID_KEY_MOD_MIN) n++;
+    }
+    return n;
+}
+
+// 持锁、只在输出任务里调：给状态查询留一份按住状态。键 = 按住的用途码，
+// 再加上按住时带的修饰位折算成的修饰键（0xE0–0xE7），即电脑看到的按住状态
+static void snap_held_locked(void)
+{
+    uint8_t n = 0, mods = 0;
+    for (int i = 0; i < s_nheld; i++) {
+        s_snap_keys[n++] = s_held[i].code;
+        mods |= s_held[i].mods;
+    }
+    for (int bit = 0; bit < 8; bit++) {
+        const uint8_t code = HID_KEY_MOD_MIN + bit;
+        if ((mods & (1u << bit)) && held_find(code) < 0) s_snap_keys[n++] = code;
+    }
+    s_snap_nkeys = n;
+    s_snap_btn = s_btn;
+    s_snap_consumer = s_consumer;
+}
+
+// 持锁：输出任务取出一批的第一项时，开始记这一批（标签、项数从环里查，查不到就数队列里剩下的同批项）
+static void batch_begin_locked(const hid_item_t *it)
+{
+    const batch_rec_t *b = &s_batches[it->seq % BATCH_RING];
+    s_batch.on = true;
+    s_batch.src = it->src;
+    s_batch.seq = it->seq;
+    s_batch.done = 0;
+    s_batch.started_ms = (uint32_t)(now_us() / 1000);
+    if (b->seq == it->seq) {
+        s_batch.count = b->count;
+        memcpy(s_batch.tag, b->tag, sizeof(s_batch.tag));
+    } else {
+        uint16_t n = 1;
+        while (n <= s_count && s_q[(s_head + n - 1) % HID_QUEUE_MAX].seq == it->seq) n++;
+        s_batch.count = n;
+        s_batch.tag[0] = 0;
+    }
+}
+
+// 等到 end（esp_timer 微秒）；急停时提前返回 false
+static bool wait_until(uint32_t gen, int64_t end)
+{
+    for (int64_t left = end - now_us(); left > 0 && !aborted(gen); left = end - now_us()) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((left + 999) / 1000));
+    }
+    return !aborted(gen);
+}
+
+// 绝对指针报告。键位恒为 0：按键只走相对鼠标报告，免得两个集合各记一份按键状态而卡键
+static uint16_t s_abs_x;   // 只在输出任务里用
+
+static bool send_absmouse(uint32_t gen, uint32_t gap_us, uint16_t x, uint16_t y)
+{
+    if (x == 0 && y == 0) y = 1;   // Windows 忽略 X、Y 都为 0 的绝对报告（11-30 实测）；(0,1) 仍落在像素 (0,0)
+    const uint8_t r[7] = {0, (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8), 0, 0};
+    return send_frame(gen, gap_us, HID_RID_ABSMOUSE, r, sizeof(r));
+}
+
+// 不发帧的项：排程时不受帧间隔下限约束，也不更新上一帧时刻
+static bool no_frame(uint8_t type) { return type == HID_A_WAIT || type == HID_A_ABS_X; }
+
+static int8_t clamp127(int v) { return (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v); }
+
+// ideal：时间线项的理想时刻（JSON 动作为 0）；多帧的时间线项按它排后面几帧
+static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
+{
+    const uint8_t code = (uint8_t)it->code;
+    const uint32_t gap = it->tl ? TL_FRAME_US : FRAME_US;
+    switch ((hid_action_type_t)it->type) {
+    case HID_A_TAP:
+    case HID_A_TEXT:   // 入队时已展开，不会出现
+        return send_keyboard(gen, gap, code, it->mods) && send_keyboard(gen, gap, 0, 0);
+    case HID_A_DOWN: {
+        const int i = held_find(code);
+        if (i >= 0) {
+            s_held[i].mods = it->mods;
+        } else if (s_nheld >= HELD_MAX || (code < HID_KEY_MOD_MIN && held_plain_count() >= 6)) {
+            ESP_LOGW(TAG, "同时按住的键超过 6 个，忽略 0x%02X", code);
+            return true;
+        } else {
+            s_held[s_nheld++] = (held_t){.code = code, .mods = it->mods};
+        }
+        return send_keyboard(gen, gap, 0, 0);
+    }
+    case HID_A_UP:
+        if (code == 0) {
+            s_nheld = 0;
+        } else {
+            const int i = held_find(code);
+            if (i >= 0) s_held[i] = s_held[--s_nheld];
+        }
+        return send_keyboard(gen, gap, 0, 0);
+    case HID_A_MOVE: {
+        if (it->tl) return send_mouse(gen, gap, (int8_t)it->dx, (int8_t)it->dy, 0, 0);   // 恰好一帧
+        int dx = it->dx, dy = it->dy;
+        while (dx || dy) {
+            const int8_t sx = clamp127(dx), sy = clamp127(dy);
+            if (!send_mouse(gen, gap, sx, sy, 0, 0)) return false;
+            dx -= sx;
+            dy -= sy;
+        }
+        return true;
+    }
+    case HID_A_BTN_DOWN:
+        s_btn |= code;
+        return send_mouse(gen, gap, 0, 0, 0, 0);
+    case HID_A_BTN_UP:
+        s_btn &= ~code;
+        return send_mouse(gen, gap, 0, 0, 0, 0);
+    case HID_A_CLICK: {
+        const uint8_t keep = s_btn;
+        s_btn = keep | code;
+        const bool ok = send_mouse(gen, gap, 0, 0, 0, 0);
+        s_btn = keep & ~code;
+        return ok && send_mouse(gen, gap, 0, 0, 0, 0);
+    }
+    case HID_A_WHEEL:
+        return send_mouse(gen, gap, 0, 0, (int8_t)it->dy, (int8_t)it->dx);
+    case HID_A_MEDIA:   // 单击之后 Consumer 归零（也松开了时间线按住的码）
+        s_consumer = 0;
+        return send_consumer(gen, gap, it->code) && send_consumer(gen, gap, 0);
+    case HID_A_CONSUMER:
+        s_consumer = it->code;
+        return send_consumer(gen, gap, s_consumer);
+    case HID_A_RELEASE_ALL:   // 三帧：后两帧在理想时刻 + 4 / 8 ms（另守实际帧间隔下限）
+        s_nheld = 0;
+        s_btn = 0;
+        s_consumer = 0;
+        return send_keyboard(gen, gap, 0, 0) &&
+               (!ideal || wait_until(gen, ideal + TL_FRAME_US)) && send_mouse(gen, gap, 0, 0, 0, 0) &&
+               (!ideal || wait_until(gen, ideal + 2 * TL_FRAME_US)) && send_consumer(gen, gap, 0);
+    case HID_A_ABS_X:
+        s_abs_x = it->code;
+        return true;
+    case HID_A_MOVETO:
+        return send_absmouse(gen, gap, s_abs_x, it->code);
+    case HID_A_WAIT:   // 时间线 NOP 也映射到这里（ms 0）
+        return it->ms == 0 || wait_until(gen, now_us() + (int64_t)it->ms * 1000);
+    }
+    return true;
+}
+
+// 急停或断开之后：本地状态清零；还连着就发全零报告，让电脑松开一切
+static void release_all(uint32_t gen)
+{
+    s_nheld = 0;
+    s_btn = 0;
+    s_consumer = 0;
+    if (!hid_mounted()) return;
+    send_keyboard(gen, FRAME_US, 0, 0);
+    send_mouse(gen, FRAME_US, 0, 0, 0, 0);
+    send_consumer(gen, FRAME_US, 0);
+}
+
+// 持锁、只在输出任务里调：记下刚执行完的一项给监视页（只记电脑实际收到的输入）
+static void mon_note_locked(const hid_item_t *it)
+{
+    const uint32_t ms = (uint32_t)(now_us() / 1000) | 1;   // 0 留给「没有过」
+    switch ((hid_action_type_t)it->type) {
+    case HID_A_TAP:
+    case HID_A_DOWN:
+        if (s_mon.nrecent == UI_MON_RECENT) {
+            memmove(s_mon.recent_code, s_mon.recent_code + 1, UI_MON_RECENT - 1);
+            memmove(s_mon.recent_mods, s_mon.recent_mods + 1, UI_MON_RECENT - 1);
+            s_mon.nrecent--;
+        }
+        s_mon.recent_code[s_mon.nrecent] = (uint8_t)it->code;
+        s_mon.recent_mods[s_mon.nrecent++] = it->mods;
+        s_mon.key_seq++;
+        s_mon.key_ms = ms;
+        break;
+    case HID_A_MOVE:
+        s_mon.rel_x += it->dx;
+        s_mon.rel_y += it->dy;
+        s_mon.rel_ms = ms;
+        break;
+    case HID_A_BTN_DOWN:
+    case HID_A_CLICK:
+        s_mon.btn_last = (uint8_t)it->code;
+        s_mon.btn_seq++;
+        s_mon.btn_ms = ms;
+        break;
+    case HID_A_WHEEL:
+        s_mon.wheel_sum += it->dy ? it->dy : it->dx;
+        s_mon.wheel_ms = ms;
+        break;
+    case HID_A_MOVETO:
+        s_mon.abs_x = s_abs_x;
+        s_mon.abs_y = it->code;
+        s_mon.abs_seq++;
+        s_mon.abs_ms = ms;
+        break;
+    default: break;
+    }
+}
+
+// 监视页的数据源（LVGL 任务里调，每 50 ms 一次）
+static void monitor_fill(ui_hid_snap_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    if (!s_lock) return;
+    LOCK();
+    o->armed = armed_locked();
+    o->armed_left_s = armed_left_s_locked();
+    o->app_allowed = s_app;
+    o->active = s_active;
+    o->queue = s_count;
+    o->batch_on = s_batch.on;
+    o->batch_src = s_batch.src;
+    o->batch_done = s_batch.done;
+    o->batch_count = s_batch.count;
+    memcpy(o->batch_tag, s_batch.tag, sizeof(o->batch_tag));
+    o->nkeys = s_snap_nkeys < sizeof(o->keys) ? s_snap_nkeys : sizeof(o->keys);
+    memcpy(o->keys, s_snap_keys, o->nkeys);
+    o->btn = s_snap_btn;
+    memcpy(o->recent_code, s_mon.recent_code, sizeof(o->recent_code));
+    memcpy(o->recent_mods, s_mon.recent_mods, sizeof(o->recent_mods));
+    o->nrecent = s_mon.nrecent;
+    o->key_seq = s_mon.key_seq;
+    o->key_ms = s_mon.key_ms;
+    o->btn_seq = s_mon.btn_seq;
+    o->btn_ms = s_mon.btn_ms;
+    o->btn_last = s_mon.btn_last;
+    o->wheel_sum = s_mon.wheel_sum;
+    o->wheel_ms = s_mon.wheel_ms;
+    o->rel_x = s_mon.rel_x;
+    o->rel_y = s_mon.rel_y;
+    o->rel_ms = s_mon.rel_ms;
+    o->abs_x = s_mon.abs_x;
+    o->abs_y = s_mon.abs_y;
+    o->abs_seq = s_mon.abs_seq;
+    o->abs_ms = s_mon.abs_ms;
+    UNLOCK();
+}
+
+static void out_task(void *arg)
+{
+    int64_t idle_since = 0;
+    for (;;) {
+        if (s_recover) {
+            s_recover = false;
+            recover_held();
+        }
+        hid_item_t it = {0};
+        bool have = false, rel;
+        LOCK();
+        rel = s_release;
+        s_release = false;
+        if (!rel && s_count) {
+            it = s_q[s_head];
+            s_head = (s_head + 1) % HID_QUEUE_MAX;
+            s_count--;
+            have = true;
+            s_running = true;
+            s_run_seq = it.seq;
+            s_run_src = it.src;
+            if (!s_batch.on || s_batch.seq != it.seq) batch_begin_locked(&it);
+        }
+        const uint32_t gen = s_gen;
+        UNLOCK();
+
+        if (rel) {
+            release_all(gen);
+            s_t0_us = now_us();
+            s_frame_ideal_us = s_last_frame_us;
+            LOCK();
+            snap_held_locked();
+            UNLOCK();
+            set_active(false);
+            continue;
+        }
+        if (have) {
+            set_active(true);
+            // 时间线按理想时刻排程：本项理想时刻 = 上一项理想完成时刻 + dt，帧再不早于上一帧理想时刻 + 下限。
+            // 下一项从理想时刻算起，节拍取整（每项晚 0–1 ms）不累积；落后超过 TL_RESYNC_US
+            // （含空闲后的第一项）就从现在重新算，不连发补课。帧间隔下限另由 send_frame 按实际时刻保证。
+            bool ok = true;
+            int64_t ideal = 0;
+            if (it.tl) {
+                const int64_t now0 = now_us();
+                ideal = s_t0_us + (int64_t)it.dt * 1000;
+                if (!no_frame(it.type) && ideal < s_frame_ideal_us + TL_FRAME_US) ideal = s_frame_ideal_us + TL_FRAME_US;
+                if (ideal < now0 - TL_RESYNC_US) ideal = now0;
+                ok = wait_until(gen, ideal);
+            }
+            if (ok) ok = run_item(&it, gen, ideal);
+            const int64_t end = now_us();
+            // 多帧的时间线项（RELEASE_ALL）以末帧的理想时刻为执行完的时刻
+            const int64_t ideal_end = ideal + (it.type == HID_A_RELEASE_ALL ? RELEASE_SPAN_US : 0);
+            if (it.tl && ok && end - ideal_end <= TL_RESYNC_US) {
+                s_t0_us = ideal_end;
+                if (!no_frame(it.type)) s_frame_ideal_us = ideal_end;
+            } else {
+                s_t0_us = end;
+                s_frame_ideal_us = s_last_frame_us;
+            }
+            LOCK();
+            s_running = false;
+            if (ok && gen == s_gen) {
+                mon_note_locked(&it);
+                s_sent++;
+                if (s_batch.on && s_batch.seq == it.seq) s_batch.done++;
+            }
+            // 不在执行了：队首之前的批次都已发完或已丢弃（失败的项也算丢弃）
+            const uint32_t done = s_count ? s_q[s_head].seq - 1 : s_last_seq;
+            if (done > s_done_seq) s_done_seq = done;
+            if (s_batch.on && (s_count == 0 || s_q[s_head].seq != s_batch.seq)) s_batch.on = false;
+            snap_held_locked();
+            UNLOCK();
+            idle_since = now_us();
+            continue;
+        }
+        if (s_active) {
+            const int64_t left_ms = ACTIVE_HOLD_MS - (now_us() - idle_since) / 1000;
+            if (left_ms <= 0) set_active(false);
+            else ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left_ms));
+        } else {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        }
+    }
+}
+
+// ---------------- 状态 ----------------
+
+void hid_state_json(cJSON *o)
+{
+    LOCK();
+    const bool armed = armed_locked();
+    const int32_t left = armed_left_s_locked();
+    const bool app = s_app, app_paused = s_app_paused;
+    const uint32_t queue = s_count, sent = s_sent, last = s_last_seq, done = s_done_seq;
+    const bool stopped = s_stopped;
+    char why[sizeof(s_stop_why)];
+    memcpy(why, s_stop_why, sizeof(why));
+    const uint32_t stop_ms = s_stop_ms;
+    uint8_t keys[sizeof(s_snap_keys)];
+    const uint8_t nkeys = s_snap_nkeys, btn = s_snap_btn;
+    const uint16_t consumer = s_snap_consumer;
+    memcpy(keys, s_snap_keys, nkeys);
+    const batch_cur_t batch = s_batch;
+    UNLOCK();
+    const uint8_t leds = hid_usb_leds();
+
+    cJSON_AddStringToObject(o, "usb", s_mode == HID_USB_SERIAL ? "serial" : "hid");
+    cJSON_AddBoolToObject(o, "mounted", hid_mounted());
+    cJSON_AddBoolToObject(o, "armed", armed);
+    cJSON_AddNumberToObject(o, "armed_left_s", left);
+    cJSON_AddBoolToObject(o, "app_allowed", app);
+    cJSON_AddBoolToObject(o, "app_paused", app_paused);
+    cJSON_AddBoolToObject(o, "active", s_active);
+    cJSON_AddNumberToObject(o, "queue", queue);
+    cJSON_AddNumberToObject(o, "queue_max", HID_QUEUE_MAX);
+    cJSON_AddNumberToObject(o, "sent", sent);
+    cJSON_AddNumberToObject(o, "last_seq", last);
+    cJSON_AddNumberToObject(o, "done_seq", done);
+    cJSON *l = cJSON_AddObjectToObject(o, "leds");
+    cJSON_AddBoolToObject(l, "num", leds & 0x01);
+    cJSON_AddBoolToObject(l, "caps", leds & 0x02);
+    cJSON_AddBoolToObject(l, "scroll", leds & 0x04);
+    cJSON *h = cJSON_AddObjectToObject(o, "held");
+    cJSON *k = cJSON_AddArrayToObject(h, "keys");
+    for (int i = 0; i < nkeys; i++) cJSON_AddItemToArray(k, cJSON_CreateNumber(keys[i]));
+    cJSON_AddNumberToObject(h, "buttons", btn);
+    cJSON_AddNumberToObject(h, "consumer", consumer);
+    if (batch.on) {
+        cJSON *b = cJSON_AddObjectToObject(o, "batch");
+        cJSON_AddNumberToObject(b, "seq", batch.seq);
+        if (batch.tag[0]) cJSON_AddStringToObject(b, "tag", batch.tag);
+        else cJSON_AddNullToObject(b, "tag");
+        cJSON_AddNumberToObject(b, "started_ms", batch.started_ms);
+        cJSON_AddNumberToObject(b, "done", batch.done);
+        cJSON_AddNumberToObject(b, "count", batch.count);
+    } else {
+        cJSON_AddNullToObject(o, "batch");
+    }
+    if (stopped) {
+        cJSON *s = cJSON_AddObjectToObject(o, "stopped");
+        cJSON_AddStringToObject(s, "why", why);
+        cJSON_AddNumberToObject(s, "ms", stop_ms);
+    } else {
+        cJSON_AddNullToObject(o, "stopped");
+    }
+}
+
+static void info_hid(cJSON *root)
+{
+    cJSON *h = cJSON_AddObjectToObject(root, "hid");
+    cJSON_AddStringToObject(h, "usb", s_mode == HID_USB_SERIAL ? "serial" : "hid");
+    cJSON_AddBoolToObject(h, "mounted", hid_mounted());
+    cJSON_AddBoolToObject(h, "armed", hid_armed());
+}
+
+// ---------------- BOOT 急停 ----------------
+
+// 只旁听：解锁或输出期间按下即急停，平时不管（BOOT 还用于进恢复、配网）
+// BOOT 事件环（GET /v1/button）：主机按 since 增量取。只在按键任务里写，读的时候持 s_btn_mux
+#define BTN_RING 32
+static struct {
+    uint32_t seq, ms;
+    uint8_t ev;
+    bool stop;
+} s_btn_ring[BTN_RING];
+static uint32_t s_btn_seq;
+static portMUX_TYPE s_btn_mux = portMUX_INITIALIZER_UNLOCKED;
+static const char *const s_btn_names[] = {"down", "up", "click", "double", "long", "hold"};
+
+static void on_button(button_event_t ev, void *ctx)
+{
+    if (ev == BUTTON_DOWN) {
+        LOCK();
+        const bool live = armed_locked() || s_count > 0 || s_active;
+        UNLOCK();
+        s_press_stop = live;
+        if (live) {
+            button_mark_stop();   // 系统手势（配对允许 / 拒绝）据此不认这一按
+            hid_stop("boot");
+        }
+    }
+    if ((unsigned)ev >= sizeof(s_btn_names) / sizeof(s_btn_names[0])) return;
+    taskENTER_CRITICAL(&s_btn_mux);
+    const uint32_t seq = ++s_btn_seq;
+    s_btn_ring[seq % BTN_RING].seq = seq;
+    s_btn_ring[seq % BTN_RING].ms = (uint32_t)(now_us() / 1000);
+    s_btn_ring[seq % BTN_RING].ev = (uint8_t)ev;
+    s_btn_ring[seq % BTN_RING].stop = s_press_stop;
+    taskEXIT_CRITICAL(&s_btn_mux);
+}
+
+void hid_button_json(uint32_t since, uint32_t max, cJSON *o)
+{
+    typeof(s_btn_ring) ring;
+    taskENTER_CRITICAL(&s_btn_mux);
+    const uint32_t last = s_btn_seq;
+    memcpy(ring, s_btn_ring, sizeof(ring));
+    taskEXIT_CRITICAL(&s_btn_mux);
+    if (max < 1 || max > BTN_RING) max = BTN_RING;
+    uint32_t from = since + 1;
+    if (last >= BTN_RING && from < last - BTN_RING + 1) from = last - BTN_RING + 1;   // 太旧的已被覆盖
+    if (last >= from && last - from + 1 > max) from = last - max + 1;
+    cJSON_AddNumberToObject(o, "next", last);
+    cJSON_AddBoolToObject(o, "down", button_is_down());
+    cJSON_AddBoolToObject(o, "press_stop", s_press_stop);
+    cJSON *arr = cJSON_AddArrayToObject(o, "events");
+    for (uint32_t s = from; s <= last && s != 0; s++) {
+        const typeof(ring[0]) *e = &ring[s % BTN_RING];
+        if (e->seq != s) continue;
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddNumberToObject(j, "seq", e->seq);
+        cJSON_AddNumberToObject(j, "ms", e->ms);
+        cJSON_AddStringToObject(j, "ev", s_btn_names[e->ev]);
+        cJSON_AddBoolToObject(j, "stop", e->stop);
+        cJSON_AddItemToArray(arr, j);
+    }
+}
+
+// ---------------- /v1/usb 的重启 ----------------
+
+static void restart_cb(void *arg) { esp_restart(); }
+
+void hid_schedule_restart(uint32_t delay_ms)
+{
+    esp_timer_stop(s_restart_timer);
+    esp_timer_start_once(s_restart_timer, (uint64_t)delay_ms * 1000);
+}
+
+// ---------------- 启动 ----------------
+
+esp_err_t hid_init(void)
+{
+    if (s_lock) return ESP_ERR_INVALID_STATE;
+    s_q = heap_caps_malloc(sizeof(hid_item_t) * HID_QUEUE_MAX, MALLOC_CAP_SPIRAM);
+    if (!s_q) s_q = malloc(sizeof(hid_item_t) * HID_QUEUE_MAX);
+    ESP_RETURN_ON_FALSE(s_q, ESP_ERR_NO_MEM, TAG, "队列内存不足");
+    s_batches = heap_caps_calloc(BATCH_RING, sizeof(batch_rec_t), MALLOC_CAP_SPIRAM);
+    if (!s_batches) s_batches = calloc(BATCH_RING, sizeof(batch_rec_t));
+    ESP_RETURN_ON_FALSE(s_batches, ESP_ERR_NO_MEM, TAG, "批次表内存不足");
+
+    const esp_timer_create_args_t arm_args = {.callback = arm_tick, .name = "hid_arm"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&arm_args, &s_arm_timer), TAG, "arm timer");
+    const esp_timer_create_args_t rst_args = {.callback = restart_cb, .name = "hid_rst"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&rst_args, &s_restart_timer), TAG, "restart timer");
+
+    // 上次开机最后记下的电脑端按住状态（上电时 RTC 是乱的，校验不过就当没有）
+    if (s_rtc_held.magic == HELD_MAGIC && s_rtc_held.check == held_check(&s_rtc_held)) s_hrec = s_rtc_held;
+    if (held_dirty(&s_hrec)) ESP_LOGW(TAG, "上次开机结束时电脑端还按着键，枚举后补按再松开");
+
+    s_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_lock, ESP_ERR_NO_MEM, TAG, "mutex");
+    ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(out_task, "hid_out", OUT_STACK, NULL, OUT_PRIO, &s_task, OUT_CORE) == pdPASS,
+                        ESP_ERR_NO_MEM, TAG, "输出任务");
+
+    s_mode = hid_usb_mode();
+    if (s_mode == HID_USB_HID) {
+        ESP_LOGW(TAG, "USB 模式 hid：安装 TinyUSB，USB 串口 / JTAG 随之断开");
+        ESP_RETURN_ON_ERROR(hid_usb_install(), TAG, "TinyUSB");
+    } else {
+        ESP_LOGI(TAG, "USB 模式 serial：不装 TinyUSB，保留 USB 串口");
+    }
+
+    ESP_RETURN_ON_ERROR(esp_register_shutdown_handler(hid_shutdown), TAG, "关机钩子");
+    ESP_RETURN_ON_ERROR(hid_api_register(), TAG, "路由");
+    ESP_RETURN_ON_ERROR(button_subscribe(on_button, NULL), TAG, "BOOT 键");
+    ESP_RETURN_ON_ERROR(net_info_add(info_hid), TAG, "info");
+    ui_monitor_source(monitor_fill);   // 监视页左边的数据
+    return ESP_OK;
+}

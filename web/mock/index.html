@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设备网页样张</title>
+<style>
+  body{margin:0;background:#202227;color:#ddd;font:14px system-ui,sans-serif;display:flex;gap:20px;padding:20px;min-height:100vh;box-sizing:border-box}
+  .side{width:210px;flex:none}
+  .side h2{font-size:14px;margin:0 0 8px}.side h3{font-size:12px;color:#999;margin:16px 0 6px;font-weight:500}
+  .side button{display:block;width:100%;text-align:left;margin:0 0 5px;padding:7px 10px;border-radius:6px;border:1px solid #3a3d44;background:#2b2e34;color:#ddd;font-size:13px;cursor:pointer}
+  .side button.on{background:#4cc9ff;color:#0a0f18;border-color:#4cc9ff}
+  .side p{color:#888;font-size:12px;line-height:1.6}
+  .stage{flex:1;display:flex;justify-content:center;align-items:flex-start;min-width:0}
+  iframe{border:0;background:#06080c;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+  .phone{width:390px;height:780px;border:10px solid #000;border-radius:30px}
+  .desk{width:100%;max-width:1100px;height:760px}
+</style>
+</head>
+<body>
+<div class="side">
+  <h2>设备网页样张</h2>
+  <h3>宽度</h3>
+  <button data-w="desk" class="on">电脑</button><button data-w="phone">手机</button>
+  <h3>首页</h3>
+  <button data-s="home|">已配对 · 宏在运行</button>
+  <button data-s="home|idle">已配对 · 空闲</button>
+  <button data-s="home|unpaired">没配对</button>
+  <button data-s="home|pair">配对中（等按 BOOT）</button>
+  <h3>宏</h3>
+  <button data-s="macros|">列表 · 运行中</button>
+  <button data-s="macros|menu">更多菜单</button>
+  <button data-s="macros|nocard">没插 TF 卡</button>
+  <button data-s="macros|empty">还没有宏</button>
+  <button data-s="macros|trial">试运行倒数</button>
+  <button data-s="macros|conflict">保存冲突</button>
+  <p>样式来自 web/src/core（令牌由设备的 ui_priv.h 生成），后面的真页面直接用。数据是假的。</p>
+</div>
+<div class="stage"><iframe id="f" class="desk"></iframe></div>
+<script>
+const f = document.getElementById('f');
+let cur = 'home|';
+function load() {
+  const [p, s] = cur.split('|');
+  f.src = `app.html?page=${p}&state=${s}`;
+  document.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === cur));
+}
+document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { cur = b.dataset.s; load(); });
+document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => {
+  f.className = b.dataset.w;
+  document.querySelectorAll('[data-w]').forEach(x => x.classList.toggle('on', x === b));
+});
+load();
+</script>
+</body>
+</html>

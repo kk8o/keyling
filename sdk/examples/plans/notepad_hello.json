@@ -1,0 +1,12 @@
+{
+  "$schema": "../../docs/plan-schema.json",
+  "plan": 1,
+  "guard": {"foreground": {"class": "Notepad"}},
+  "frame": {"window": {"class": "Notepad"}, "area": "client", "units": [100, 100], "fit": "stretch"},
+  "verify": true,
+  "steps": [
+    {"do": "click", "at": [50, 50]},
+    {"do": "type", "text": "Hello from esp-stick, typed like a person.\n", "style": {"kind": "human", "wpm": 60}},
+    {"do": "key", "keys": "ctrl+end"}
+  ]
+}

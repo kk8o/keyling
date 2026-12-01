@@ -1,0 +1,38 @@
+// 全部状态在这里一处定义（X-macro），见 docs/interfaces.md 第 5 节。
+// STATUS(id, kind, view, prio, led, icon, text)
+//   kind  STATE | EVENT
+//   view  NONE | BAR | TOAST | PAGE
+//   prio  0–9，同类视图里高的优先
+//   led   NONE | RESCUE | PROVISION | BUSY | FAULT | IDENTIFY | HID
+//   icon  NONE | WIFI | WIFI_OFF | WARN | OK | DOWNLOAD | REFRESH | KEYBOARD | EYE | POWER | HOME | LOCK
+// 加状态只加一行；用户可见文字要短、用名词或动宾短语。
+
+// 持续状态
+STATUS(RESCUE_MODE,     STATE, BAR,   9, RESCUE,    WARN,     "恢复模式")
+STATUS(WIFI_CONNECTING, STATE, BAR,   1, NONE,      WIFI,     "正在连接")
+STATUS(WIFI_UP,         STATE, BAR,   0, NONE,      WIFI,     "已联网")
+STATUS(WIFI_OFFLINE,    STATE, BAR,   2, NONE,      WIFI_OFF, "未联网")
+STATUS(PROVISIONING,    STATE, PAGE,  6, PROVISION, WIFI,     "配网")
+STATUS(BOOT_HINT,       STATE, PAGE,  7, NONE,      POWER,    "按 BOOT 进入恢复")
+STATUS(OTA_RECEIVING,   STATE, PAGE,  8, BUSY,      DOWNLOAD, "接收更新")
+STATUS(OTA_PENDING,     STATE, BAR,   5, NONE,      REFRESH,  "待确认")
+STATUS(HID_ARMED,       STATE, BAR,   4, NONE,      KEYBOARD, "HID 已解锁")
+STATUS(HID_ACTIVE,      STATE, BAR,   9, HID,       KEYBOARD, "HID 输出中")
+STATUS(FAULT,           STATE, BAR,   8, FAULT,     WARN,     "故障")
+// 配对请求在等 BOOT（stick_net）：detail「<4 位数字>\t<名字>」，value 有效秒数。
+// 内核画专门的配对页（stick_ui/ui_pair.c）；恢复固件没有配对，也不链接那一页。允许后发 PAIRED 提示条。
+STATUS(PAIRING,         STATE, PAGE,  8, IDENTIFY,  LOCK,     "配对请求")
+
+// 一次性事件
+STATUS(OTA_WRITTEN,     EVENT, TOAST, 5, NONE,      OK,       "更新已写入")
+STATUS(OTA_CONFIRMED,   EVENT, TOAST, 5, NONE,      OK,       "新版本已确认")
+STATUS(OTA_FAILED,      EVENT, TOAST, 7, FAULT,     WARN,     "更新失败")
+STATUS(ROLLED_BACK,     EVENT, TOAST, 7, FAULT,     WARN,     "已回滚")
+STATUS(CRASH_RECOVERED, EVENT, TOAST, 6, FAULT,     WARN,     "上次异常重启")
+STATUS(WIFI_SAVED,      EVENT, TOAST, 3, NONE,      OK,       "Wi-Fi 已保存")
+STATUS(PAIRED,          EVENT, TOAST, 3, NONE,      OK,       "已配对")
+STATUS(IDENTIFY,        EVENT, PAGE,  9, IDENTIFY,  EYE,      "找设备")
+STATUS(REBOOTING,       EVENT, PAGE,  9, NONE,      POWER,    "正在重启")
+STATUS(HID_STOPPED,     EVENT, TOAST, 8, NONE,      KEYBOARD, "HID 已急停")
+STATUS(APP_ERROR,       EVENT, TOAST, 6, NONE,      WARN,     "应用出错")
+STATUS(AUTH_REJECTED,   EVENT, NONE,  1, NONE,      NONE,     "鉴权失败")

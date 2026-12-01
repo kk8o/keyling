@@ -1,0 +1,178 @@
+# 设备网页（2026-12-01 起）
+
+设备自己的网页界面：浏览器打开设备 IP（或 `http://stick-xxxxxx.local/`）就能看说明、接入 Agent、调接口、管理和编辑宏。属于硬件层，源码在仓库 `web/`。Electron 完整版（识别触发、系统变量）属应用层，另开仓库，复用 `web/src/core`。
+
+## 1. 分层与预算
+
+| 层 | 在哪 | 内容 | 预算（gzip 后） |
+|---|---|---|---|
+| 固件内置 | 内核与恢复固件都编进去（stick_net） | 配网页 `/`（配网期间）；`/fs/www` 不在时的兜底页 | ≤ 8 KB |
+| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt` | 首屏 ≤ 30 KB，全部 ≤ 150 KB |
+
+- 恢复固件分区只剩约 4%，固件内置层只放必须离开存储区也能用的东西。
+- 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。
+
+## 2. 复用
+
+| 一处来源 | 生成 / 用到 |
+|---|---|
+| `components/stick_ui/src/ui_priv.h` 的 `UI_HEX_*` | `web/src/core/tokens.css`（`node web/tools/gen_tokens.mjs`）：设备屏幕、配网页、网页工具同一套颜色 |
+| `web/src/core/`（样式、组件、接口客户端、纯 JS 签名、路由、文案） | 网页工具各页面；配网页构建时内联样式子集；Electron 版 |
+| `web/spec/api.json`（精简格式，不是 OpenAPI：路径、方法、鉴权、只在内核、说明、参数、示例体、风险） | 接口页的文档与在线调试；契约测试 `host/tests/test_api_spec.py` 核对固件注册的全部路由（方法、鉴权、只在内核）与假设备。**加接口要同步改它**，否则测试失败 |
+| `web/spec/macro.schema.json` | 积木编辑器校验、设备上的宏播放器、Agent 说明 |
+
+## 3. 体积与性能
+
+- Preact + htm（约 5 KB）或原生；不用 Blockly、不用 Swagger UI 原版。
+- esbuild 打包、压缩、tree-shake；按页拆包，首屏只有核心与首页。
+- 构建时 gzip -9 存 `.gz`，设备原样发 `Content-Encoding: gzip`，不在设备上压缩。不用 Brotli（浏览器只在 HTTPS 下接受）。
+- 只用系统字体；图标一个 SVG 雪碧图（同设备的线性图标）。
+- 带内容哈希的文件永久缓存（`immutable`），`index.html` 不缓存；ETag 取自清单里的哈希，命中回 304。
+
+## 4. 这块硬件的约束
+
+1. **HTTP 服务只有一个任务**：不能长轮询、SSE，否则堵住 HID 续租与急停。只用短轮询，状态合在 `GET /v1/monitor` 一个接口，约 1 秒一次，页面隐藏时停；文件尽量合并，少发请求。
+2. **`http://局域网 IP` 不是安全上下文**：浏览器不给 WebCrypto，签名用纯 JS 的 SHA-256 / HMAC（`web/src/core/sha256.js`），与 Python `stick.client.sign` 用同一组数据对照测试。
+3. **剪贴板接口同样要安全上下文**：复制按钮用 `textarea` + `execCommand('copy')` 兜底。
+4. **试运行会打进浏览器自己**：网页里运行宏一律先倒数 3 秒；默认上传后按 BOOT 开始。
+
+## 5. 静态托管（内核）
+
+实现：`components/stick_apps/apps_www.c`，经 stick_net 的 `net_static_set` 挂在 404 处理上（不占路由名额，不受组件注册顺序影响）。细则以 interfaces.md 第 9 节「网页工具」为准。
+
+- 没有路由接的 `GET`、路径不是 `/v1`、`/v1/*`、`/prov/*`、不在配网期间：到 `/fs/www/` 找 `<路径>.gz`（`/` → `index.html.gz`），带 `Content-Encoding: gzip` 按 4 KB 分块发；没有 `.gz` 就找不压缩的同名文件（`manifest.json` 就是这样提供的）。路径只许 `[A-Za-z0-9._-/]`、≤ 80 字节。类型按扩展名（html、js、css、json、txt、md、svg、whl、png、ico）。
+- 缓存：文件名匹配「`-` + 8 位 `[A-Z0-9]` + `.扩展名`」（esbuild 的哈希，如 `main-35C3UZVT.js`）发 `public, max-age=31536000, immutable`，其它 `no-cache`。`ETag` = 清单里 sha256 的前 16 位；`.gz` 大小与清单的 `gz` 不符时（正在推送）不发 ETag。`If-None-Match` 命中回 304。清单读一次缓存在 PSRAM（每个文件 16 字节），`PUT` / `DELETE /v1/fs` 后重读。
+- `/fs/www/index.html.gz` 不在：固件内置兜底页（设备名、IP、固件版本与构建号、「网页工具未安装：`stick www push`」）。
+- 配网期间 `/` 仍是配网页（固件内置，恢复固件也有）。恢复固件没有静态托管与 `www` 字段。
+- `manifest.json`：`{"version":"1.0.0+<8 位>","api":1,"built":"..","files":{"index.html":{"sha256":"..","size":n,"gz":n}}}`，由 `node web/tools/build.mjs` 生成。`/v1/info` 加 `"www":{"version":"..","api":1}|null`。
+- 上传：`stick www push`（第 10 节）用 `PUT /v1/fs` 逐个写 `/www/...`，最后写 `manifest.json`，删掉清单里没有的旧文件。
+- **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 里的 `{{wheel}}` 换成它。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装，版本与固件配套。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
+- **HEAD**：静态文件回同样的头、不带体；接口与 404 等 JSON 回复对 HEAD 一律不带体。原来 HEAD 也带 JSON 体，留在连接里，uv 先 HEAD 再 GET 时报 `invalid HTTP version parsed`（12-01 实测）。
+- httpd 对这类请求会打「URI not found」警告，已把 `httpd_uri` 日志调到 ERROR（副作用：405 也不再打日志，回复照旧）。
+- `curl` 不加 `--compressed` 拿到的是 gzip 原文；以后要放 `.whl` 安装包时不压缩存（pip 不解 gzip），兜底规则已支持。
+
+## 6. 按 BOOT 配对（只在内核）
+
+浏览器与新电脑上的 Agent 没有 USB 串口，经 Wi-Fi 配对，人按一下 BOOT 确认（家用局域网，不考虑窃听）。实现：`components/stick_net/net_pair.c`；恢复固件只剩约 2.4 KB 空间，没放进去（回 404，要配对先回内核或走 USB 串口）。
+
+| 接口 | 鉴权 | 说明 |
+|---|---|---|
+| `POST /v1/pair` | 开放 | 体 `{"name":"Chrome · Windows"}`（1–32 字节、不含控制字符，否则 400 `bad_args`）。屏幕弹配对请求：名字（单行，超长省略）+ 4 位数字 + 「单击 BOOT 允许」，30 秒有效。回 `{"ok":true,"id":"<16 位十六进制>","code":"4821","expires_s":30}`；已有一个请求在等 409 `busy` |
+| `GET /v1/pair?id=..` | 开放 | `{"ok":true,"state":"waiting\|approved\|denied\|expired","left_s":n,"key":"<64 位十六进制>"}`；`key` 只在 `approved` 后的第一次查询给，之后这个 id 作废。id 不认识（已取过密钥、被新请求顶掉、结论超过 30 秒）404 `not_found` |
+
+- 设备只有一把配对密钥（NVS `auth/key`）：允许时给的就是它；还没有时在网页 / 主机**取密钥那一刻**生成（写 NVS 要大栈，在 httpd 任务里做）。`secrets/devices.json` 的用法不变。
+- BOOT 分配：stick_core 的系统过滤器最先看（开机提示、按住 5 秒配网、配对），配对请求在等时单击 = 允许、双击 = 拒绝并吞掉（Lua `button.on` 与 `/v1/button` 收不到这两下，`down` / `up` / `long` 照常）；其后才是 stick_hid（急停）与 Lua。急停优先：stick_hid 判为急停的那一按（整个手势，含双击的两下、应用已入队的输出）带标记，不算允许也不算拒绝。
+- 屏幕：专门的配对页（`stick_ui/src/ui_pair.c`，按样张 `tools/ui_mockup.py --crystal` 的 11-pair 实现，12-01 站长定稿）：名字、4 位数字、单击允许 / 双击拒绝、30 秒倒计时管；允许后主页弹绿色提示条「已配对 · 名字」。只在内核链接。
+- 主机 `stick pair --wifi`、MCP `stick_pair(wifi=true)` 与网页走同一套。假设备 `stick fake --pair-auto approve` 直接允许（调网页用）。
+
+## 7. 宏
+
+### 宏 JSON v1（`web/spec/macro.schema.json`）
+
+```json
+{"v": 1, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
+ "steps": [
+   {"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
+   {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
+   {"moveto": [50, 50]}, {"click": "left"}
+ ]}
+```
+
+| 步骤 | 含义 |
+|---|---|
+| `{"key":"ctrl+shift+s"}` | 点按组合键；写法同 SDK 计划 JSON 的按键（`stick_sdk.plan.parse_key`）：`+` 连接，最后一段是键名，前面是修饰名 `ctrl` `shift` `alt` `gui`（右边的 `rctrl` `rshift` `ralt` `rgui`），不分大小写、两边空白忽略；键名只认 `host/stick/hidtl.py` 的标准 87 键（F13–F24、NUMLOCK 不行）；单个可打印符号按美式布局映射，要 Shift 的自动加（`"?"` = `shift+SLASH`）；`+` 本身写 `"+"` 或 `"ctrl++"` |
+| `{"down":"shift"}` / `{"up":"shift"}` | 按住 / 松开一个键：87 键名、修饰名（`shift` = LSHIFT，`rctrl` = RCTRL…）或不用 Shift 的单个符号；不写组合 |
+| `{"type":"text"}` | 打字，只限 ASCII 可打字符与换行 `\n`、制表 `\t`（美式布局；键盘设备打不了中文），1–1000 字符 |
+| `{"wait":500}` / `{"wait":[300,800]}` | 等毫秒数（0–600000）；数组 = `[最小, 最大]` 区间内均匀随机（`math.random`），最小 ≤ 最大 |
+| `{"move":[dx,dy]}` | 鼠标相对移动，各 ±2000 的整数 |
+| `{"moveto":[x,y]}` | 绝对位置，主屏百分比 0–100（小数可）；播放器换算成 0–32767 发 ABS_X + MOVETO 两条时间线记录 |
+| `{"click":"left","n":2}` | 点击 `left` `right` `middle` `back` `forward`，`n` 1–10、省略为 1 |
+| `{"press":"left"}` / `{"release":"left"}` | 鼠标键按住 / 松开（12-01 加）：中间的 `moveto` / `move` 带着按键走，用来拖动、画线；宏停下或出错时播放器松开它按住的键 |
+| `{"scroll":-3}` | 竖滚轮格数，±127、不为 0，向上为正 |
+| `{"repeat":n,"steps":[..]}` | 重复 n 次（1–1000），`steps` 非空，最多嵌套 4 层 |
+
+- 每步可带 `label`（≤ 24 字节），监视页显示它（没有 label 显示步骤说明，如「按键 ctrl+a」「等 512 ms」）；有 label 的步骤另发 `step` 事件。
+- 顶层只认 `v` `name` `mode` `author` `rev` `note` `steps`；步骤里只认类型键、`label`、click 的 `n`、repeat 的 `steps`。多余字段算错。
+- `name` 是宏名，≤ 48 字节，不以 `.` 或 `_` 开头（`_` 开头留给播放器自己的文件），不含 `/ \ : * ? " < > |` 与控制字符，不能叫 `kv`；设备上以文件名为准（上传时用文件名覆盖文档里的 `name`）。
+- `mode`：`once` 单次 / `loop` 循环（省略 once）；`author`：`blocks` / `agent` / `hand`；`rev` 非负整数：每次保存加 1；保存前与设备上那份的 `rev` 核对，不同就是冲突（主机 `stick macro put` 拒绝，`--force` 覆盖）。`note` ≤ 1000 字节。
+- 上限：展开前 500 个步骤对象（含 repeat 本身）、文件 16 KB（按紧凑 JSON 算，主机上传紧凑 JSON）。
+- 主机的校验：`host/stick/macro.py` 的 `validate(doc)` 返回中文错误列表，每条带位置，下标从 0 起，如「steps[3].steps[0]：未知键名 F25（只认标准 87 键）」；`expand_count(doc)` = 展开 repeat 后一轮的步数。schema 管不到的（字节上限、87 键、步数）以它为准。
+
+### 宏播放器（应用 `macro`，`apps/macro/main.lua`）
+
+- 宏文件：`/fs/data/macro/<宏名>.json`（设备，Lua `fs.*`；`/v1/fs` 路径 `/data/macro/..`）、`/sd/stick/data/macro/<宏名>.json`（TF 卡，Lua `sd.*`；`/v1/sd` 路径 `/stick/data/macro/..`）；文件名就是宏名。列宏时只认 `.json` 结尾的，一律忽略 `_` 与 `.` 开头的文件和 `kv.json`（播放器的键值表）。
+- 当前宏：每次换当前宏同步写 `/fs/data/macro/_current.json`（`/v1/fs` 路径 `/data/macro/_current.json`），内容 `{"where":"fs"|"sd","name":".."}`，给主机与网页读；`kv` 的 `cur` 存一份备份。Lua `fs.*` 只拒绝 `.` 开头的名字，`_` 开头写得进；万一写失败播放器只记一条警告。主机 `stick macro ls` 先读 `_current.json`，读不到或坏了再读 `/data/macro/kv.json` 的 `cur`（播放器自己启动时读 kv 的 `cur`）。
+- 当前宏在卡上时，选它那一刻把原文存进 `kv`（键 `sd_cache`）；卡被拔或读卡出错时用这份副本，BOOT 照样能跑（卡上的文件被删了不用副本）。
+- 启动：读 `kv` 的 `cur`；没有就按列表（设备在前、卡在后，各自按名字的 UTF-8 字节序）选第一个。
+- BOOT：单击 = 运行（`once` 跑一遍、`loop` 开）；运行中单击 = 停止并复位（下次从第 1 步开始）；双击 = 换下一个宏（运行中先停；屏幕显示名字与「第 i/n 个」，读不了的宏也显示出来、再双击跳过）；长按留给以后。急停的那一按（回调 `stop` 为真，这一按的 down / up / click 都带）只停止并复位，别的不做；之后人再按一下（内核先恢复应用来源）才算单击。
+- HID 网络来源被主机解锁期间按 BOOT 都是急停，播放器收不到可用的单击；先 `stick hid-disarm`。
+- 消息（`POST /v1/apps/msg` 的 `data`）：
+  - `{"cmd":"select","name":"..","where":"fs"|"sd"}`（`where` 省略 fs）：设为当前宏（在跑先停），回 `selected` 事件；读不了或宏有错回 `error`，当前宏不变。
+  - `{"cmd":"run"}`：跑当前宏；已经在跑回 `started` + `"already":true`。
+  - `{"cmd":"run","name":"每日签到","where":"fs"}`：试跑那个宏，不改当前宏，按 `once` 跑一遍（`loop` 的也只跑一轮）；监视页徽章「试跑」，事件带 `"trial":true`。网页「试运行」用它（网页自己先倒数 3 秒）。
+  - `{"cmd":"stop"}`：停止并复位；没在跑回 `stopped` + `"idle":true`。
+  - `{"cmd":"reload"}`：重新读当前宏（主机或网页改了文件之后；在跑先停），回 `selected` + `"reload":true`。
+  - 别的 `cmd`、不是对象：回 `error`。
+- 事件（`app.emit`，`GET /v1/apps/events`，`data.ev` 区分）：
+
+| `ev` | 字段 |
+|---|---|
+| `selected` | `name` `where` `mode` `total`（展开后一轮的步数）`by`（`host` / `boot`）；双击时另有 `index` `count`；reload 时 `reload:true` |
+| `started` | `name` `where` `mode`（试跑是 once）`total` `by`（`host` / `boot`）`trial`；已在跑时 `already:true` |
+| `step` | 只在步骤带 `label` 时发：`name` `i`（本轮第几步，从 1 起）`total` `round` `label` |
+| `done` | `name` `where` `steps` `ms`（用时）`trial`；只有 once / 试跑会有 |
+| `stopped` | `name` `where` `why`（`boot` 单击、`estop` 急停、`host` 消息、`reload`）`round` `step` `total` `trial`；没在跑时只有 `why:"host"`、`idle:true` |
+| `error` | `message`，可能有 `name` `where` `step`；读不了 / 宏有错 / HID 没就绪 / 执行出错（`locked` 急停后没恢复、`bad_action` 写法不对、不认识的步骤） |
+
+- 屏幕：播放器只用监视页（`monitor.set`）：`name` 宏名、`mode` 徽章（`单次` / `LOOP` / `试跑`）、`source`（`设备` / `TF 卡`）、`state`、`title`（就绪时是宏名）、`line1`（`第 r 轮 · 第 i/N 步`，once 没有轮次）、`line2`（label 或步骤说明）、`progress`（本轮 i×100÷N）。停下是红色停止面板，写停在哪一步。字段按 UTF-8 字节截断，不切开汉字。网页与主机看 `GET /v1/monitor`（`owner` 为 `app`）。
+- 执行：逐步发 `hid.tap` / `hid.down` / `hid.up` / `hid.text` / `hid.move` / `hid.click` / `hid.wheel`，`moveto` 用 `hid.play` 发两条时间线记录；每步之前先等 HID 队列空（`hid.busy()`，每 10 ms 查一次），`wait` 用 `timer.after`，不占队列。所以停止时最多再执行完当前这一步：打字按 16 个字符一批入队，最多再打出 16 个字符。不拼整轮时间线：Lua 没有清掉应用自己队列的接口，整轮入队后只有急停停得下来。代价是步与步之间多 10–20 ms，节奏不如时间线准，要准的长序列用 `hid.play_file` 另写应用。
+- 不认识的步骤与写法不对的 key / down / up：载入（选中、reload、启动）时就报，屏幕显示「宏有错」，不能运行；走到才发现的（如 click 的键名不对，`hid.*` 抛 `bad_action`）报错停下，不跳过。
+
+## 8. 页面
+
+| 页面 | 文件 | 内容 |
+|---|---|---|
+| 首页 | `pages/home.js` | 设备卡（名称、IP、固件、Wi-Fi、TF 卡）、当前宏（运行状态）、接入 Agent（复制提示词）、常用入口 |
+| 宏 | `pages/macros.js` | 设备 / TF 卡两组、当前宏、运行状态条；编辑、新建、设为当前、试运行（倒数 3 秒）、复制、移动、导入导出、删除 |
+| 积木编辑器 | `pages/edit.js`（`#/edit/fs/<宏名>`、`#/edit/new`，不进导航） | 竖排积木：按键（键帽显示，可「录键」）、打字、按住 / 松开、等待（可随机区间）、移到（点小屏幕取百分比）、移动、点击（左右中、单双三击）、滚轮、重复（可嵌套 4 层，可「放进重复」「移出重复」）；每块可加名称（设备屏幕显示）、上下移、复制、删除。整段录制：在页面里按键，可打字符并进打字、其它成按键、停顿 ≥ 0.3 秒插等待。右栏：模式、步数（展开后）、一轮约多久、错误数、试运行、导出、看 JSON。校验同主机（`core/macro-check.js` ↔ `host/stick/macro.py`，键表 `spec/keys.json` 由 Python 生成，样例 `web/test/macro_vectors.json` 两边都跑），出错的积木标红、不能保存。保存：rev 加 1、author 记 blocks、通知播放器 reload；先核对设备上的 rev，被别人（Agent）改过就问「载入对方的 / 另存为副本 / 覆盖」；改名 = 写新文件再删旧的（当前宏跟着改选） |
+| 接口 | `pages/api.js` | 按 `spec/api.json` 分组列出全部接口，可搜索；选中看说明、填参数与请求体、在线发送（签名在浏览器里做），显示状态码、耗时、格式化的回复；`/v1/snap` 直接画成图。会按键 / 重启 / 离线 / 改数据的要先勾「我知道」；二进制体的只给说明（用命令行） |
+| 设置 | `pages/settings.js` | 记住的 Wi-Fi（忘记、添加并换过去）、宏播放器开机自启开关、这个浏览器的配对（可取消）、时间与时区（常用时区一键设成浏览器的，表外用 `stick tz`）、设备与固件（各 OTA 槽、网页版本、内存；找设备、重启） |
+| 说明 | `pages/guide.js` | 设备是什么、BOOT 手势表、宏、安全须知、换网络、给 Agent、出问题时 |
+
+样张：`web/mock/index.html`（左边切页面与状态，右边手机 / 电脑两种宽度）。
+
+## 9. 目录
+
+```
+web/
+  src/core/      tokens.css（生成）、base.css、sha256.js、api.js、ui.js
+  src/pages/     各页面
+  spec/          api.json（接口）、macro.schema.json（宏）
+  mock/          样张（假数据）
+  tools/         gen_tokens.mjs、构建脚本
+  test/          node --test
+```
+
+`node_modules/`、`dist/` 不进 git。
+
+## 10. 主机命令
+
+命令行 `uv run --project host stick <命令>`（Agent 加 `--json`）与 MCP 工具一一对应（`stick_` 前缀，`-` 换成 `_`）；实现在 `host/stick/webops.py`，宏格式在 `host/stick/macro.py`，假设备 `stick fake` 都模拟了。
+
+| 命令 | MCP | 说明 |
+|---|---|---|
+| `stick www build` | `stick_www_build` | 在仓库根下跑 `node web/tools/build.mjs`，产出 `web/dist/`；报版本、文件数、原大小与 gzip 后大小。脚本不在 `not_found`，没有 node `no_node`，构建失败 `build_failed`（带输出最后 20 行） |
+| `stick www push [--dir web/dist]` | `stick_www_push` | 先核对清单（每个 `<路径>.gz` 都在、大小与 `gz` 一致、路径不含 `..`、`/www/<路径>.gz` ≤ 96 字节），再逐个 `PUT /v1/fs` 到 `/www/<路径>.gz`（显示第几个与累计字节），最后写 `/www/manifest.json`，删掉 `/www` 下清单里没有的文件与目录 |
+| `stick www status [--dir web/dist]` | `stick_www_status`（只读） | 本地清单的版本与设备 `/v1/info` 的 `www` 对比：`local`、`device`（`null` = 没装）、`same` |
+| `stick pair --wifi [--name 名字]` | `stick_pair`（`wifi=true`） | 第 6 节：`POST /v1/pair`，提示「设备屏幕上会出现 4821，单击 BOOT 允许」（`--json` 时也打到 stderr），每 0.5 秒 `GET /v1/pair?id=` 到 `approved` / `denied` / `expired`；拿到 key 先用它签一次 `GET /v1/status` 验过，再照 USB 配对存进 `secrets/devices.json`（`last_ip` 存 `IP:端口`）。设备用 `-d` / `--url` 指，都不给时 mDNS 只找到一台就用它。名字默认「本机名 · stick」，≤ 32 字节。错误：`denied`、`expired`、`busy`、旧固件 `unsupported`。`stick pair [--port COM3]`（USB 串口）不变 |
+| `stick macro ls` | `stick_macro_ls`（只读） | 设备（`/v1/fs/list?path=/data/macro`）与卡（`/v1/sd/list?path=/stick/data/macro`）两组，逐个取 JSON 报 `mode` `steps`（展开前）`expanded`（展开后一轮）`rev` `author`，坏的带 `error`；`current` 读 `_current.json`，读不到退回 `kv.json` 的 `cur`（`from` 说是哪个）；`player`：装了没有、在不在跑、监视页状态。没卡时 `sd` 为 `null`、`sd_error` 写原因 |
+| `stick macro get <名> [--sd] [-o 文件]` | `stick_macro_get`（只读） | 取 JSON（`doc`）；`-o` 存成缩进的 JSON（给目录就存 `<名>.json`） |
+| `stick macro put <文件> [--sd] [--name 名] [--force]` | `stick_macro_put`（另可直接给 `doc`） | 宏名 = `--name` > 文档 `name` > 文件名。先 `macro.validate`（不合法 `bad_macro`，`errors` 列全部；宏名以 `.`、`_` 开头或叫 `kv` 是 `bad_name`），再读设备上同名的：已有且 `rev` 与本地不同就 `conflict`（`remote_rev` `local_rev`），`--force` 覆盖（新 rev 取两者大的加 1）；上传紧凑 JSON，`rev` = 本地 rev + 1，并把新 rev 写回本地文件（只改 `"rev"` 那一处，没有就整体重写；MCP 给 `doc` 时不写回）。更新的是当前宏且播放器在跑、空闲时发 `reload`；正在跑就只提示 |
+| `stick macro rm <名> [--sd]` | `stick_macro_rm`（危险） | 删文件；删的是当前宏时提示 |
+| `stick macro select <名> [--sd]` | `stick_macro_select` | 发 `{"cmd":"select",..}` 并等 3 秒内的 `selected` / `error` 事件 |
+| `stick macro run [名] [--sd]` | `stick_macro_run`（危险） | 不给名字跑当前宏；给名字 = 试跑（不改当前宏，按 once 跑一遍）。等 `started` 事件就返回，不等跑完。会真的按键：先确认前台窗口 |
+| `stick macro stop` | `stick_macro_stop` | 发 `stop` 等 `stopped`；播放器没在跑就什么都不做 |
+
+- select / run 时宏播放器没在跑：装了就先启动它（`POST /v1/apps/start`，会停掉正在跑的别的应用，结果带 `player_started`、`stopped_app`）；没装 `no_player`（先 `stick push apps/macro`）。
+- 播放器回的 `error` 事件转成 `macro_error`（`message` 是播放器的原话）；3 秒内没回音不算失败，结果 `confirmed:false` 并提示看 `stick events`。
+- 测试：`host/tests/test_www.py`、`test_pair_wifi.py`、`test_macro_cmd.py` 对假设备；`test_macro.py` 校验宏格式，并用嵌入的 Lua 5.4（`lupa`，开发依赖）配一套照 `docs/lua.md` 写的假 API 真跑 `apps/macro/main.lua`（不碰设备、不按键）。

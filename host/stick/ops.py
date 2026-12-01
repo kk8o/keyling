@@ -1,0 +1,1604 @@
+"""多步操作：部署、健康检查、配对、首刷、崩溃转储、截屏、跟日志、HID（含时间线下发、等执行完、租约续期）、应用、文件。命令行与 MCP 共用。
+
+每个函数返回 dict（含 ok），出错抛 StickError。connect 是无参函数，返回 Client（重启后 IP 变了可以重新解析）。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+from . import builds, devices, png, tz as tzmod
+from .client import Client, StickError, check_tag
+from .paths import ROOT, out_dir, rel
+
+Connect = Callable[[], Client]
+Progress = Optional[Callable[[str], None]]
+
+BAD_LOG = re.compile(r"Guru Meditation|panic'ed|abort\(\) was called|assert failed|Backtrace:|"
+                     r"stack overflow|Task watchdog got triggered", re.I)
+
+
+def _say(cb: Progress, msg: str) -> None:
+    if cb:
+        cb(msg)
+
+
+def recent_logs(c: Client, n: int = 40) -> list[str]:
+    try:
+        return [x["text"] for x in c.logs(max_lines=n).get("lines", [])]
+    except StickError:
+        return []
+
+
+def health(c: Client) -> dict:
+    """新内核是否健康：状态里没有 FAULT，日志里没有崩溃痕迹。"""
+    problems = []
+    try:
+        st = c.status()
+        for a in st.get("active", []):
+            if a.get("id") == "FAULT":
+                problems.append(f"FAULT {a.get('detail', '')}".strip())
+    except StickError as e:
+        problems.append(f"status 读不到：{e.code}")
+    try:
+        for x in c.logs(since=0, max_lines=500).get("lines", []):
+            if BAD_LOG.search(x["text"]):
+                problems.append(x["text"][:160])
+                break
+    except StickError as e:
+        problems.append(f"logs 读不到：{e.code}")
+    return {"ok": not problems, "problems": problems}
+
+
+def wait_reboot(connect: Connect, client: Client, u0: int, t0: float, timeout: float,
+                poll: float = 0.5, progress: Progress = None) -> tuple[Client, dict]:
+    """等设备重启并重新上线。判据：连不上过，或运行时长比墙钟落后 1 秒以上。"""
+    deadline = time.time() + timeout
+    went_down = False
+    down_since = None
+    while time.time() < deadline:
+        try:
+            info = client.info(timeout=2)
+            lag = u0 + (time.time() - t0) * 1000 - info.get("uptime_ms", 0)
+            if went_down or lag > 1000:
+                return client, info
+        except StickError:
+            if not went_down:
+                _say(progress, "设备重启中…")
+            went_down = True
+            down_since = down_since or time.time()
+            if time.time() - down_since > 8:  # IP 可能变了
+                try:
+                    client = connect()
+                except StickError:
+                    pass
+                down_since = time.time()
+        time.sleep(poll)
+    raise StickError("timeout", f"{timeout:.0f} 秒内设备没有重新上线")
+
+
+def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None, build: bool = True,
+           confirm: bool = True, timeout: float = 40, poll: float = 0.5, settle: float = 3.0,
+           progress: Progress = None) -> dict:
+    """构建（可选）→ 上传 → 等重启 → 核对 → 健康检查 → 确认。"""
+    t_start = time.time()
+    rec = None
+    if image is None:
+        if build:
+            _say(progress, f"构建 {target}…")
+            rec = builds.build(target)
+        else:
+            rec = builds.latest(target)
+        image = str(builds.abs_path(rec["bin"]))
+    desc = builds.app_desc(image)
+    _, want_project, _ = builds.target_of(target)
+    if desc["project"] != want_project:
+        raise StickError("wrong_project", f"{image} 是 {desc['project']}，不是 {want_project}")
+    new = desc["build"]
+    size = Path(image).stat().st_size
+
+    c = connect()
+    before = c.info()
+    old = before["fw"]["build"]
+    result = {"ok": False, "target": target, "id": before.get("id"), "build": new, "version": desc["version"],
+              "previous_build": old, "size": size}
+    if rec:
+        result["free_pct"] = rec.get("free_pct")
+
+    if target == "rescue":
+        if before.get("mode") == "rescue":
+            raise StickError("bad_mode", "恢复固件不能写自己：先 stick boot kernel")
+        _say(progress, f"上传恢复固件 {new}（{size // 1024} KB）…")
+        r = c.ota(image, slot="rescue", reboot=False)
+        after = c.info()
+        slot = next((s for s in after["ota"]["slots"] if s["label"] == "rescue"), {})
+        result.update(ok=slot.get("build") == new, slot=r.get("slot"), rescue=slot,
+                      seconds=round(time.time() - t_start, 1))
+        if not result["ok"]:
+            result["error"] = "verify_failed"
+        return result
+
+    u0, t0 = before.get("uptime_ms", 0), time.time()
+    _say(progress, f"上传内核 {new}（{size // 1024} KB）…")
+    r = c.ota(image, slot="kernel", reboot=True)
+    result["slot"] = r.get("slot")
+    c, info = wait_reboot(connect, c, u0, t0, timeout, poll, progress)
+    now = info["fw"]["build"]
+    result["mode"] = info.get("mode")
+    if now != new:
+        result.update(error="rolled_back", message=f"设备回来运行的是 {now}，新版本没起来",
+                      running=now, ota_last=info["ota"].get("last"), crash=info.get("crash"),
+                      reset_reason=info.get("reset_reason"), logs=recent_logs(c),
+                      seconds=round(time.time() - t_start, 1))
+        return result
+    state = info["ota"].get("state")
+    if settle:
+        time.sleep(settle)
+    h = health(c)
+    result["health"] = h
+    if state == "pending":
+        if not h["ok"]:
+            _say(progress, "新版本不健康，回滚…")
+            u1, t1 = c.info().get("uptime_ms", 0), time.time()
+            try:
+                c.rollback()
+                c, info2 = wait_reboot(connect, c, u1, t1, timeout, poll, progress)
+                result["running"] = info2["fw"]["build"]
+                result["ota_last"] = info2["ota"].get("last")
+            except StickError as e:
+                result["rollback_error"] = e.code
+            result.update(error="unhealthy", message="；".join(h["problems"]), logs=recent_logs(c),
+                          seconds=round(time.time() - t_start, 1))
+            return result
+        if confirm:
+            _say(progress, "健康检查通过，确认…")
+            c.confirm()
+            state = c.info()["ota"].get("state")
+            result["confirmed"] = state == "valid"
+        else:
+            result["confirmed"] = False
+            result["confirm_left_s"] = c.info()["ota"].get("confirm_left_s")
+    else:
+        result["confirmed"] = state == "valid"
+    result.update(ok=h["ok"] and (result["confirmed"] or not confirm), state=state,
+                  seconds=round(time.time() - t_start, 1))
+    if not result["ok"]:
+        result.setdefault("error", "unhealthy")
+    elif result.get("mode") == "kernel":
+        try:  # 时区跟本机走：不一致就顺手改（失败不影响部署结果）
+            t = tz_sync(c, only_if_differs=True)
+            result["tz"] = {k: t.get(k) for k in ("zone", "tz", "changed")}
+        except StickError as e:
+            result["tz"] = {"error": e.code, "message": e.message}
+    return result
+
+
+# ---- 时区 ----
+
+def tz_show(c: Client) -> dict:
+    r = _ok(c.time())
+    zone, posix = tzmod.host_zone()
+    r["host"] = {"zone": zone, "tz": posix}
+    r["same"] = r.get("tz") == posix
+    return r
+
+
+def tz_sync(c: Client, zone: Optional[str] = None, only_if_differs: bool = False) -> dict:
+    """设备时区设成 zone（IANA 名）；省略就用本机时区。返回设备回的时间信息，加 changed。"""
+    if zone:
+        name, posix = zone, tzmod.posix_of(zone)
+    else:
+        name, posix = tzmod.host_zone()
+    if only_if_differs:
+        cur = c.time()
+        if cur.get("tz") == posix:
+            return _ok(dict(cur, changed=False))
+    r = _ok(c.set_time(posix, name))
+    r["changed"] = True
+    return r
+
+
+def snap(c: Client, path: Optional[str] = None) -> dict:
+    w, h, fmt, data = c.snap()
+    if fmt != "rgb565le":
+        raise StickError("bad_response", f"截屏格式 {fmt} 不认识")
+    p = Path(path) if path else out_dir() / "snap" / time.strftime("snap-%Y%m%d-%H%M%S.png")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    png.write(p, w, h, data)
+    return {"ok": True, "path": rel(p), "width": w, "height": h}
+
+
+def follow_logs(c: Client, since: Optional[int] = None, poll: float = 0.3,
+                until: Optional[float] = None) -> Iterator[dict]:
+    """一直产出日志行（给 until 就到这个时刻为止）；设备重启后从 0 接着读。
+
+    回复里的 boot 是开机随机编号：变了就是重启过，序号从 0 重来，丢掉这次按旧序号读到的行，从 0 重读。
+    """
+    nxt = since
+    boot = None
+    while until is None or time.time() < until:
+        try:
+            r = c.logs(since=nxt, max_lines=500)
+        except StickError as e:
+            yield {"seq": None, "ms": None, "text": f"[stick] {e.code}：{e.message}", "gap": True}
+            time.sleep(1.0)
+            continue
+        b = r.get("boot")
+        if boot is not None and b != boot:
+            boot = b
+            yield {"seq": None, "ms": None, "text": "[stick] 设备重启了，从头读", "gap": True}
+            nxt = 0
+            continue
+        boot = b
+        if r.get("dropped"):
+            yield {"seq": None, "ms": None, "text": f"[stick] 丢了 {r['dropped']} 行", "gap": True}
+        for x in r.get("lines", []):
+            yield x
+        nxt = r.get("next", nxt)
+        time.sleep(poll)
+
+
+def crash(c: Client, decode: bool = False, elf: Optional[str] = None, delete: bool = False) -> dict:
+    data = c.crash()
+    if data is None:
+        return {"ok": True, "present": False}
+    info = c.info()
+    d = out_dir() / "crash"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{info.get('id', 'stick')}-{time.strftime('%Y%m%d-%H%M%S')}.bin"
+    p.write_bytes(data)
+    res = {"ok": True, "present": True, "path": rel(p), "size": len(data), "summary": info.get("crash")}
+    # 认出是哪个构建：先看 info.crash.build，再搜转储原文里的构建号，最后退回当前运行版本
+    match = None
+    summary = info.get("crash") or {}
+    if elf:
+        match = {"elf": elf, "build": summary.get("build")}
+    elif summary.get("build") and builds.find(summary["build"]):
+        match = builds.find(summary["build"])
+        res["build_source"] = "info"
+    else:
+        for b in builds.all_builds():
+            if b["build"].encode() in data:
+                match = b
+                res["build_source"] = "core"
+                break
+        if match is None:
+            match = builds.find(info["fw"]["build"])
+            if match:
+                res["build_source"] = "running"
+    res["build"] = match.get("build") if match else None
+    if decode:
+        if not match:
+            raise StickError("no_elf", "归档里找不到对应的 ELF：用 --elf 指定", data=res)
+        from .idfenv import run_eim
+
+        elf_path = builds.abs_path(match["elf"])
+        r = run_eim(f'esp-coredump info_corefile --core "{p}" --core-format raw "{elf_path}"', timeout=300)
+        res["decode"] = r["output"]
+        res["ok"] = "Traceback" not in r["output"] and "error:" not in r["output"].lower()
+    if delete:
+        c.crash_delete()
+        res["deleted"] = True
+    return res
+
+
+def pair(port: Optional[str] = None) -> dict:
+    from .client import new_key
+    from .serial_link import SerialLink
+
+    key = new_key().hex()
+    with SerialLink(port) as s:
+        txt = s.command(f"key {key}", timeout=5)
+        if not txt.startswith("key"):
+            raise StickError("serial_err", f"key 命令回复不对：{txt}")
+        info = s.info()
+        used = s.port
+    dev_id = info.get("id")
+    if not dev_id:
+        raise StickError("bad_response", "info 里没有 id")
+    devices.add(dev_id, key, info.get("ip") or None)
+    return {"ok": True, "id": dev_id, "port": used, "mode": info.get("mode"), "version": info.get("version"),
+            "build": info.get("build"), "ip": info.get("ip")}
+
+
+def usb_flash(port: Optional[str] = None, do_pair: bool = True, build: bool = False) -> dict:
+    from .idfenv import run_idf
+    from .serial_link import find_port
+
+    port = port or find_port()
+    res = {"ok": False, "port": port}
+    if build:
+        res["build"] = builds.build("rescue")
+    r = run_idf("firmware/rescue", ["-p", port, "flash"])
+    res["log"] = r["log"]
+    if not r["ok"]:
+        raise StickError("flash_failed", f"烧录失败，日志：{r['log']}", data={"tail": r["tail"], "log": r["log"]})
+    try:
+        res["archive"] = builds.archive("rescue")
+    except StickError:
+        pass
+    res["ok"] = True
+    if do_pair:
+        time.sleep(3.0)  # 等它开机
+        last = None
+        for _ in range(5):
+            try:
+                res["pair"] = pair(port)
+                break
+            except StickError as e:
+                last = e
+                time.sleep(2.0)
+        else:
+            raise StickError("pair_failed", f"烧好了但配对失败：{last}", data=res)
+    return res
+
+
+# ==== 连接 ====
+def make_connect(device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None) -> Connect:
+    """按 -d / --url / --key 的语义造 connect。命令行与 MCP 共用。"""
+    from . import discover
+
+    k = bytes.fromhex(key) if key else None
+    if url:
+        if k is None and device:
+            e = devices.get(device)
+            k = bytes.fromhex(e["key"]) if e else None
+        if k is None:   # 只给了地址：按记下的 IP 找；只配对过一台就用它（stick pair --wifi 之后不用再带 --key）
+            host = url.split("://", 1)[-1].split("/", 1)[0]
+            db = devices.load()["devices"]
+            hit = [e for e in db.values() if e.get("last_ip") and e["last_ip"].split(":")[0] == host.split(":")[0]]
+            if not hit and len(db) == 1:
+                hit = list(db.values())
+            k = bytes.fromhex(hit[0]["key"]) if hit else None
+        return lambda: Client(url, k)
+    dev_id, entry = devices.select(device)
+    k = k or bytes.fromhex(entry["key"])
+
+    def connect() -> Client:
+        e = devices.get(dev_id) or entry
+        u = discover.resolve(dev_id, e.get("last_ip"))
+        devices.update_ip(dev_id, u.split("://", 1)[1])
+        return Client(u, k)
+
+    return connect
+
+
+# ==== HID（第 8 节） ====
+def _ok(r: dict) -> dict:
+    r.setdefault("ok", True)
+    return r
+
+
+def hid_state(c: Client) -> dict:
+    return _ok(c.hid())
+
+
+def hid_arm(c: Client, seconds: int = 60) -> dict:
+    if not 1 <= int(seconds) <= 600:
+        raise StickError("bad_args", "解锁时长要在 1–600 秒")
+    return _ok(c.hid_arm(int(seconds)))
+
+
+def hid_disarm(c: Client) -> dict:
+    return _ok(c.hid_disarm())
+
+
+def parse_actions(actions) -> list:
+    """接受动作列表、单个动作、{"actions":[..]}，或它们的 JSON 文本。"""
+    if isinstance(actions, (str, bytes)):
+        try:
+            actions = json.loads(actions)
+        except ValueError as e:
+            raise StickError("bad_action", f"动作不是合法 JSON：{e}") from e
+    if isinstance(actions, dict):
+        actions = actions["actions"] if "actions" in actions else [actions]
+    if not isinstance(actions, list) or not actions or not all(isinstance(a, dict) for a in actions):
+        raise StickError("bad_action", "动作要是非空的对象列表")
+    return actions
+
+
+def hid_send(c: Client, actions, wait: bool = False, tag: Optional[str] = None, extended: bool = False) -> dict:
+    """发 JSON 动作（POST /v1/hid）。键名默认只认标准 87 键（hidtl.KEYS_87）；extended=True 放开 F13–F24、NUMLOCK
+    （自检与演练用）。wait 时由主机等（设备不再替主机等）：按 hidtl.from_actions 估规划时长，
+    睡到结束再查 done_seq；规划结束后 10 秒还没执行完回 done:false。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired。"""
+    from . import hidtl
+
+    acts = parse_actions(actions)
+    if tag is not None:
+        check_tag(tag)
+    try:
+        planned = hidtl.duration_ms(hidtl.from_actions(acts, keyset="full" if extended else "87"))
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from e
+    if not wait:
+        return _ok(c.hid_send(acts, tag=tag))
+    stopped0 = c.hid().get("stopped")
+    t0 = time.monotonic()
+    r = _ok(c.hid_send(acts, tag=tag))
+    try:
+        hid_wait(c, r.get("seq"), t0 + planned / 1000, stopped0)
+        r["done"] = True
+    except StickError as e:
+        if e.code != "timeout":
+            raise
+        r["done"] = False
+    r.update(planned_ms=planned, elapsed_ms=int((time.monotonic() - t0) * 1000))
+    return r
+
+
+def hid_release_all(c: Client, tag: Optional[str] = None) -> dict:
+    """发一条 RELEASE_ALL 时间线记录：松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧），不上锁。
+    走网络来源，要先解锁（没解锁 hid_locked），排在队列已有项之后执行；要立即停下并清队列用 hid_disarm。"""
+    from . import hidtl
+
+    try:
+        r = c.hid_timeline(hidtl.encode([hidtl.Rec(0, hidtl.OP_RELEASE_ALL)]), tag=tag)
+    except StickError as e:
+        if e.status == 404 or e.code == "not_found" or (
+                e.code == "bad_action" and "op" in e.message and "认不出" in e.message):
+            raise StickError("unsupported", "固件不支持 RELEASE_ALL，先 stick deploy", e.status) from e
+        raise
+    return _ok(r)
+
+
+def usb_mode(c: Client, mode: str) -> dict:
+    if mode not in ("hid", "serial"):
+        raise StickError("bad_args", "USB 模式只认 hid / serial")
+    r = _ok(c.usb(mode))
+    r.update(mode=mode, reboot=True)
+    r["note"] = ("重启后作为 HID 设备，USB 串口消失" if mode == "hid"
+                 else "重启后保留 USB 串口，HID 不枚举（mounted 恒为 false）")
+    return r
+
+
+def hid_check(c: Client, settle: float = 0.8, arm_seconds: int = 30) -> dict:
+    """Windows：Raw Input 只收本设备的输入，发 F13–F24 各一次与 move ±40，逐项核对。"""
+    from . import rawinput
+
+    rawinput.require_windows()
+    st = c.hid()
+    if st.get("usb") != "hid" or not st.get("mounted"):
+        raise StickError("not_mounted", "设备没有作为 HID 枚举：确认 USB 已插、USB 模式是 hid（stick usb hid）",
+                         data={"hid": st})
+    actions = rawinput.test_actions()
+    with rawinput.Listener() as lis:
+        c.hid_arm(arm_seconds)
+        try:
+            sent = hid_send(c, actions, wait=True, extended=True)   # 主机端等执行完；F13–F24 只在自检里用
+            time.sleep(settle)
+        finally:
+            try:
+                c.hid_disarm()
+            except StickError:
+                pass
+    events = lis.snapshot()
+    res = rawinput.analyze(events)
+    res.update(send=sent, devices=sorted(lis.devices), other_input=lis.other)
+    if not events:
+        raise StickError("no_input", f"没收到 {rawinput.DEVICE_TAG} 的输入：确认设备插在这台电脑上", data=res)
+    if not res["ok"]:
+        res["error"] = "mismatch"
+        res["message"] = "收到的输入与发出的动作对不上"
+    return res
+
+
+# ==== 等执行完与租约续期（第 8 节第二版） ====
+DONE_POLL_S = 0.05    # 过了规划结束时刻还没执行完，每隔这么久查一次
+WAIT_GRACE_S = 10.0   # 规划结束后再等这么久还没完成算超时
+LEASE_MIN_S = 15      # 租约剩余少于这个（或少于剩余规划时长）就续
+LEASE_FLOOR_S = 30    # 续到 max(这个, 剩余规划 + LEASE_MIN_S) 秒，不超过 600
+LEASE_GAIN_S = 10     # 续了也多不出这么久就不续（剩余规划超过 600 秒时免得每次查都续）
+LEASE_POLL_S = 5.0    # 要续租约时，等待期间至少每隔这么久查一次
+
+
+def _hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optional[dict] = None) -> dict:
+    """查 GET /v1/hid：stopped 变了抛 hid_lease_expired（why lease）或 hid_stopped；过了 deadline 抛 timeout。"""
+    st = c.hid()
+    extra = {"hid": st, **(data or {})}
+    if st.get("stopped") != stopped0:
+        why = (st.get("stopped") or {}).get("why", "?")
+        if why == "lease":
+            raise StickError("hid_lease_expired", f"HID 解锁租约到期，设备已清队列、松开全部并上锁{what}", data=extra)
+        raise StickError("hid_stopped", f"HID 被急停（{why}）{what}", data=extra)
+    if time.monotonic() > deadline:
+        raise StickError("timeout", f"等 HID 执行超时{what}", data=extra)
+    return st
+
+
+def hid_wait(c: Client, seq: int, end: float, stopped0=None, deadline: Optional[float] = None,
+             on_poll: Optional[Callable[[dict], None]] = None, poll_every: Optional[float] = None,
+             what: str = "", data: Optional[dict] = None) -> dict:
+    """等批次 seq 执行完：睡到规划结束时刻 end（time.monotonic() 刻度）再查 GET /v1/hid，done_seq ≥ seq 即完成，
+    返回最后查到的状态；没完成每 DONE_POLL_S 再查。stopped0 是发之前查到的 stopped：变了就抛
+    hid_lease_expired（why 为 lease）或 hid_stopped；过了 deadline（默认 end + 10 秒）抛 timeout。
+    poll_every 给了就在睡的期间也每隔这么久查一次；每次查完调 on_poll(st)（续租约用）。"""
+    if deadline is None:
+        deadline = end + WAIT_GRACE_S
+    while True:
+        left = end - time.monotonic()
+        if left > 0.03:
+            time.sleep(min(left - 0.02, poll_every) if poll_every else left - 0.02)
+        st = _hid_poll(c, stopped0, deadline, what, data)
+        if on_poll:
+            on_poll(st)
+        if seq is not None and int(st.get("done_seq") or 0) >= seq:
+            return st
+        if end - time.monotonic() <= 0.03:
+            time.sleep(DONE_POLL_S)
+
+
+class _Lease:
+    """hid_play 的租约续期：开始时设备已解锁才续（没解锁不替用户解锁，原样让设备回 hid_locked）。"""
+
+    def __init__(self, c: Client, st: dict, on: bool = True):
+        self.c = c
+        self.on = on and bool(st.get("armed"))
+        self.renewals = 0
+
+    def feed(self, st: dict, left_s: float) -> None:
+        """st 是刚查到的 GET /v1/hid，left_s 是离规划结束还有几秒。"""
+        if not self.on or not st.get("armed"):
+            return
+        have = float(st.get("armed_left_s") or 0)
+        left_s = max(0.0, left_s)
+        want = int(min(600, max(LEASE_FLOOR_S, math.ceil(left_s + LEASE_MIN_S))))
+        if (have < LEASE_MIN_S or have < left_s) and want - have >= LEASE_GAIN_S:
+            self.c.hid_arm(want)
+            self.renewals += 1
+
+
+# ==== HID 时间线（第 8 节「时间线」）：分批下发、续传 ====
+OLD_QUEUE_MAX = 512   # 旧固件的 GET /v1/hid 没有 queue_max
+MIN_BATCH = 64        # 剩余空间小于这个（且不够整批）就先等，免得碎成很多小批
+
+
+def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] = None,
+             poll: float = 0.2, tag: Optional[str] = None, renew: bool = True) -> dict:
+    """下发时间线：按设备 queue_max 与队列剩余空间分批，批间轮询 GET /v1/hid 续传；
+    wait 时睡到规划结束再查到 done_seq ≥ 最后一批的 seq（hid_wait）。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired。
+    不替用户解锁；开始时已解锁（且 renew）就在下发与等待期间自己续租约：剩余不到 15 秒或不到剩余规划时长时
+    续到 max(30, 剩余规划 + 15) 秒（≤ 600），返回 renewals 次数。wait=False 入队就返回，之后不再续。"""
+    from . import hidtl
+
+    if isinstance(recs_or_bytes, (bytes, bytearray)):
+        try:
+            recs = hidtl.decode(bytes(recs_or_bytes))
+        except ValueError as e:
+            raise StickError("bad_action", str(e)) from e
+    else:
+        recs = list(recs_or_bytes)
+    try:
+        data = hidtl.encode(recs)
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from e
+    total = len(recs)
+    if not total:
+        raise StickError("bad_args", "时间线是空的")
+    if tag is not None:
+        check_tag(tag)
+    planned = hidtl.duration_ms(recs)
+    t0 = time.monotonic()
+    deadline = t0 + planned / 1000 + WAIT_GRACE_S
+    st = c.hid()
+    st0 = st
+    stopped0 = st.get("stopped")
+    lease = _Lease(c, st, renew)
+    t_first: Optional[float] = None
+
+    def left_s() -> float:   # 离规划结束还有几秒（第一批入队前按整段算）
+        return (t_first or time.monotonic()) + planned / 1000 - time.monotonic()
+
+    lease.feed(st, left_s())
+    qmax = int(st.get("queue_max") or OLD_QUEUE_MAX)
+    limit = max(1, min(qmax, hidtl.MAX_RECORDS, chunk or qmax))
+    queue = int(st.get("queue") or 0)
+    i = batches = 0
+    seq = None
+    while i < total:
+        want = min(limit, total - i)
+        n = min(want, qmax - queue)
+        if n < min(want, MIN_BATCH):
+            time.sleep(poll)
+            st = _hid_poll(c, stopped0, deadline, f"，已下发 {i}/{total} 条记录", {"sent_records": i})
+            lease.feed(st, left_s())
+            queue = int(st.get("queue") or 0)
+            continue
+        if t_first is None:
+            t_first = time.monotonic()
+        try:
+            r = c.hid_timeline(data[i * hidtl.REC_SIZE:(i + n) * hidtl.REC_SIZE], tag=tag)
+        except StickError as e:
+            # 旧固件没有这个路由：404；它回 404 时可能不读请求体就断开，没有 queue_max 时连接断了也算
+            if e.status == 404 or e.code == "not_found" or (
+                    e.code == "unreachable" and not batches and "queue_max" not in st0):
+                raise StickError("unsupported", "固件不支持时间线，先 stick deploy", e.status) from e
+            if e.code == "queue_full":   # 别处也在发：等空间
+                queue = qmax
+                continue
+            raise
+        seq = r.get("seq")
+        batches += 1
+        i += n
+        queue += n
+    done = False
+    if wait:
+        # 设备从第一批入队起执行：睡到规划的结束时刻再查，不在执行期间反复占设备的 HTTP 任务（要续租约时才中途查）
+        end = t_first + planned / 1000
+        hid_wait(c, seq, end, stopped0, deadline, on_poll=lambda s: lease.feed(s, end - time.monotonic()),
+                 poll_every=LEASE_POLL_S if lease.on else None,
+                 what=f"，已下发 {total}/{total} 条记录", data={"sent_records": total})
+        done = True
+    return {"ok": True, "records": total, "batches": batches, "planned_ms": planned,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000), "seq": seq, "done": done,
+            "renewals": lease.renewals}
+
+
+def hid_play_file(c: Client, path: str, wait: bool = True, tag: Optional[str] = None) -> dict:
+    """读本地二进制时间线文件再 hid_play。"""
+    try:
+        data = _local_path(path).read_bytes()
+    except OSError as e:
+        raise StickError("bad_args", f"读不了时间线文件 {path}：{e}") from e
+    r = hid_play(c, data, wait=wait, tag=tag)
+    r["file"] = str(path)
+    return r
+
+
+# ==== 应用（第 9 节） ====
+APP_ID = re.compile(r"[a-z0-9_-]{1,24}")
+PATH_MAX = 96
+TRY_ID = "_try"
+FILE_MAX = 2 * 1024 * 1024
+
+
+def check_path(path: str) -> str:
+    """存储区路径：以 / 开头，不许 ..、//、反斜杠，最长 96 字节。"""
+    if (not path.startswith("/") or ".." in path.split("/") or "//" in path or "\\" in path
+            or len(path.encode("utf-8")) > PATH_MAX):
+        raise StickError("bad_path", f"路径不合规（要以 / 开头、不含 .. // 反斜杠、≤ {PATH_MAX} 字节）：{path}")
+    return path
+
+
+def check_app_id(app_id: str, allow_tmp: bool = False) -> str:
+    if not isinstance(app_id, str) or not APP_ID.fullmatch(app_id) or (app_id.startswith("_") and not allow_tmp):
+        raise StickError("bad_id", f"应用编号要是 [a-z0-9_-]{{1,24}}，_ 开头留给主机临时用：{app_id!r}")
+    return app_id
+
+
+def apps_list(c: Client) -> dict:
+    return _ok(c.apps())
+
+
+def _marks(c: Client) -> tuple[Optional[int], Optional[int]]:
+    try:
+        lg = c.logs(max_lines=1).get("next")
+    except StickError:
+        lg = None
+    try:
+        ev = c.app_events(max_n=1).get("next")
+    except StickError:
+        ev = None
+    return lg, ev
+
+
+def _collect(c: Client, marks: tuple[Optional[int], Optional[int]], app_id: str, limit: int = 200) -> dict:
+    lg, ev = marks
+    lines: list[str] = []
+    events: list = []
+    try:
+        lines = [x["text"] for x in c.logs(since=lg, max_lines=500).get("lines", [])][-limit:]
+    except StickError:
+        pass
+    try:
+        events = [{"seq": e.get("seq"), "ms": e.get("ms"), "data": e.get("data")}
+                  for e in c.app_events(since=ev, max_n=64).get("events", []) if e.get("app") == app_id]
+    except StickError:
+        pass
+    tag = re.compile(r"^E \(\d+\) app:" + re.escape(app_id) + r":")
+    return {"logs": lines, "events": events, "errors": [t for t in lines if tag.match(t)]}
+
+
+def _run_app(c: Client, app_id: str, settle: float, snap_path=None) -> dict:
+    """启动 → 等 settle 秒 → 带回启动结果、新日志、本应用事件、当前状态、可选截屏。"""
+    marks = _marks(c)
+    r = c.app_start(app_id)
+    if settle:
+        time.sleep(settle)
+    res = {"ok": bool(r.get("ok")), "id": app_id, "start": r}
+    if not r.get("ok"):
+        res["error"] = r.get("error", "app_error")
+        res["message"] = r.get("message", "")
+    res.update(_collect(c, marks, app_id))
+    try:
+        st = c.apps()
+        mine = st.get("running") == app_id
+        res["state"] = st.get("state") if mine else "stopped"
+        if mine and st.get("state") == "error":
+            res.update(ok=False, error="app_error", message=st.get("error") or res.get("message", ""))
+    except StickError:
+        pass
+    if snap_path:
+        res["snap"] = snap(c, None if snap_path is True else str(snap_path))["path"]
+    return res
+
+
+def _local_path(p: str) -> Path:
+    q = Path(p)
+    if not q.is_absolute() and not q.exists() and (ROOT / q).exists():
+        q = ROOT / q
+    return q
+
+
+def _local_files(d: Path) -> list[str]:
+    out = []
+    for f in sorted(d.rglob("*")):
+        parts = f.relative_to(d).parts
+        if any(x.startswith(".") or x == "__pycache__" for x in parts):
+            continue
+        if f.is_file():
+            out.append("/".join(parts))
+    return out
+
+
+def _remote_tree(c: Client, base: str) -> tuple[list[str], list[str]]:
+    """远端 base 下的文件与目录（相对 base）；目录不存在返回空。"""
+    files: list[str] = []
+    dirs: list[str] = []
+
+    def walk(rel_dir: str) -> None:
+        path = base + ("/" + rel_dir if rel_dir else "")
+        try:
+            r = c.fs_list(path)
+        except StickError as e:
+            if e.code == "not_found" or e.status == 404:
+                return
+            raise
+        for e in r.get("entries", []):
+            rp = f"{rel_dir}/{e['name']}" if rel_dir else e["name"]
+            if e.get("dir"):
+                dirs.append(rp)
+                walk(rp)
+            else:
+                files.append(rp)
+
+    walk("")
+    return files, dirs
+
+
+def read_manifest(d: Path, allow_tmp: bool = False) -> dict:
+    mf = d / "manifest.json"
+    if not mf.is_file():
+        raise StickError("bad_manifest", f"{rel(d)} 下没有 manifest.json")
+    try:
+        m = json.loads(mf.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise StickError("bad_manifest", f"manifest.json 不是合法 JSON：{e}") from e
+    if not isinstance(m, dict):
+        raise StickError("bad_manifest", "manifest.json 要是对象")
+    app_id = m.get("id")
+    try:
+        check_app_id(app_id, allow_tmp)
+    except StickError as e:
+        raise StickError("bad_manifest", e.message) from e
+    if app_id != d.name:
+        raise StickError("bad_manifest", f"清单 id {app_id!r} 与目录名 {d.name!r} 不一致")
+    main = m.get("main", "main.lua")
+    if not (d / main).is_file():
+        raise StickError("bad_manifest", f"入口文件 {main} 不在 {rel(d)}")
+    perms = m.get("perms", [])
+    if not isinstance(perms, list) or any(p != "hid" for p in perms):
+        raise StickError("bad_manifest", "perms 目前只认 \"hid\"")
+    return m
+
+
+def push(c: Client, app_dir: str, start: bool = True, settle: float = 1.0, snap_path=None,
+         allow_tmp: bool = False) -> dict:
+    """本地应用目录 → /apps/<id>/：校验清单 → 逐个上传 → 删掉本地已没有的 → 启动 → 带回结果。"""
+    d = _local_path(app_dir)
+    if not d.is_dir():
+        raise StickError("not_found", f"没有这个目录：{app_dir}")
+    m = read_manifest(d, allow_tmp)
+    app_id = m["id"]
+    base = f"/apps/{app_id}"
+    files = _local_files(d)
+    for f in files:
+        check_path(f"{base}/{f}")
+        if (d / f).stat().st_size > FILE_MAX:
+            raise StickError("too_large", f"{f} 超过 2 MB")
+    # 清单最后传：中途失败时设备上不会出现新清单配旧文件
+    order = [f for f in files if f != "manifest.json"] + ["manifest.json"]
+    total = 0
+    for f in order:
+        c.fs_put(f"{base}/{f}", d / f)
+        total += (d / f).stat().st_size
+    r_files, r_dirs = _remote_tree(c, base)
+    local_dirs = {"/".join(f.split("/")[:i]) for f in files for i in range(1, f.count("/") + 1)}
+    deleted = []
+    for rd in sorted(r_dirs, key=len):
+        if rd not in local_dirs and not any(rd.startswith(x + "/") for x in deleted):
+            c.fs_delete(f"{base}/{rd}", recursive=True)
+            deleted.append(rd)
+    for rf in r_files:
+        if rf not in files and not any(rf.startswith(x + "/") for x in deleted):
+            c.fs_delete(f"{base}/{rf}")
+            deleted.append(rf)
+    res = {"ok": True, "id": app_id, "uploaded": order, "bytes": total, "deleted": deleted}
+    if start:
+        run = _run_app(c, app_id, settle, snap_path)
+        res.update({k: v for k, v in run.items() if k != "id"})
+    elif snap_path:
+        res["snap"] = snap(c, None if snap_path is True else str(snap_path))["path"]
+    return res
+
+
+def start(c: Client, app_id: str, settle: float = 1.0, snap_path=None) -> dict:
+    check_app_id(app_id, allow_tmp=True)
+    return _run_app(c, app_id, settle, snap_path)
+
+
+def stop(c: Client) -> dict:
+    return _ok(c.app_stop())
+
+
+def auto(c: Client, app_id: Optional[str]) -> dict:
+    if app_id is not None:
+        check_app_id(app_id)
+    r = _ok(c.app_auto(app_id))
+    r["auto"] = app_id
+    return r
+
+
+def rm_app(c: Client, app_id: str) -> dict:
+    check_app_id(app_id, allow_tmp=True)
+    r = _ok(c.app_delete(app_id))
+    r["id"] = app_id
+    return r
+
+
+def msg(c: Client, data) -> dict:
+    if isinstance(data, (str, bytes)):
+        try:
+            data = json.loads(data)
+        except ValueError as e:
+            raise StickError("bad_args", f"消息不是合法 JSON：{e}") from e
+    return _ok(c.app_msg(data))
+
+
+def events(c: Client, since: Optional[int] = None, max_n: Optional[int] = None) -> dict:
+    return _ok(c.app_events(since=since, max_n=max_n))
+
+
+def follow_events(c: Client, since: Optional[int] = None, poll: float = 0.3,
+                  until: Optional[float] = None) -> Iterator[dict]:
+    """一直产出 app.emit 事件（给 until 就到这个时刻为止）；序号倒退（设备重启过）就从 0 接着读。"""
+    nxt = since
+    while until is None or time.time() < until:
+        try:
+            r = c.app_events(since=nxt, max_n=64)
+        except StickError as e:
+            yield {"seq": None, "app": None, "data": None, "note": f"[stick] {e.code}：{e.message}"}
+            time.sleep(1.0)
+            continue
+        n = r.get("next", nxt)
+        if nxt is not None and n is not None and n < nxt:
+            yield {"seq": None, "app": None, "data": None, "note": "[stick] 设备重启了，从头读"}
+            nxt = 0
+            continue
+        for e in r.get("events", []):
+            yield e
+        nxt = n
+        time.sleep(poll)
+
+
+def _try_manifest(perms: list[str]) -> bytes:
+    return json.dumps({"id": TRY_ID, "name": "试运行", "version": "0.0.0", "main": "main.lua", "perms": perms},
+                      ensure_ascii=False).encode("utf-8")
+
+
+def try_(c: Client, code: Optional[str] = None, file: Optional[str] = None, seconds: float = 3.0,
+         snap_path=True, hid: bool = False) -> dict:
+    """把一段代码（或一个 .lua 文件）作为 _try 应用推上去跑 seconds 秒，带回事件、日志、截屏。跑完不停。"""
+    if (code is None) == (file is None):
+        raise StickError("bad_args", "代码和文件给一个")
+    if file is not None:
+        p = _local_path(file)
+        if not p.is_file():
+            raise StickError("not_found", f"没有这个文件：{file}")
+        src = p.read_bytes()
+    else:
+        src = code.encode("utf-8")
+    base = f"/apps/{TRY_ID}"
+    c.fs_put(f"{base}/main.lua", src)
+    c.fs_put(f"{base}/manifest.json", _try_manifest(["hid"] if hid else []))
+    r_files, r_dirs = _remote_tree(c, base)
+    for rd in r_dirs:
+        c.fs_delete(f"{base}/{rd}", recursive=True)
+    for rf in r_files:
+        if rf not in ("main.lua", "manifest.json") and "/" not in rf:
+            c.fs_delete(f"{base}/{rf}")
+    res = _run_app(c, TRY_ID, seconds, snap_path)
+    res["seconds"] = seconds
+    return res
+
+
+def eval_(c: Client, code: str, timeout_ms: int = 2000) -> dict:
+    """在当前应用的 Lua 状态里跑（没有应用就用临时状态）；结果原样回。"""
+    return c.eval(code, timeout_ms)
+
+
+def ui_tree(c: Client, layer: str = "app") -> dict:
+    if layer not in ("app", "top", "all"):
+        raise StickError("bad_args", "layer 只认 app / top / all")
+    return _ok(c.ui(layer))
+
+
+MON_FIELDS = {"name": 48, "mode": 12, "source": 24, "title": 48, "line1": 48, "line2": 48}
+MON_STATES = ("ready", "running", "stopped", "error")
+
+
+def monitor_check(status: dict) -> dict:
+    """监视页状态字段先在主机查一遍（与设备同规则），返回要发的体（不含 ttl_s）。"""
+    if not isinstance(status, dict):
+        raise StickError("bad_args", "状态要是对象")
+    out = {}
+    for k, v in status.items():
+        if k in MON_FIELDS:
+            if not isinstance(v, str):
+                raise StickError("bad_args", f"{k} 要是字符串")
+            if len(v.encode("utf-8")) > MON_FIELDS[k]:
+                raise StickError("bad_args", f"{k} 最长 {MON_FIELDS[k]} 字节（UTF-8）")
+        elif k == "state":
+            if v not in MON_STATES:
+                raise StickError("bad_args", "state 只能是 " + " ".join(MON_STATES))
+        elif k == "progress":
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100):
+                raise StickError("bad_args", "progress 要是 0–100 或 null")
+        else:
+            raise StickError("bad_args", f"没有字段 {k}")
+        out[k] = v
+    return out
+
+
+BUTTON_EVENTS = ("down", "up", "click", "double", "long", "hold")
+
+
+def button_events(c: Client, since: int = 0, max_: int = 32) -> dict:
+    """BOOT 事件（GET /v1/button）：since 之后的，最多 max_ 条（1–32）。每条 seq、ms（设备开机毫秒）、
+    ev（down up click double long hold）、stop（这一按是急停）；next 给下次的 since；down 现在是否按着。"""
+    if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+        raise StickError("bad_args", "since 要是非负整数")
+    if isinstance(max_, bool) or not isinstance(max_, int) or not 1 <= max_ <= 32:
+        raise StickError("bad_args", "max 要在 1–32")
+    return _ok(c.button(since, max_))
+
+
+def button_wait(c: Client, events=("click", "double", "long"), timeout: float = 30.0, since: Optional[int] = None,
+                poll: float = 0.1, skip_stop: bool = True) -> dict:
+    """等下一个 BOOT 手势（默认单击、双击、长按）：返回那条事件（加 next）；超时抛 timeout。
+    since 省略时从现在起算；skip_stop 时急停的那一按的手势不算。"""
+    want = set(events)
+    bad = want - set(BUTTON_EVENTS)
+    if bad:
+        raise StickError("bad_args", f"不认识的事件 {sorted(bad)}，可选：{' '.join(BUTTON_EVENTS)}")
+    if since is None:
+        since = button_events(c, 0, 1)["next"]
+    end = time.monotonic() + timeout
+    while True:
+        r = button_events(c, since)
+        for e in r.get("events", []):
+            if e["ev"] in want and not (skip_stop and e.get("stop")):
+                return dict(e, next=e["seq"])
+        since = r.get("next", since)
+        if time.monotonic() >= end:
+            raise StickError("timeout", f"{timeout:g} 秒内没有 BOOT 手势")
+        time.sleep(poll)
+
+
+def monitor_get(c: Client) -> dict:
+    """监视页：是否在显示、右边的状态、谁设的（app / host）、剩余秒数。"""
+    return _ok(c.monitor())
+
+
+def monitor_set(c: Client, status: dict, ttl_s: int = 60) -> dict:
+    """设监视页右边的状态（整体替换），ttl_s 秒后自动清（1–3600）。state 省略为 running。"""
+    body = monitor_check(status)
+    if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or not 1 <= ttl_s <= 3600:
+        raise StickError("bad_args", "ttl_s 要在 1–3600")
+    body["ttl_s"] = ttl_s
+    return _ok(c.monitor_set(body))
+
+
+def monitor_clear(c: Client) -> dict:
+    return _ok(c.monitor_set({"clear": True}))
+
+
+# ---- 整屏样张预览（/v1/ui/preview） ----
+PREVIEW_W, PREVIEW_H = 320, 172
+PREVIEW_MAX_S = 600
+
+
+def image_to_rgb565le(path, width: int = PREVIEW_W, height: int = PREVIEW_H) -> bytes:
+    """图片（PNG 等 Pillow 认得的格式）→ RGB565 小端原始像素。尺寸必须正好 width×height，不缩放；
+    带透明的按黑底合成（屏幕底色是黑）。"""
+    try:
+        from PIL import Image, UnidentifiedImageError
+    except ImportError as e:  # pragma: no cover - Pillow 是依赖
+        raise StickError("no_pillow", "需要 Pillow：uv sync --project host") from e
+    p = Path(path)
+    if not p.is_file():
+        raise StickError("not_found", f"没有这个文件：{path}")
+    try:
+        with Image.open(p) as im:
+            im.load()
+            if im.size != (width, height):
+                raise StickError("bad_size", f"图片是 {im.size[0]}×{im.size[1]}，要正好 {width}×{height}（不缩放）")
+            im = im.convert("RGBA")
+    except (UnidentifiedImageError, OSError) as e:
+        raise StickError("bad_image", f"读不了图片 {path}：{e}") from e
+    bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    rgb = Image.alpha_composite(bg, im).convert("RGB").tobytes()
+    out = bytearray(width * height * 2)
+    o = 0
+    for i in range(0, len(rgb), 3):
+        v = ((rgb[i] >> 3) << 11) | ((rgb[i + 1] >> 2) << 5) | (rgb[i + 2] >> 3)
+        out[o] = v & 0xFF
+        out[o + 1] = v >> 8
+        o += 2
+    return bytes(out)
+
+
+def ui_preview(c: Client, png_path, seconds: int = 30) -> dict:
+    """把一张 320×172 的图（PNG 等）盖在设备屏幕最上层（layer_sys，连状态栏、安全描边一起盖住）显示 seconds 秒，
+    到时设备自动撤掉；再推一张就换图并重新计时。回 {"ok","active","left_s","path"}。只在内核。"""
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= PREVIEW_MAX_S:
+        raise StickError("bad_args", f"seconds 要在 1–{PREVIEW_MAX_S}")
+    px = image_to_rgb565le(png_path)
+    r = _ok(c.ui_preview_put(px, seconds))
+    r["path"] = str(png_path)
+    return r
+
+
+def ui_preview_stop(c: Client) -> dict:
+    """立即撤掉预览（没在显示也行）。"""
+    return _ok(c.ui_preview_delete())
+
+
+def ui_preview_status(c: Client) -> dict:
+    """预览是否在显示（active）、还剩几秒（left_s）。"""
+    return _ok(c.ui_preview_status())
+
+
+def fs_ls(c: Client, path: str = "/") -> dict:
+    return _ok(c.fs_list(check_path(path)))
+
+
+def fs_get(c: Client, path: str, out: Optional[str] = None) -> dict:
+    """取文件。给 out 就存下来；不给时 64 KB 以内的 UTF-8 文本直接放进 text，否则存 out/fs/。"""
+    data = c.fs_get(check_path(path))
+    res = {"ok": True, "path": path, "size": len(data)}
+    if out is None and len(data) <= 64 * 1024:
+        try:
+            res["text"] = data.decode("utf-8")
+            return res
+        except UnicodeDecodeError:
+            pass
+    p = Path(out) if out else out_dir() / "fs" / path.lstrip("/")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    res["saved"] = rel(p)
+    return res
+
+
+def fs_put(c: Client, local: str, path: str) -> dict:
+    p = _local_path(local)
+    if not p.is_file():
+        raise StickError("not_found", f"没有这个文件：{local}")
+    size = p.stat().st_size
+    if size > FILE_MAX:
+        raise StickError("too_large", f"{local} 超过 2 MB")
+    r = _ok(c.fs_put(check_path(path), p))
+    r.update(path=path, size=size)
+    return r
+
+
+def fs_rm(c: Client, path: str, recursive: bool = False) -> dict:
+    r = _ok(c.fs_delete(check_path(path), recursive))
+    r["path"] = path
+    return r
+
+
+# ==== TF 卡（第 9 节「TF 卡」） ====
+SD_CHUNK = 256 * 1024        # 主机每块大小（设备上限 1 MB）
+SD_PATH_MAX = 160
+SD_TEXT_MAX = 64 * 1024      # 不给 out 时这么大以内的 UTF-8 文本直接放进 text
+SD_BAD_CHARS = set(':*?"<>|\\')
+SD_RETRY_OFFSET = 3          # 连续几次 bad_offset 就放弃
+PROGRESS_EVERY_S = 1.0
+
+
+def check_sd_path(path: str) -> str:
+    """卡上路径：以 / 开头，不许 ..、//、反斜杠、控制字符与 FAT 不认的 : * ? " < > |，最长 160 字节（UTF-8）。"""
+    if (not isinstance(path, str) or not path.startswith("/") or ".." in path.split("/") or "//" in path
+            or any(ch in SD_BAD_CHARS or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path)
+            or len(path.encode("utf-8")) > SD_PATH_MAX):
+        raise StickError("bad_path", f"路径不合规（要以 / 开头、不含 .. // 反斜杠、控制字符与 : * ? \" < > |、"
+                                     f"≤ {SD_PATH_MAX} 字节）：{path!r}")
+    return path
+
+
+def fmt_size(n: Optional[int]) -> str:
+    if n is None:
+        return "-"
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 ** 2:
+        return f"{n / 1024:.0f} KB"
+    if n < 1024 ** 3:
+        return f"{n / 1024 ** 2:.1f} MB"
+    return f"{n / 1024 ** 3:.2f} GB"
+
+
+def _rate(moved: int, seconds: float) -> dict:
+    """计时：seconds 秒，kbps 是 KB/s（千字节每秒，按这次实际传的字节算）。"""
+    return {"seconds": round(seconds, 2), "kbps": round(moved / 1024 / seconds, 1) if seconds > 0 else None}
+
+
+class _Meter:
+    """按块传输的进度：每秒最多报一次，传完（多于一块时）再报一次。"""
+
+    def __init__(self, cb: Progress, verb: str, total: int, done: int = 0):
+        self.cb, self.verb, self.total = cb, verb, total
+        self.done, self.moved = done, 0
+        self.t0 = time.monotonic()
+        self.last = self.t0
+        self.chunks = 0
+        self.said = -1   # 上次报到的字节数，传完时不重复报
+
+    def add(self, n: int) -> None:
+        self.done += n
+        self.moved += n
+        self.chunks += 1
+        now = time.monotonic()
+        if now - self.last >= PROGRESS_EVERY_S:
+            self.last = now
+            self._say(now)
+
+    def end(self) -> None:
+        if self.chunks > 1 and self.said != self.done:
+            self._say(time.monotonic())
+
+    def _say(self, now: float) -> None:
+        if not self.cb:
+            return
+        self.said = self.done
+        pct = self.done * 100 // self.total if self.total else 100
+        dt = now - self.t0
+        speed = f"，{self.moved / 1024 / dt:.0f} KB/s" if dt > 0 else ""
+        self.cb(f"{self.verb} {fmt_size(self.done)} / {fmt_size(self.total)}（{pct}%{speed}）")
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.t0
+
+
+def sd_ls(c: Client, path: str = "/") -> dict:
+    return _ok(c.sd_list(check_sd_path(path)))
+
+
+def sd_get(c: Client, path: str, out: Optional[str] = None, progress: Progress = None) -> dict:
+    """取卡上的文件，按 SD_CHUNK 分块读。先写 <目标>.part，读完再改名；.part 已在就从它的大小续传
+    （远端比它小就从 0 重来）。不给 out 时 64 KB 以内的 UTF-8 文本直接放进 text，否则存 out/sd/<路径>；
+    out 是已有目录就存到它下面（用原文件名）。返回 size、saved、resumed（续传起点）与计时 seconds、kbps。"""
+    check_sd_path(path)
+    if out:
+        target = Path(out)
+        if target.is_dir():
+            target = target / path.rstrip("/").rsplit("/", 1)[-1]
+    else:
+        target = out_dir() / "sd" / path.lstrip("/")
+    part = target.with_name(target.name + ".part")
+    have = part.stat().st_size if part.is_file() else 0
+    t0 = time.monotonic()
+    try:
+        data, total = c.sd_get_chunk(path, have, SD_CHUNK)
+    except StickError as e:
+        if not have or (e.code != "bad_offset" and e.status != 416):
+            raise
+        have = 0     # .part 比远端文件大：不是同一份，从头来
+        data, total = c.sd_get_chunk(path, 0, SD_CHUNK)
+    res = {"ok": True, "path": path, "size": total}
+    if out is None and not have and total <= SD_TEXT_MAX and len(data) == total:
+        try:
+            res["text"] = data.decode("utf-8")
+            res.update(_rate(total, time.monotonic() - t0))
+            return res
+        except UnicodeDecodeError:
+            pass
+    target.parent.mkdir(parents=True, exist_ok=True)
+    meter = _Meter(progress, f"下载 {path}", total, have)
+    meter.t0 = t0
+    res["resumed"] = have
+    with open(part, "r+b" if have else "wb") as f:
+        f.seek(have)
+        f.truncate()
+        while True:
+            f.write(data)
+            meter.add(len(data))
+            have += len(data)
+            if have >= total:
+                break
+            if not data:
+                raise StickError("bad_response", f"读到 {have} 字节就没有数据了（文件 {total} 字节）")
+            data, now_total = c.sd_get_chunk(path, have, SD_CHUNK)
+            if now_total != total:
+                f.close()
+                part.unlink(missing_ok=True)
+                raise StickError("changed", f"传输中远端文件大小变了（{total} → {now_total}），已删 .part，再取一次")
+    if have != total:
+        raise StickError("bad_response", f"收到 {have} 字节，文件是 {total} 字节")
+    os.replace(part, target)
+    meter.end()
+    res["saved"] = rel(target)
+    res.update(_rate(meter.moved, meter.elapsed()))
+    return res
+
+
+def _sd_put_file(c: Client, src: Path, remote: str, meter: _Meter) -> int:
+    """传一个文件：offset 0 起按块写，最后一块 final=1；空文件一个请求。bad_offset 时按设备回的 size 接着传。"""
+    size = src.stat().st_size
+    if size == 0:
+        c.sd_put_chunk(remote, b"")
+        return 0
+    off = fails = 0
+    with open(src, "rb") as f:
+        while True:
+            f.seek(off)
+            data = f.read(SD_CHUNK)
+            final = off + len(data) >= size
+            try:
+                r = c.sd_put_chunk(remote, data, offset=off, final=final)
+            except StickError as e:
+                n = e.data.get("size")
+                if (e.code != "bad_offset" or isinstance(n, bool) or not isinstance(n, int)
+                        or not 0 <= n <= size or fails >= SD_RETRY_OFFSET):
+                    raise
+                fails += 1
+                meter.done += n - off   # 按设备已有的大小接着传（可能比 off 小：从更早处重写）
+                off = n
+                continue
+            fails = 0
+            off += len(data)
+            meter.add(len(data))
+            if final:
+                if r.get("size") not in (None, size) or r.get("done") is False:
+                    raise StickError("bad_response", f"{remote} 传完设备回 size={r.get('size')} done={r.get('done')}，"
+                                                     f"本地 {size} 字节")
+                return size
+
+
+def sd_put(c: Client, local: str, path: str, progress: Progress = None) -> dict:
+    """传到卡上，按 SD_CHUNK 分块写（设备先写 P~，最后一块改名）。local 是目录时整棵树逐个文件传到 path 下
+    （跳过 . 开头的与 __pycache__），返回 files 与 bytes；是文件时返回 size。都带计时 seconds、kbps。"""
+    check_sd_path(path)
+    p = _local_path(local)
+    if p.is_dir():
+        base = path.rstrip("/")
+        names = _local_files(p)
+        plan = [(p / f, check_sd_path(f"{base}/{f}")) for f in names]
+        total = sum(src.stat().st_size for src, _ in plan)
+        meter = _Meter(progress, f"上传 {len(plan)} 个文件", total)
+        files = []
+        for src, remote in plan:
+            files.append({"path": remote, "size": _sd_put_file(c, src, remote, meter)})
+        meter.end()
+        return {"ok": True, "path": base or "/", "files": files, "bytes": total,
+                **_rate(meter.moved, meter.elapsed())}
+    if not p.is_file():
+        raise StickError("not_found", f"没有这个文件或目录：{local}")
+    if path.endswith("/"):
+        raise StickError("bad_path", f"传文件要给完整的目标文件路径：{path}")
+    size = p.stat().st_size
+    meter = _Meter(progress, f"上传 {path}", size)
+    _sd_put_file(c, p, path, meter)
+    meter.end()
+    return {"ok": True, "path": path, "size": size, **_rate(meter.moved, meter.elapsed())}
+
+
+def sd_rm(c: Client, path: str, recursive: bool = False) -> dict:
+    if check_sd_path(path).rstrip("/") == "":
+        raise StickError("bad_path", "不能删卡的根目录")
+    r = _ok(c.sd_delete(path, recursive))
+    r["path"] = path
+    return r
+
+
+# ==== 卡上的时间线（第 9 节「卡上的时间线与应用素材」） ====
+PLAY_POLL_S = 0.5      # sd_play wait 时每隔这么久查一次播放状态
+PLAY_GRACE_S = 30.0    # 过了预计时长再等这么久还在播算超时（done 按批次算，最多落后一批）
+# GET /v1/hid/play_file 的 why → 人看的说明
+PLAY_WHY = {"stop": "停播", "flushed": "闸门清了队列（急停、租约到期、应用停止）",
+            "sd_read": "读卡出错", "file_changed": "播放中文件被改", "bad_action": "文件校验不过",
+            "locked": "闸门没开", "not_mounted": "电脑没枚举"}
+PLAY_ACTIVE = ("checking", "playing")   # 固件开播前整个校验时是 checking（应用开播时 GET 看得到）
+PlayProgress = Optional[Callable[[int, int], None]]
+
+
+def _play_call(f, what: str) -> dict:
+    """GET / stop：旧固件没有这个路由回 404，换成 unsupported。"""
+    try:
+        return _ok(f())
+    except StickError as e:
+        if e.status == 404:
+            raise StickError("unsupported", f"固件不支持卡上播放（{what}），先 stick deploy", e.status) from e
+        raise
+
+
+def sd_play_status(c: Client) -> dict:
+    """播放状态：state（idle 开机后没播过 / checking 开播前校验中 / playing / done / stopped）、path、src（net / app）、tag、records、
+    sent（已交给 HID）、done（已执行完，最多落后一批）、duration_ms、elapsed_ms、why（stopped 的原因）。"""
+    return _play_call(c.hid_play_status, "GET /v1/hid/play_file")
+
+
+def sd_play_stop(c: Client) -> dict:
+    """停播：送料停止，清掉该来源队列里没发的项、松开全部；不算急停（不上锁）。没在播也回 ok。"""
+    return _play_call(c.hid_play_stop, "POST /v1/hid/play_file/stop")
+
+
+CHECK_WAIT_S = 120   # 大文件校验（16 MB 约十几秒）最多等这么久
+
+
+def _wait_checked(c: Client) -> dict:
+    """设备回 checking（大文件校验超过 3 秒，先回了）：查状态直到不是 checking。校验不过照开播出错的样子抛。"""
+    deadline = time.monotonic() + CHECK_WAIT_S
+    while True:
+        st = c.hid_play_status()
+        state = st.get("state")
+        if state != "checking":
+            break
+        if time.monotonic() > deadline:
+            raise StickError("timeout", f"设备校验文件超过 {CHECK_WAIT_S} 秒还没完", data={"play": st})
+        time.sleep(PLAY_POLL_S)
+    if state == "stopped" and st.get("why") not in (None, "stop"):
+        why = st["why"]
+        raise StickError(why, st.get("message") or why, 400 if why == "bad_action" else 503, data={"play": st})
+    return st
+
+
+def sd_play(c: Client, path: str, tag: Optional[str] = None, wait: bool = False,
+            progress: PlayProgress = None, renew: bool = True) -> dict:
+    """让设备播 TF 卡上的时间线文件（6 字节记录首尾相接，同 hid-play 的文件）：设备先整个校验，再边读边送进 HID 队列。
+    网络来源：要先 hid_arm（不替用户解锁），没解锁 hid_locked。返回 records 与 duration_ms（设备估的预计时长）。
+    大文件设备校验超过 3 秒时先回 checking，这里接着查状态等校验完（校验不过同样抛 bad_action）。
+    wait 时每 PLAY_POLL_S 秒查一次状态，直到 state 不是 playing，把最后的状态并进结果（state、done、sent、
+    elapsed_ms、why），completed = 播完；state 是 checking 也接着等；progress(done, records) 在 done 变了时调。等待期间开始时已解锁（且 renew）
+    就自己续租约（同 hid_play，返回 renewals）；过了预计时长 + 30 秒还在播抛 timeout（data 带 play）。"""
+    check_sd_path(path)
+    if tag is not None:
+        check_tag(tag)
+    try:
+        r = c.hid_play_file(path, tag)
+    except StickError as e:
+        # 文件不在也是 404 not_found：再查一次状态，状态也 404 才是旧固件
+        if e.status == 404:
+            try:
+                c.hid_play_status()
+            except StickError as e2:
+                if e2.status == 404:
+                    raise StickError("unsupported", "固件不支持卡上播放，先 stick deploy", 404) from e
+            raise
+        raise
+    if r.get("state") == "checking":
+        r = _wait_checked(c)
+    records = int(r.get("records") or 0)
+    duration = int(r.get("duration_ms") or 0)
+    res = {"ok": True, "path": path, "tag": tag, "records": records, "duration_ms": duration}
+    if not wait:
+        return res
+    t0 = time.monotonic()
+    deadline = t0 + duration / 1000 + PLAY_GRACE_S
+    lease = _Lease(c, c.hid() if renew else {}, renew)
+    next_lease = t0
+    last_done = None
+    while True:
+        st = c.hid_play_status()
+        done = int(st.get("done") or 0)
+        if progress and done != last_done:
+            progress(done, int(st.get("records") or records))
+        last_done = done
+        if st.get("state") not in PLAY_ACTIVE:
+            break
+        now = time.monotonic()
+        if lease.on and now >= next_lease:
+            left = (int(st.get("duration_ms") or duration) - int(st.get("elapsed_ms") or 0)) / 1000
+            lease.feed(c.hid(), left)
+            next_lease = now + LEASE_POLL_S
+        if now > deadline:
+            raise StickError("timeout", f"过了预计时长 {duration / 1000:.1f} 秒 + {PLAY_GRACE_S:g} 秒还在播",
+                             data={"play": st})
+        time.sleep(PLAY_POLL_S)
+    res.update(state=st.get("state"), why=st.get("why"), sent=st.get("sent"), done=st.get("done"),
+               elapsed_ms=st.get("elapsed_ms"), completed=st.get("state") == "done", renewals=lease.renewals)
+    if st.get("message"):
+        res["message"] = st["message"]
+    return res
+
+
+# ==== 日志黑匣子（第 9 节「日志黑匣子」） ====
+LOG_DIR = "/stick/logs"
+LOG_NAME = re.compile(r"^(\d{6})-([0-9a-f]{8})-([a-z_]+)\.log$")
+LOG_INLINE_MAX = 512 * 1024   # 不给 tail 时这么大以内全部放进 lines，更大的存 out/logs/
+LOG_KEEP_LINES = 200          # 存盘后 lines 只放最后这么多行
+
+
+def log_boots(c: Client) -> dict:
+    """各次开机的黑匣子日志：编号 n、构建 build、开机原因 reason、大小 size、结束方式 ended
+    （下一个文件的开机原因；当前这次 running；最后一个且不是当前的 null；编号断开时 null，并带 unlogged_after
+    = 中间没留日志的开机次数），按 n 升序；current 是当前这次的编号，
+    blackbox 是 info 的同名段。没卡、没目录、恢复固件时 boots 为空并带 note。"""
+    info = c.info()
+    bb = info.get("blackbox") if isinstance(info.get("blackbox"), dict) else None
+    res = {"ok": True, "boots": [], "current": None, "blackbox": bb}
+    if info.get("mode") == "rescue":
+        res["note"] = "恢复固件没有 TF 卡接口：stick boot kernel 后再看"
+        return res
+    try:
+        ls = c.sd_list(LOG_DIR)
+    except StickError as e:
+        if e.code == "no_card":
+            res["note"] = f"没有 TF 卡：{e.message}" if e.message else "没有 TF 卡"
+            return res
+        if e.status == 404 or e.code == "not_found":
+            res["note"] = f"卡上还没有 {LOG_DIR}（黑匣子还没写过）"
+            return res
+        raise
+    cur_name = (bb or {}).get("file")
+    cur_name = cur_name.rsplit("/", 1)[-1] if isinstance(cur_name, str) else None
+    boots = []
+    for e in ls.get("entries", []):
+        m = LOG_NAME.match(e.get("name", ""))
+        if e.get("dir") or not m:
+            continue
+        boots.append({"n": int(m.group(1)), "name": e["name"], "path": f"{LOG_DIR}/{e['name']}",
+                      "build": m.group(2), "reason": m.group(3), "size": e.get("size")})
+    boots.sort(key=lambda b: b["n"])
+    for i, b in enumerate(boots):
+        if b["name"] == cur_name:
+            b["ended"] = "running"
+            res["current"] = b["n"]
+        elif i + 1 < len(boots):
+            gap = boots[i + 1]["n"] - b["n"] - 1   # 编号 = 开机计数；断开 = 中间几次开机没留日志（全程没卡）
+            b["ended"] = boots[i + 1]["reason"] if gap == 0 else None
+            if gap > 0:
+                b["unlogged_after"] = gap
+        else:
+            b["ended"] = None
+    res["boots"] = boots
+    if ls.get("truncated"):
+        res["note"] = f"{LOG_DIR} 超过 256 项，只列了前 256 项"
+    return res
+
+
+def _resolve_boot(lst: dict, boot: int) -> dict:
+    boots = lst["boots"]
+    if not boots:
+        raise StickError("no_boot", "没有开机日志" + (f"：{lst['note']}" if lst.get("note") else ""))
+    span = f"现有 {boots[0]['n']:06d}–{boots[-1]['n']:06d}（stick logs --boots 看列表）"
+    if boot > 0:
+        for b in boots:
+            if b["n"] == boot:
+                return b
+        raise StickError("no_boot", f"没有编号 {boot} 的开机日志；{span}")
+    cur = next((i for i, b in enumerate(boots) if b["n"] == lst["current"]), len(boots) - 1)
+    i = cur + boot
+    if i < 0:
+        raise StickError("no_boot", f"往前只有 {cur} 次开机的日志，没有 {boot}；{span}")
+    return boots[i]
+
+
+def _log_read(c: Client, path: str, hint: Optional[int], tail: Optional[int] = None) -> tuple[bytes, int, bool]:
+    """按 SD_CHUNK 分块读日志 → (数据, 读到的大小, 是否从头读)。当前这次的文件还在长：只读到第一块回复时的
+    大小（快照），之后长出来的不算，也不当作出错。给 tail 时从列表里的大小 hint 往前读，够 tail 行就停。"""
+    if tail is not None:
+        start = max(0, (hint or 0) - SD_CHUNK)
+        buf, _ = c.sd_get_chunk(path, start, SD_CHUNK)
+        end = start + len(buf)
+        off = start
+        while off > 0 and buf.count(b"\n") <= tail:
+            s = max(0, off - SD_CHUNK)
+            data, _ = c.sd_get_chunk(path, s, off - s)
+            if len(data) != off - s:
+                raise StickError("bad_response", f"{path} 在 {s} 处读到 {len(data)} 字节，要 {off - s}")
+            buf = data + buf
+            off = s
+        return buf, end, off == 0
+    data, size = c.sd_get_chunk(path, 0, SD_CHUNK)
+    parts, have = [data[:size]], min(len(data), size)
+    while have < size:
+        data, _ = c.sd_get_chunk(path, have, min(SD_CHUNK, size - have))
+        if not data:
+            raise StickError("bad_response", f"读到 {have} 字节就没有数据了（文件 {size} 字节）")
+        data = data[:size - have]
+        parts.append(data)
+        have += len(data)
+    return b"".join(parts), size, True
+
+
+def _split_lines(data: bytes, whole: bool) -> list[str]:
+    lines = data.decode("utf-8", "replace").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if not whole and lines:
+        lines.pop(0)    # 从中间读起：第一行不完整
+    return lines
+
+
+def log_boot(c: Client, boot: int, tail: Optional[int] = None, out: Optional[str] = None) -> dict:
+    """取某次开机的黑匣子日志。boot > 0 按编号；≤ 0 相对当前这次（0 = 当前，没有当前文件就是最新的；-1 = 上一次）。
+    给 tail 只取最后 tail 行（从文件尾往前读）。不给 tail 时 512 KB 以内全部放进 lines；更大的存 out/logs/<文件名>
+    （给 out 就存到那里，是目录就存到它下面），lines 只放最后 200 行并标 truncated。"""
+    if isinstance(boot, bool) or not isinstance(boot, int):
+        raise StickError("bad_args", "boot 要是整数")
+    if tail is not None and (isinstance(tail, bool) or not isinstance(tail, int) or tail < 1):
+        raise StickError("bad_args", "tail 要是正整数")
+    lst = log_boots(c)
+    b = _resolve_boot(lst, boot)
+    data, size, whole = _log_read(c, b["path"], b.get("size"), tail)
+    res = {"ok": True, "n": b["n"], "name": b["name"], "path": b["path"], "build": b["build"],
+           "reason": b["reason"], "ended": b["ended"], "size": size}
+    lines = _split_lines(data, whole)
+    if tail is not None:
+        res["lines"] = lines[-tail:]
+        return res
+    if out is None and size <= LOG_INLINE_MAX:
+        res["lines"] = lines
+        return res
+    if out:
+        p = Path(out)
+        if p.is_dir():
+            p = p / b["name"]
+    else:
+        p = out_dir() / "logs" / b["name"]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    res["saved"] = rel(p)
+    if len(lines) > LOG_KEEP_LINES:
+        res["lines"] = lines[-LOG_KEEP_LINES:]
+        res["truncated"] = True
+    else:
+        res["lines"] = lines
+    return res
+
+
+FONT = "cjk.ttf"
+FONTS_OLD = ("cjk14.bin", "cjk20.bin")   # 改用 tiny_ttf 前的 lv_binfont 字库，推新字库时顺手删掉
+
+
+def fonts_push(c: Client, src_dir: Optional[str] = None) -> dict:
+    """推 out/fonts/cjk.ttf 到 /fonts/，删掉旧的 cjk14.bin、cjk20.bin；开机才载入，重启后生效。"""
+    d = Path(src_dir) if src_dir else out_dir() / "fonts"
+    src = d / FONT
+    if not src.is_file():
+        raise StickError("not_found", f"{rel(d)} 下缺 {FONT}：先 "
+                         "uv run --with fonttools python tools/gen_appfont.py")
+    size = src.stat().st_size
+    if size > FILE_MAX:
+        raise StickError("too_large", f"{FONT} {size} 字节，超过 2 MB")
+    c.fs_put(f"/fonts/{FONT}", src)
+    removed = []
+    for f in FONTS_OLD:
+        try:
+            c.fs_delete(f"/fonts/{f}")
+        except StickError as e:
+            if e.code != "not_found":
+                raise
+            continue
+        removed.append(f)
+    return {"ok": True, "files": [{"name": FONT, "size": size}], "removed": removed,
+            "reboot_needed": True, "note": "字库开机载入：stick reboot 后生效"}
+
+
+_ = ROOT

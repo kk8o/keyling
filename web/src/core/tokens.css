@@ -1,0 +1,21 @@
+/* 生成文件，别手改：node web/tools/gen_tokens.mjs（来源 components/stick_ui/src/ui_priv.h） */
+:root {
+  --bg-top: #0d1119; /* 底：竖向渐变，上 */
+  --bg-bot: #06080c; /* 下 */
+  --surf: #141a25;
+  --surf2: #1c2433;
+  --line: #283245;
+  --card: #1d2636; /* 水晶卡片本色 */
+  --toast: #263247; /* 提示条本色 */
+  --t1: #f2f5f9; /* 主文字 */
+  --t2: #9aa5b8; /* 次要 */
+  --t3: #5a6478; /* 最弱 */
+  --ink: #0a0f18; /* 亮色水晶上的深字 */
+  --accent: #4cc9ff; /* 冰蓝 */
+  --accent2: #8b7cff; /* 靛紫 */
+  --ok: #3ee08f;
+  --amber: #ffb020; /* 只给 HID 安全与恢复模式 */
+  --red: #ff5a5f;
+  --r-card: 14px;
+  --r-small: 8px;
+}

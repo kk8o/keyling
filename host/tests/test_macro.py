@@ -1,0 +1,615 @@
+"""宏 JSON（stick.macro）与宏播放器 apps/macro：校验规则、展开步数；main.lua 用到的 API 都在 docs/lua.md 里；
+再用嵌入的 Lua 5.4（lupa）配一套照 docs/lua.md 写的假 API 真跑 main.lua：不碰设备，也不真的按键。"""
+import json
+import re
+import struct
+
+import pytest
+
+from stick import macro
+from stick.paths import ROOT
+
+APP = ROOT / "apps" / "macro"
+LUA_DOC = ROOT / "docs" / "lua.md"
+SCHEMA = ROOT / "web" / "spec" / "macro.schema.json"
+
+
+def doc(*steps, **kw):
+    return {"v": 1, "name": "t", "mode": "once", "steps": list(steps), **kw}
+
+
+# ---- 校验 ----
+def test_example_from_doc_is_valid():
+    d = {"v": 1, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
+         "steps": [{"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
+                   {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
+                   {"moveto": [50, 50]}, {"click": "left"}]}
+    assert macro.validate(d) == []
+    assert macro.expand_count(d) == 8
+    assert macro.count_steps(d) == 7
+    ex = json.loads(SCHEMA.read_text(encoding="utf-8"))["examples"][0]
+    assert ex == d
+
+
+@pytest.mark.parametrize("k", ["ctrl+shift+s", "A", "a", "f12", "Ctrl + Alt + Delete", "+", "ctrl++", "?", "shift+/",
+                               "lctrl", "rgui+l", "menu", "printscreen"])
+def test_keys_ok(k):
+    assert macro.validate(doc({"key": k})) == []
+
+
+def test_key_errors_have_paths():
+    d = doc({"key": "a"}, {"wait": 1}, {"key": "b"},
+            {"repeat": 2, "steps": [{"key": "F25"}, {"key": "hyper+a"}, {"key": "F13"}]})
+    errs = macro.validate(d)
+    assert errs[0] == "steps[3].steps[0]：未知键名 F25（只认标准 87 键）" or errs[0].startswith("steps[3].steps[0]：未知键名 F25")
+    assert any(e.startswith("steps[3].steps[1]：未知修饰名 hyper") for e in errs)
+    assert any(e.startswith("steps[3].steps[2]：") and "87" in e for e in errs)   # F13 不在 87 键
+
+
+def test_down_up():
+    assert macro.validate(doc({"down": "shift"}, {"key": "a"}, {"up": "shift"}, {"down": "RCTRL"}, {"up": "rctrl"},
+                              {"down": "/"})) == []
+    assert macro.parse_single("shift") == 0xE1 and macro.parse_single("rgui") == 0xE7 and macro.parse_single("alt") == 0xE2
+    for bad in ("ctrl+a", "?", "F13"):
+        errs = macro.validate(doc({"down": bad}))
+        assert errs and errs[0].startswith("steps[0]：")
+
+
+@pytest.mark.parametrize("step, frag", [
+    ({"type": "你好"}, "ASCII"),
+    ({"type": ""}, "非空"),
+    ({"wait": -1}, "wait"),
+    ({"wait": [800, 300]}, "区间"),
+    ({"wait": 1.5}, "wait"),
+    ({"move": [1, 2001]}, "±2000"),
+    ({"moveto": [101, 0]}, "0–100"),
+    ({"click": "left", "n": 0}, "n"),
+    ({"click": "foo"}, "click"),
+    ({"scroll": 0}, "scroll"),
+    ({"scroll": 128}, "scroll"),
+    ({"repeat": 0, "steps": [{"key": "a"}]}, "repeat"),
+    ({"repeat": 1001, "steps": [{"key": "a"}]}, "repeat"),
+    ({"repeat": 2, "steps": []}, "非空"),
+    ({"jump": 3}, "不认识的步骤"),
+    ({"key": "a", "type": "b"}, "只能有一种"),
+    ({"key": "a", "extra": 1}, "多余字段"),
+    ({"key": "a", "label": "一二三四五六七八九"}, "24 字节"),
+])
+def test_step_errors(step, frag):
+    errs = macro.validate(doc(step))
+    assert errs and errs[0].startswith("steps[0]") and frag in errs[0], errs
+
+
+def test_top_level_errors():
+    assert macro.validate([]) == ["宏要是 JSON 对象"]
+    errs = macro.validate({"v": 2, "mode": "forever", "author": "x", "rev": -1, "steps": [], "zzz": 1})
+    joined = "\n".join(errs)
+    for frag in ("多余字段 zzz", "v：要是 1", "mode：", "author：", "rev：", "steps：要是非空数组"):
+        assert frag in joined
+    assert any("宏名" in e for e in macro.validate(doc({"key": "a"}, name=".x")))
+
+
+def test_nesting_and_limits():
+    def nest(n):
+        s = {"key": "a"}
+        for _ in range(n):
+            s = {"repeat": 2, "steps": [s]}
+        return s
+    assert macro.validate(doc(nest(4))) == []
+    assert macro.expand_count(doc(nest(4))) == 16
+    assert any("嵌套 4 层" in e for e in macro.validate(doc(nest(5))))
+    assert macro.validate(doc(*[{"key": "a"}] * 500)) == []
+    assert any("最多 500" in e for e in macro.validate(doc(*[{"key": "a"}] * 501)))
+    big = doc(*[{"type": "x" * 1000}] * 20)
+    assert any("16 KB" in e for e in macro.validate(big))
+    d = doc({"repeat": 1000, "steps": [{"repeat": 1000, "steps": [{"key": "a"}, {"wait": 1}]}]}, {"key": "b"})
+    assert macro.expand_count(d) == 2_000_001
+
+
+def test_names():
+    for ok in ("每日签到", "a", "x" * 48, "a b"):
+        assert macro.check_name(ok) is None, ok
+    for bad in ("", ".hidden", "_current", "_x", "a/b", "a:b", "kv", "KV", "x" * 49, " a", "一" * 17):
+        assert macro.check_name(bad), bad
+    assert macro.is_macro_file("a.json") and not macro.is_macro_file("kv.json")
+    assert not macro.is_macro_file("_current.json") and not macro.is_macro_file(".x.json")
+    assert not macro.is_macro_file(".json") and macro.is_macro_file("a_b.json")
+
+
+def test_set_rev_text():
+    t = '{\n  "v": 1,\n  "rev": 3,\n  "steps": [{"type": "\\"rev\\": 9"}]\n}\n'
+    assert macro.set_rev_text(t, 4) == t.replace('"rev": 3', '"rev": 4')
+    assert macro.set_rev_text('{"v":1}', 1) is None
+
+
+def test_schema_parses():
+    s = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    kinds = {next(k for k in v["required"] if k != "steps") for v in s["$defs"]["step"]["oneOf"]}
+    assert kinds == set(macro.KINDS)
+
+
+# ---- 应用目录 ----
+def test_manifest():
+    m = json.loads((APP / "manifest.json").read_text(encoding="utf-8"))
+    assert m["id"] == "macro" == APP.name and m["perms"] == ["hid"] and (APP / m["main"]).is_file()
+    from stick.ops import read_manifest
+    assert read_manifest(APP)["id"] == "macro"
+
+
+MODULES = ("sys", "log", "timer", "button", "app", "kv", "fs", "sd", "json", "hid", "monitor", "ui")
+
+
+def _strip_lua(src: str) -> str:
+    src = re.sub(r"--[^\n]*", "", src)
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+
+
+def test_main_uses_only_documented_api():
+    doc_text = LUA_DOC.read_text(encoding="utf-8")
+    documented = set(re.findall(r"\b(" + "|".join(MODULES) + r")\.([a-z_]+)\b", doc_text))
+    src = _strip_lua((APP / "main.lua").read_text(encoding="utf-8"))
+    used = set(re.findall(r"\b(" + "|".join(MODULES) + r")\.([a-z_]+)\b", src))
+    assert used, "没找到 API 调用"
+    assert used <= documented, sorted(used - documented)
+    # 方法调用（t:cancel）与 timer 的返回值
+    assert ":cancel()" in (APP / "main.lua").read_text(encoding="utf-8") and "t:cancel()" in doc_text
+    # 假设备 start_app 只认整行的 error("..")：main.lua 里不能有这种行，否则假设备会当它启动出错
+    assert not re.search(r'^\s*error\(\s*"', (APP / "main.lua").read_text(encoding="utf-8"), re.M)
+
+
+# ---- 真跑 main.lua（lupa） ----
+lupa = pytest.importorskip("lupa")
+from lupa import lua54  # noqa: E402
+
+PRELUDE = r"""
+local py = ...
+local function chk(e) if e ~= nil then error(e, 0) end end
+json = {null = setmetatable({}, {__index = {__isnull = true}, __tostring = function() return "null" end})}
+function json.encode(v) return py.json_encode(v) end
+function json.decode(s) local ok, v = py.json_decode(s) if not ok then error(v, 0) end return v end
+local T = {}
+T.__index = T
+function T:cancel() return py.cancel(self.id) end
+timer = {}
+function timer.after(ms, fn) return setmetatable({id = py.after(ms, fn)}, T) end
+function timer.every(ms, fn) return setmetatable({id = py.every(ms, fn)}, T) end
+button = {on = function(fn) py.set_cb("button", fn) end}
+app = {id = function() return "macro" end, on_message = function(fn) py.set_cb("msg", fn) end,
+       on_stop = function(fn) py.set_cb("stop", fn) end, emit = function(t) chk(py.emit(t)) end,
+       data_dir = function() return "/fs/data/macro" end}
+kv = {get = function(k) return py.kv_get(k) end, set = function(k, v) py.kv_set(k, v) end,
+      del = function(k) py.kv_set(k, nil) end}
+fs = {}
+function fs.read(n) local s, e = py.fs_read(n) chk(e) if s == false then return nil, "not_found" end return s end
+function fs.write(n, s) chk(py.fs_write(n, s)) return true end
+function fs.list() return py.fs_list() end
+function fs.remove(n) return py.fs_remove(n) end
+sd = {}
+function sd.ready() return py.sd_ready() end
+function sd.read(n) local s, e = py.sd_read(n) chk(e) if s == false then return nil, "not_found" end return s end
+function sd.list() local t, e = py.sd_list() chk(e) return t end
+hid = {}
+for _, n in ipairs({"tap", "down", "up", "text", "move", "click", "wheel", "play", "press", "release", "media",
+                    "wait"}) do
+  hid[n] = function(...) local r, e = py.hid(n, ...) chk(e) return r end
+end
+-- 时间线是二进制串，lupa 按 UTF-8 转 Python 会坏：转成十六进制再交过去
+function hid.play(s) local r, e = py.hid("play", (s:gsub(".", function(c) return string.format("%02x", c:byte()) end))) chk(e) return r end
+function hid.ready() return py.hid_ready() end
+function hid.busy() return py.hid_busy() end
+monitor = {set = function(t) chk(py.monitor(t)) end, clear = function() py.monitor(nil) end,
+           visible = function() return true end}
+sys = {uptime_ms = function() return py.now() end, id = function() return "stick-fake01" end}
+log = {i = function(...) py.log("I", ...) end, w = function(...) py.log("W", ...) end,
+       e = function(...) py.log("E", ...) end}
+print = log.i
+"""
+MON_MAX = {"name": 48, "mode": 12, "source": 24, "title": 48, "line1": 48, "line2": 48}
+FRAME_MS = 8
+
+
+class Sim:
+    """apps/macro/main.lua 跑在假 API 上：时钟、定时器、HID 队列（每帧 8 ms）、kv / fs / sd、监视页、事件。
+    规则照 docs/lua.md：fs 名字不能以 . 开头（同 lua_rt.c）、monitor 字段长度、app.emit ≤ 4096 字节。"""
+
+    def __init__(self, fs=None, sd=None, kv=None, ready=True, card=True, deny_prefix="."):
+        self.lua = lua54.LuaRuntime(unpack_returned_tuples=True)
+        self.now = 0
+        self.timers = {}      # id → [due, fn, every]
+        self.tid = 0
+        self.cb = {}
+        self.events, self.logs, self.hid_log, self.mon = [], [], [], None
+        self.busy_until = 0
+        self.locked = False
+        self.ready, self.card, self.deny_prefix = ready, card, deny_prefix
+        self.fs = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (fs or {}).items()}
+        self.sd = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (sd or {}).items()}
+        self.kv = dict(kv or {})
+        null = None
+
+        def to_py(v):
+            if lua54.lua_type(v) == "table":
+                if v["__isnull"]:
+                    return None
+                keys = list(v.keys())
+                if keys and all(isinstance(k, int) for k in keys) and sorted(keys) == list(range(1, len(keys) + 1)):
+                    return [to_py(v[i]) for i in range(1, len(keys) + 1)]
+                return {str(k): to_py(v[k]) for k in keys}
+            return v
+
+        def to_lua(o):
+            if o is None:
+                return null
+            if isinstance(o, dict):
+                t = self.lua.table()
+                for k, x in o.items():
+                    t[k] = to_lua(x)
+                return t
+            if isinstance(o, list):
+                return self.lua.table(*[to_lua(x) for x in o])
+            return o
+
+        self.to_py, self.to_lua = to_py, to_lua
+        sim = self
+
+        def frames(kind, args):
+            if kind == "text":
+                return 2 * len(args[0])
+            if kind in ("tap", "click"):
+                return 2
+            if kind == "play":
+                return len(args[0]) // 6
+            return 1
+
+        def hid_call(kind, *args):
+            if sim.locked:
+                return None, "locked"
+            if kind == "play":   # 时间线（moveto 也走它）：Lua 那边已转成十六进制
+                a = [bytes.fromhex(args[0])]
+            else:
+                a = [to_py(x) for x in args]
+            sim.hid_log.append((sim.now, kind, *a))
+            sim.busy_until = max(sim.now, sim.busy_until) + FRAME_MS * frames(kind, a)
+            if kind == "click" and a[0] not in ("left", "right", "middle", "back", "forward"):
+                return None, f"bad_action: button {a[0]}"
+            return (len(a[0]) // 6 if kind == "play" else None), None
+
+        def monitor(t):
+            if t is None:
+                sim.mon = None
+                return None
+            d = to_py(t)
+            for k, v in d.items():
+                if k in MON_MAX:
+                    if len(str(v).encode("utf-8")) > MON_MAX[k]:
+                        return f"monitor.set: {k} too long"
+                elif k == "state":
+                    if v not in ("ready", "running", "stopped", "error"):
+                        return "monitor.set: bad state"
+                elif k == "progress":
+                    if not (isinstance(v, int) and 0 <= v <= 100):
+                        return f"monitor.set: bad progress {v!r}"
+                else:
+                    return f"monitor.set: unknown field {k}"
+            sim.mon = d
+            return None
+
+        def emit(t):
+            d = to_py(t)
+            if len(json.dumps(d, ensure_ascii=False).encode()) > 4096:
+                return "app.emit: too large"
+            sim.events.append(d)
+            return None
+
+        def fs_name(n):
+            if not n or len(n.encode()) > 64 or "/" in n or "\\" in n or (n.startswith((".", sim.deny_prefix))):
+                return f"bad name '{n}'"
+            return None
+
+        def fs_read(n):
+            e = fs_name(n)
+            if e:
+                return None, e
+            return sim.fs.get(n, False), None
+
+        def fs_write(n, s):
+            e = fs_name(n)
+            if e:
+                return e
+            sim.fs[n] = s
+            return None
+
+        def sd_read(n):
+            if not sim.card:
+                return None, "no_card"
+            return sim.sd.get(n, False), None
+
+        def sd_list():
+            if not sim.card:
+                return None, "no_card"
+            return to_lua([{"name": k, "dir": False, "size": len(v)} for k, v in sorted(sim.sd.items())
+                           if not k.startswith(".")]), None
+
+        def json_decode(s):
+            try:
+                return True, to_lua(json.loads(s))
+            except ValueError as e:
+                return False, f"json.decode: bad json ({e})"
+
+        def add_timer(ms, fn, every=False):
+            sim.tid += 1
+            sim.timers[sim.tid] = [sim.now + ms, fn, ms if every else None]
+            return sim.tid
+
+        api = {
+            "json_encode": lambda v: json.dumps(to_py(v), ensure_ascii=False, separators=(",", ":")),
+            "json_decode": json_decode,
+            "after": lambda ms, fn: add_timer(ms, fn),
+            "every": lambda ms, fn: add_timer(ms, fn, True),
+            "cancel": lambda i: sim.timers.pop(i, None) is not None,
+            "set_cb": lambda k, fn: sim.cb.__setitem__(k, fn),
+            "emit": emit,
+            "kv_get": lambda k: to_lua(sim.kv[k]) if k in sim.kv else None,
+            "kv_set": lambda k, v: sim.kv.pop(k, None) if v is None else sim.kv.__setitem__(k, to_py(v)),
+            "fs_read": fs_read, "fs_write": fs_write,
+            "fs_list": lambda: to_lua(sorted(k for k in sim.fs if not k.startswith("."))),
+            "fs_remove": lambda n: sim.fs.pop(n, None) is not None,
+            "sd_ready": lambda: sim.card, "sd_read": sd_read, "sd_list": sd_list,
+            "hid": hid_call, "hid_ready": lambda: sim.ready and not sim.locked,
+            "hid_busy": lambda: sim.now < sim.busy_until,
+            "monitor": monitor, "now": lambda: sim.now,
+            "log": lambda lvl, *a: sim.logs.append(f"{lvl} " + " ".join(str(x) for x in a)),
+        }
+        self.lua.execute(PRELUDE, self.lua.table_from(api))
+        self.lua.execute((APP / "main.lua").read_text(encoding="utf-8"))
+        self.advance(0)   # 启动时的载入分几次回调做完（设备上是开机后几毫秒内）
+
+    # ---- 驱动 ----
+    def advance(self, ms: int) -> None:
+        end = self.now + ms
+        while True:
+            due = [(t[0], i) for i, t in self.timers.items() if t[0] <= end]
+            if not due:
+                break
+            at, i = min(due)
+            t = self.timers[i]
+            self.now = max(self.now, at)
+            if t[2] is None:
+                del self.timers[i]
+            else:
+                t[0] = self.now + t[2]
+            t[1]()
+        self.now = end
+
+    def press(self, ev, stop=False):
+        self.cb["button"](ev, stop)
+
+    def msg(self, d):
+        self.cb["msg"](self.to_lua(d))
+
+    def evs(self, kind=None):
+        return [e for e in self.events if kind is None or e.get("ev") == kind]
+
+    def kinds(self):
+        return [x[1] for x in self.hid_log]
+
+
+FILL = {"v": 1, "name": "填单", "mode": "once", "steps": [
+    {"key": "ctrl+a"}, {"type": "hello world 1234567890 abc"}, {"wait": [300, 800]},
+    {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
+    {"moveto": [50, 50]}, {"click": "left", "n": 2}, {"scroll": -3}, {"down": "shift"}, {"key": "?"},
+    {"up": "shift"}]}
+LOOP = {"v": 1, "name": "循环", "mode": "loop", "steps": [{"key": "F5", "label": "刷新"}, {"wait": 1000}]}
+
+
+def test_lua_no_macros():
+    s = Sim()
+    assert s.mon["title"] == "没有宏" and s.mon["state"] == "ready"
+    s.press("click")
+    assert s.evs("error") and not s.hid_log
+
+
+def test_lua_once_runs_all_steps():
+    s = Sim(fs={"填单.json": FILL})
+    assert s.kv["cur"] == {"where": "fs", "name": "填单"}
+    assert json.loads(s.fs["_current.json"]) == {"where": "fs", "name": "填单"} and not s.logs[:-1]
+    assert s.mon["title"] == "填单" and s.mon["mode"] == "单次" and s.mon["source"] == "设备"
+    assert macro.expand_count(FILL) == 12
+    s.press("click")
+    assert s.evs("started")[0] == {"ev": "started", "name": "填单", "where": "fs", "mode": "once", "total": 12,
+                                   "by": "boot"}
+    s.advance(5000)
+    log = s.hid_log
+    assert s.kinds() == ["tap", "text", "text", "tap", "tap", "tap", "play", "click", "click", "wheel", "down", "tap",
+                         "up"]
+    assert log[0][2:] == ("A", ["ctrl"])
+    assert log[1][2] + log[2][2] == "hello world 1234567890 abc" and len(log[1][2]) == 16
+    gap = log[3][0] - log[2][0]                               # 等待从打字发完才开始算
+    assert 300 + 2 * 10 * FRAME_MS <= gap <= 800 + 2 * 10 * FRAME_MS + 40
+    recs = [struct.unpack("<HBBbb", log[6][2][i:i + 6]) for i in (0, 6)]
+    x = recs[0][2] | recs[0][3] << 8
+    y = recs[1][2] | recs[1][3] << 8
+    assert recs[0][1] == 9 and recs[1][1] == 10 and x == y == 16384
+    assert log[11][2:] == ("SLASH", ["shift"])                 # "?" = shift+SLASH（shift 已按住也照样带上）
+    assert log[10][2:] == ("LSHIFT",) and log[12][2:] == ("LSHIFT",)
+    labels = [e for e in s.evs("step")]
+    assert [e["i"] for e in labels] == [4, 5, 6] and labels[0]["label"] == "下一格"
+    done = s.evs("done")
+    assert done and done[0]["steps"] == 12 and s.mon["state"] == "ready" and "跑完 12 步" in s.mon["line1"]
+
+
+def test_lua_click_stops_and_resets():
+    s = Sim(fs={"循环.json": LOOP})
+    s.press("click")
+    s.advance(3500)
+    assert s.mon["state"] == "running" and s.mon["mode"] == "LOOP" and s.mon["line1"].startswith("第 4 轮")
+    assert 0 < s.mon["progress"] <= 100
+    s.press("click")
+    st = s.evs("stopped")[0]
+    assert st["why"] == "boot" and st["round"] == 4     # F5（约 16 ms）+ 等 1000 ms 一轮
+    assert s.mon["state"] == "stopped" and s.hid_log[-1][1:] == ("up", "all")
+    n = len(s.hid_log)
+    s.advance(5000)
+    assert len(s.hid_log) == n                                 # 停了就不再按
+    s.press("click")                                           # 复位：从第 1 轮第 1 步重新开始
+    s.advance(1)
+    assert s.evs("started")[-1]["total"] == 2 and s.hid_log[-1][2] == "F5"
+    assert s.mon["line1"].startswith("第 1 轮 · 第 1/2 步")
+
+
+def test_lua_select_loads_across_callbacks():
+    """选宏不在消息回调里一口气做完（读、解析、检查、写文件各占一次回调），大宏也不会撞 200 ms 回调时限。"""
+    s = Sim(fs={"填单.json": FILL, "循环.json": LOOP})
+    n = len(s.evs("selected"))
+    s.msg({"cmd": "select", "name": "循环"})
+    assert len(s.evs("selected")) == n and s.mon["line1"].startswith("正在载入 循环")   # 回调立即返回
+    s.advance(0)
+    assert s.evs("selected")[-1]["name"] == "循环" and json.loads(s.fs["_current.json"])["name"] == "循环"
+    s.msg({"cmd": "select", "name": "填单"})                    # 连着选两个：只有最后一个生效
+    s.msg({"cmd": "select", "name": "循环"})
+    s.advance(0)
+    assert [e["name"] for e in s.evs("selected")[-1:]] == ["循环"] and s.evs("selected")[-2]["name"] != "填单"
+
+
+def test_lua_drag_stop_releases_held_button():
+    """拖动画线中途停下：按住的鼠标键要松开（只松宏自己按住的）。"""
+    drag = json.dumps({"v": 1, "name": "拖动", "mode": "once",
+                       "steps": [{"moveto": [10, 10]}, {"press": "left"}, {"wait": 2000}, {"moveto": [20, 20]},
+                                 {"release": "left"}]}, ensure_ascii=False)
+    s = Sim(fs={"拖动.json": drag})
+    s.press("click")
+    s.advance(500)
+    assert ("press", "left") in [x[1:] for x in s.hid_log]
+    s.press("click")                                           # 停下
+    assert s.evs("stopped")[0]["why"] == "boot"
+    tail = [x[1:] for x in s.hid_log[-2:]]
+    assert tail == [("up", "all"), ("release", "left")]
+    n = len(s.hid_log)
+    s.press("click")                                           # 再跑一遍到底：正常松开，跑完不再多松
+    s.advance(3000)
+    log = [x[1:] for x in s.hid_log[n:]]
+    assert log.count(("press", "left")) == 1 and log.count(("release", "left")) == 1
+
+
+def test_lua_estop_resets_and_ignores_rest_of_press():
+    s = Sim(fs={"循环.json": LOOP})
+    s.press("click")
+    s.advance(100)
+    s.locked = True                                            # 内核急停：清队列、暂停应用来源
+    s.press("down", True)
+    s.press("up", True)
+    s.press("click", True)
+    assert [e["why"] for e in s.evs("stopped")] == ["estop"] and len(s.evs("started")) == 1
+    s.locked = False                                           # 人再按一下：内核先恢复应用来源再调回调
+    s.press("click")
+    assert len(s.evs("started")) == 2
+
+
+def test_lua_double_switches_and_sd_cache():
+    s = Sim(fs={"填单.json": FILL}, sd={"循环.json": LOOP, "kv.json": "{}", "x.txt": "no"})
+    s.press("double")
+    s.advance(0)                                              # 载入分几次回调做
+    sel = s.evs("selected")[-1]
+    assert sel["name"] == "循环" and sel["where"] == "sd" and sel["index"] == 2 and sel["count"] == 2
+    assert s.kv["cur"] == {"where": "sd", "name": "循环"} and s.kv["sd_cache"]["name"] == "循环"
+    assert s.mon["source"] == "TF 卡" and s.mon["title"] == "循环"
+    s.press("double")
+    s.advance(0)                                              # 载入分几次回调做
+    assert s.evs("selected")[-1]["name"] == "填单"
+    s.press("double")
+    s.advance(0)                                              # 载入分几次回调做
+    # 卡被拔了：重启应用，当前宏用缓存照样能跑
+    s2 = Sim(fs={"填单.json": FILL}, kv=s.kv, card=False)
+    assert s2.mon["title"] == "循环" and s2.mon["state"] == "ready"
+    s2.press("click")
+    s2.advance(10)
+    assert s2.hid_log and s2.hid_log[0][2] == "F5"
+
+
+def test_lua_messages():
+    s = Sim(fs={"填单.json": FILL, "循环.json": LOOP})
+    assert s.kv["cur"]["name"] == "填单"                       # 没有当前宏：按名字（UTF-8 字节序）排第一个
+    s.msg({"cmd": "select", "name": "填单"})
+    s.advance(0)                                              # 载入分几次回调做
+    assert s.evs("selected")[-1] == {"ev": "selected", "name": "填单", "where": "fs", "mode": "once", "total": 12,
+                                     "by": "host"}
+    s.msg({"cmd": "select", "name": "没有"})
+    s.advance(0)                                              # 载入分几次回调做
+    assert "读不到" in s.evs("error")[-1]["message"] and s.kv["cur"]["name"] == "填单"
+    # 试跑：不改当前宏，loop 的也只跑一轮
+    s.msg({"cmd": "run", "name": "循环"})
+    s.advance(0)                                              # 载入分几次回调做
+    st = s.evs("started")[-1]
+    assert st["trial"] is True and st["mode"] == "once" and s.mon["mode"] == "试跑"
+    s.msg({"cmd": "run"})
+    assert s.evs("started")[-1]["already"] is True
+    s.advance(3000)
+    assert s.evs("done")[-1]["trial"] is True and s.kv["cur"]["name"] == "填单"
+    assert [x[2] for x in s.hid_log if x[1] == "tap"] == ["F5"]
+    s.msg({"cmd": "run"})
+    assert s.evs("started")[-1]["name"] == "填单"
+    s.msg({"cmd": "stop"})
+    assert s.evs("stopped")[-1]["why"] == "host"
+    s.msg({"cmd": "stop"})
+    assert s.evs("stopped")[-1].get("idle") is True
+    s.fs["填单.json"] = json.dumps({**FILL, "mode": "loop"})
+    s.msg({"cmd": "reload"})
+    s.advance(0)                                              # 载入分几次回调做
+    assert s.evs("selected")[-1]["reload"] is True and s.mon["mode"] == "LOOP"
+    s.msg({"cmd": "dance"})
+    assert "不认识的命令" in s.evs("error")[-1]["message"]
+    s.msg("hi")
+    assert "cmd" in s.evs("error")[-1]["message"]
+
+
+def test_lua_bad_macros():
+    bad_key = {"v": 1, "steps": [{"key": "a"}, {"repeat": 2, "steps": [{"key": "F25"}]}]}
+    s = Sim(fs={"坏.json": bad_key})
+    assert s.mon["state"] == "error" and "steps[1].steps[0]：未知键名 F25" in s.mon["line1"]
+    s.press("click")
+    assert s.evs("error") and not s.hid_log
+    # 走到才发现不对的步骤（click 的键名）：报错停下，不跳过
+    s = Sim(fs={"a.json": {"v": 1, "steps": [{"key": "a"}, {"click": "foo"}, {"key": "b"}]}})
+    s.press("click")
+    s.advance(1000)
+    err = s.evs("error")[-1]
+    assert "bad_action" in err["message"] and err["step"] == 2 and s.mon["state"] == "error"
+    assert [x[2] for x in s.hid_log if x[1] == "tap"] == ["A"]
+    # 不认识的步骤：载入时就报
+    s = Sim(fs={"b.json": {"v": 1, "steps": [{"jump": 1}]}})
+    assert "steps[0]：不认识的步骤" in s.mon["line1"]
+
+
+def test_lua_not_ready_and_locked():
+    s = Sim(fs={"填单.json": FILL}, ready=False)
+    s.press("click")
+    assert "HID 没就绪" in s.evs("error")[-1]["message"] and s.mon["state"] == "error"
+    s = Sim(fs={"填单.json": FILL})
+    s.press("click")
+    s.locked = True
+    s.advance(1000)
+    assert "hid 已上锁" in s.evs("error")[-1]["message"]
+
+
+def test_lua_current_file_and_listing():
+    # _current.json 写得进（fs 名字只拒绝 . 开头）；它与 kv.json、. 开头的都不算宏
+    s = Sim(fs={"填单.json": FILL, "_old.json": LOOP, ".x.json": LOOP, "kv.json": "{}"})
+    assert json.loads(s.fs["_current.json"]) == {"where": "fs", "name": "填单"}
+    s.press("double")
+    s.advance(0)                                              # 载入分几次回调做
+    assert s.evs("selected")[-1]["count"] == 1 and s.evs("selected")[-1]["name"] == "填单"
+    # 写失败（模拟老规则）只记一条警告，kv 的 cur 照存
+    s = Sim(fs={"填单.json": FILL}, deny_prefix="_")
+    assert "_current.json" not in s.fs and s.kv["cur"]["name"] == "填单"
+    s.advance(1000)                                            # 先隔 200 ms 重试 3 次，都失败才记警告
+    assert sum("_current.json" in x for x in s.logs) == 1
+
+
+def test_lua_long_names_kept_whole():
+    # 宏名上限 48 字节整个交给屏幕（名字、大字放不下由屏幕循环滚动），不在播放器里截断
+    name = "一二三四五六七八九十一二三四五六"                     # 48 字节
+    s = Sim(fs={name + ".json": {"v": 1, "steps": [{"key": "a", "label": "一二三四五六七八"}]}})
+    assert s.mon["name"] == name and s.mon["title"] == name
+    s.press("click")
+    s.advance(1)
+    assert s.mon["line2"] == "一二三四五六七八"

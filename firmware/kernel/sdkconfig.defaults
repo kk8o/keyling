@@ -1,0 +1,14 @@
+# 内核专用配置（共用部分在 ../common.defaults）
+
+# USB HID（stick_hid）：TinyUSB 只在内核里，恢复固件不带
+CONFIG_TINYUSB_HID_COUNT=1
+CONFIG_TINYUSB_DEBUG_LEVEL=0
+
+# 校时（stick_apps）：ntp.aliyun.com、pool.ntp.org
+CONFIG_LWIP_SNTP_MAX_SERVERS=2
+
+# 应用用的完整中文字库：存储区一份 TTF（/fs/fonts/cjk.ttf），tiny_ttf 按需画字，各档共用
+CONFIG_LV_USE_TINY_TTF=y
+
+# TF 卡（stick_sd）：长文件名按 UTF-8 进出，中文文件名不乱
+CONFIG_FATFS_API_ENCODING_UTF_8=y
