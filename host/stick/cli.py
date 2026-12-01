@@ -78,6 +78,8 @@ def h_info(r: dict) -> str:
     last = ota.get("last") or {}
     if last.get("result") not in (None, "none"):
         lines.append(f"上次更新 {last.get('result')} {last.get('build', '')} {last.get('detail', '')}".rstrip())
+    if ota.get("sign_key"):
+        lines.append(f"签名密钥 {ops.sign_key_label(ota['sign_key'])}")
     if isinstance(r.get("sd"), dict):
         lines.append(sd_line(r["sd"]))
     cr = r.get("crash") or {}

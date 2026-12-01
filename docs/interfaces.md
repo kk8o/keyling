@@ -132,7 +132,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | GET /v1/ui/preview | HMAC | 只在内核 | 整屏样张预览的状态。看样张预览是否在显示、还剩几秒。 |
 | PUT /v1/ui/preview?seconds=.. | HMAC | 只在内核 | 整屏显示一张 320×172 样张（RGB565）。把一张 320×172 样张盖在屏幕最上层（连状态栏、HID 安全描边一起盖住），seconds 秒后自动撤掉；再推一张就换图、重新计时，期间背光常亮。体是 110080 字节，格式同 GET /v1/snap。只看样张用，不改任何设置。主机：stick preview 样张.png。错误：400 `bad_args`、409 `bad_orientation`、503 `busy`。 |
 | DELETE /v1/ui/preview | HMAC | 只在内核 | 撤掉样张预览。立即撤掉样张预览；没在显示也回成功。 |
-| POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`。 |
+| POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、400 `wrong_key`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`。 |
 | POST /v1/ota/confirm | HMAC | 内核与恢复固件 | 确认待确认的内核。新内核开机后 60 秒内调，标记有效、不再回滚；超时或待确认期间崩溃就回滚到上一版本。stick deploy 做完健康检查自动调。错误：409 `not_pending`、500 `confirm`。 |
 | POST /v1/ota/rollback | HMAC | 内核与恢复固件 | 切到另一个内核槽并重启。引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。风险：会重启。错误：409 `no_fallback`、500 `set_boot`。 |
 | POST /v1/boot | HMAC | 内核与恢复固件 | 切引导分区并重启。设下次引导的固件，回复后约 0.5 秒重启。在恢复固件里用 kernel 回内核。主机：stick boot rescue\|kernel。风险：会重启。错误：400 `bad_target`、409 `no_image`、500 `set_boot`。 |
@@ -162,6 +162,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
   "lang": "zh",
   "ota": {
     "running": "kernel_a", "boot": "kernel_a", "state": "valid", "confirm_left_s": null,
+    "sign_key": "3f9c…（64 位十六进制）",
     "slots": [
       {"label": "rescue",   "project": "stick_rescue", "version": "0.1.0", "build": "…", "state": "valid"},
       {"label": "kernel_a", "project": "stick_kernel", "version": "0.1.0", "build": "…", "state": "valid"},
@@ -176,6 +177,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - `reset_reason`：poweron、sw、panic、int_wdt、task_wdt、wdt、brownout、deepsleep、other。
 - 槽 `state`：valid、pending、new、invalid、aborted、undefined、empty。
 - `ota.last.result`：none、written、confirmed、rolled_back、failed。
+- `ota.sign_key`：设备经 Wi-Fi 更新时认的签名公钥摘要 = 正在运行的固件末尾签名块里公钥的 SHA-256（与 `release.json` 的 `key_digest` 同算法）。不烧 eFuse，设备认哪把钥取决于它在跑谁签的固件；读不出签名块时为空串。主机 `stick deploy` 上传前拿它和镜像的签名比，不同就报 `wrong_key`、不上传。2026-12-02 起有，旧固件没有这一项。
 - `crash` 有转储时：`{"present":true,"build":"<转储所属构建号>","size":n,"task":"..","pc":"0x..","backtrace":["0x..",..]}`。
 - 各段由各组件经 `net_info_add` 填：stick_net 填 id 到 paired，stick_ota 填 ota，stick_log 填 crash；内核另有 stick_apps 的 `apps`、`www`（第 9 节）、stick_hid 的 `hid`。
 
@@ -193,7 +195,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - `slot=kernel`（默认）：写另一个内核槽（运行内核时是非运行槽；运行恢复固件时选不是当前有效内核的那个槽，没有有效内核就写 kernel_a）。镜像的 `project_name` 必须是 `stick_kernel`。
 - `slot=rescue`：只内核能用。镜像先写进另一个内核槽，校验与验签通过后拷进 factory 分区，再擦掉中转槽的首扇区（第 1 节规则 9；那个槽里的回退内核因此被清掉）；`reboot` 默认 0；`project_name` 必须是 `stick_rescue`。
 - 其它 slot 值或在恢复固件里写 rescue：400 `bad_slot`。`/v1/boot` 目标没有可用固件：409 `no_image`。`/v1/ota/rollback` 成功回 `{"ok":true,"target":"kernel_b"}`。
-- 头一块收到就核 `project_name`，不对 400 `wrong_project`。正在写 409 `busy`。体太大 413 `too_large`。验签或校验失败 400 `bad_image`。
+- 头一块收到就核 `project_name`，不对 400 `wrong_project`。正在写 409 `busy`。体太大 413 `too_large`。验签或校验失败 400 `bad_image`；其中镜像签名块有效、但签名公钥与设备认的（`ota.sign_key`）不同时回 400 `wrong_key`（message 带两边摘要的前 8 位十六进制）：这台设备只能经 USB 重刷换钥（`stick usb-flash`，或官网在线安装换回官方固件）。
 - 成功：`{"ok":true,"slot":"kernel_b","version":"0.1.0","build":"…","reboot":true}`，`reboot=1`（默认）时回复后重启。
 
 ### /v1/snap

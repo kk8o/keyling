@@ -174,6 +174,79 @@ def boot(connect: Connect, target: str, timeout: float = 40, poll: float = 0.5, 
     return out
 
 
+def wrong_key_message(dev: str, img: str = "") -> str:
+    """设备认的签名密钥与镜像的不同时给人看的说明：是哪把、为什么、怎么换。"""
+    from . import release
+
+    local = local_key_digest() if dev or img else ""
+
+    def name(d: str) -> str:
+        if d == release.OFFICIAL_KEY_DIGEST:
+            return "官方签名密钥"
+        if d == local:
+            return f"本机签名密钥（{d[:8]}…）"
+        return f"签名密钥 {d[:8]}…"
+
+    who = (f"{name(dev)}签的固件" + ("（官网在线安装的就是这种）" if dev == release.OFFICIAL_KEY_DIGEST else "")
+           if dev else "另一把密钥签的固件")
+    mine = f"，这个镜像是{name(img)}签的" if img else ""
+    return (f"这台设备认的是另一把签名密钥：它在跑{who}{mine}。经 Wi-Fi 只收同一把密钥签的更新，这次什么也没写入。"
+            "要换成本机的密钥：按住 BOOT 插上 USB，stick usb-flash（刷入本机签名的恢复固件并配对），再 stick deploy；"
+            "要回到官方固件：在 https://keyling.dev/install 在线安装。")
+
+
+def local_key_digest() -> str:
+    """本机签名密钥的公钥摘要：取最近归档的内核镜像末尾签名块算（没有归档或没签名返回空串）。"""
+    from . import release
+    try:
+        return release.key_digest(builds.abs_path(builds.latest("kernel")["bin"]).read_bytes())
+    except (StickError, OSError, KeyError):
+        return ""
+
+
+def sign_key_label(dev: str) -> str:
+    """info 里的 ota.sign_key → 「官方（14a00774…）」「本机（…）」或「另一把（…）：stick deploy 推不进去」。"""
+    from . import release
+    short = f"{dev[:8]}…"
+    if dev == release.OFFICIAL_KEY_DIGEST:
+        who = "官方"
+    elif dev == local_key_digest():
+        who = "本机"
+    else:
+        return f"另一把（{short}）：本机构建经 Wi-Fi 推不进去，换钥要经 USB 重刷"
+    mine = local_key_digest()
+    tail = "" if not mine or mine == dev else "：与本机密钥不同，stick deploy 推不进去"
+    return f"{who}（{short}）{tail}"
+
+
+def check_sign_key(info: dict, image: str) -> str:
+    """上传前比签名：设备报了它认的公钥摘要（ota.sign_key）且与镜像不同就报 wrong_key，不上传。
+    旧固件不报这一项时返回空串，交给设备验签。"""
+    from . import release
+
+    dev = (info.get("ota") or {}).get("sign_key") or ""
+    if not dev:
+        return ""
+    img = release.key_digest(Path(image).read_bytes())
+    if img != dev:
+        raise StickError("wrong_key", wrong_key_message(dev, img), data={"device_key": dev, "image_key": img})
+    return img
+
+
+def _ota(c: Client, image: str, **kw) -> dict:
+    """上传镜像；设备验签不过时把报错补成能照着做的说明。"""
+    try:
+        return c.ota(image, **kw)
+    except StickError as e:
+        if e.code == "wrong_key":
+            raise StickError("wrong_key", f"{wrong_key_message('', '')}（设备：{e.message}）", e.status) from e
+        if e.code == "bad_image" and "VALIDATE" in (e.message or ""):
+            raise StickError("bad_image", f"{e.message}：设备校验或验签没通过，什么也没写入。若设备在跑另一把密钥签的固件"
+                                          "（比如官网安装的官方固件），经 Wi-Fi 推不进去，要经 USB 重刷换钥：按住 BOOT 插上 USB，"
+                                          "stick usb-flash，再 stick deploy", e.status) from e
+        raise
+
+
 def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None, build: bool = True,
            confirm: bool = True, timeout: float = 40, poll: float = 0.5, settle: float = 3.0,
            progress: Progress = None) -> dict:
@@ -196,6 +269,7 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
 
     c = connect()
     before = c.info()
+    check_sign_key(before, image)
     old = before["fw"]["build"]
     result = {"ok": False, "target": target, "id": before.get("id"), "build": new, "version": desc["version"],
               "previous_build": old, "size": size}
@@ -206,7 +280,7 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
         if before.get("mode") == "rescue":
             raise StickError("bad_mode", "恢复固件不能写自己：先 stick boot kernel")
         _say(progress, f"上传恢复固件 {new}（{size // 1024} KB）…")
-        r = c.ota(image, slot="rescue", reboot=False)
+        r = _ota(c, image, slot="rescue", reboot=False)
         after = c.info()
         slot = next((s for s in after["ota"]["slots"] if s["label"] == "rescue"), {})
         result.update(ok=slot.get("build") == new, slot=r.get("slot"), rescue=slot,
@@ -217,7 +291,7 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
 
     u0, t0 = before.get("uptime_ms", 0), time.time()
     _say(progress, f"上传内核 {new}（{size // 1024} KB）…")
-    r = c.ota(image, slot="kernel", reboot=True)
+    r = _ota(c, image, slot="kernel", reboot=True)
     result["slot"] = r.get("slot")
     c, info = wait_reboot(connect, c, u0, t0, timeout, poll, progress)
     now = info["fw"]["build"]

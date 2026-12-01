@@ -13,7 +13,12 @@
 #include "esp_partition.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
+#include "esp_image_format.h"
+#include "esp_secure_boot.h"
+#include "esp_rom_crc.h"
+#include "mbedtls/md.h"
 #include "nvs.h"
+#include <stddef.h>
 #include "stick_status.h"
 #include "stick_net.h"
 #include "stick_ota.h"
@@ -42,14 +47,43 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 // ---------------- 小工具 ----------------
 
-static void hex16(const uint8_t *sha, char out[17])
+static void hexn(const uint8_t *b, int n, char *out)
 {
     static const char d[] = "0123456789abcdef";
-    for (int i = 0; i < 8; i++) {
-        out[2 * i] = d[sha[i] >> 4];
-        out[2 * i + 1] = d[sha[i] & 15];
+    for (int i = 0; i < n; i++) {
+        out[2 * i] = d[b[i] >> 4];
+        out[2 * i + 1] = d[b[i] & 15];
     }
-    out[16] = 0;
+    out[2 * n] = 0;
+}
+
+static void hex16(const uint8_t *sha, char out[17]) { hexn(sha, 8, out); }
+
+// ---------------- 签名密钥 ----------------
+// 不烧 eFuse：经 Wi-Fi 更新时验签认的是正在运行的固件末尾签名块里的公钥（IDF「Take trusted digest key(s)
+// from running app」）。这里按 IDF 同样的位置与算法取公钥的 SHA-256，用来在 info 里报出、在验签失败时
+// 分辨「另一把密钥签的」（wrong_key）。主机 release.py 的 key_digest 是同一个值。
+
+static uint8_t s_key[32];
+static bool s_key_ok;
+
+static bool image_key_digest(const esp_partition_t *p, uint8_t out[32])
+{
+    if (!p) return false;
+    esp_partition_pos_t pos = {.offset = p->address, .size = p->size};
+    esp_image_metadata_t md;
+    if (esp_image_get_metadata(&pos, &md) != ESP_OK) return false;
+    const size_t off = (md.image_len + 4095) & ~(size_t)4095;  // 签名块从镜像之后的下一个扇区开始
+    if (off + sizeof(ets_secure_boot_sig_block_t) > p->size) return false;
+    ets_secure_boot_sig_block_t *blk = malloc(sizeof(*blk));
+    if (!blk) return false;
+    bool ok = esp_partition_read(p, off, blk, sizeof(*blk)) == ESP_OK &&
+              blk->magic_byte == ETS_SECURE_BOOT_V2_SIGNATURE_MAGIC &&
+              blk->block_crc == esp_rom_crc32_le(0, (const uint8_t *)blk, offsetof(ets_secure_boot_sig_block_t, block_crc)) &&
+              mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), (const unsigned char *)&blk->key,
+                         sizeof(blk->key), out) == 0;
+    free(blk);
+    return ok;
 }
 
 static void ids_init(void)
@@ -508,7 +542,17 @@ static esp_err_t h_ota(httpd_req_t *req)
         return fail(req, 400, "bad_body", io_ok ? "请求体不完整" : "写入失败");
     }
     err = esp_ota_end(h);  // 校验 + 验签（写恢复固件时还会拷进 factory）
-    if (err != ESP_OK) return fail(req, 400, "bad_image", esp_err_to_name(err));
+    if (err != ESP_OK) {
+        uint8_t k[32];
+        if (s_key_ok && image_key_digest(staging, k) && memcmp(k, s_key, sizeof(k)) != 0) {
+            char dev[17], img[17], msg[112];
+            hex16(s_key, dev);
+            hex16(k, img);
+            snprintf(msg, sizeof(msg), "设备认签名密钥 %.8s…，镜像是 %.8s… 签的；换钥要经 USB 重刷", dev, img);
+            return fail(req, 400, "wrong_key", msg);
+        }
+        return fail(req, 400, "bad_image", esp_err_to_name(err));
+    }
 
     if (to_rescue) {
         esp_partition_erase_range(staging, 0, staging->erase_size);  // 中转槽清空，免得被当成内核
@@ -617,6 +661,9 @@ static void info_fn(cJSON *root)
     cJSON_AddStringToObject(o, "state", s_running ? state_str(s_running) : "undefined");
     if (s_pending) cJSON_AddNumberToObject(o, "confirm_left_s", s_left);
     else cJSON_AddNullToObject(o, "confirm_left_s");
+    char key[65] = "";
+    if (s_key_ok) hexn(s_key, sizeof(s_key), key);
+    cJSON_AddStringToObject(o, "sign_key", key);
     cJSON *slots = cJSON_AddArrayToObject(o, "slots");
     add_slot(slots, part_factory());
     add_slot(slots, part_slot(0));
@@ -638,6 +685,8 @@ esp_err_t ota_start(const ota_config_t *cfg)
         if (cfg->crash_limit) s_cfg.crash_limit = cfg->crash_limit;
     }
     ids_init();
+    s_key_ok = image_key_digest(s_running, s_key);
+    if (!s_key_ok) ESP_LOGW(TAG, "读不出运行中固件的签名公钥");
     esp_err_t err = net_route(HTTP_POST, "/v1/ota", NET_AUTH_HMAC, h_ota);
     if (err != ESP_OK) return err;
     net_route(HTTP_POST, "/v1/ota/confirm", NET_AUTH_HMAC, h_confirm);

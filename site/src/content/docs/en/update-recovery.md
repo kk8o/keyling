@@ -135,7 +135,9 @@ Hold BOOT while plugging in USB and reinstall from [/install](/en/install) on th
 
 ### What a key mismatch looks like
 
-If you push a kernel signed with a different key, the device rejects it during the check and the update fails with error code `bad_image`. The device keeps running the existing version, unaffected. The fix is to reflash over USB, as above.
+The **Signing key** line of `stick info` shows which key the device accepts: official, this computer's, or another one.
+
+Before uploading, `stick deploy` compares the key the device accepts with the image's signature. If they differ it stops with error code `wrong_key`, says whose firmware the device is running and how to switch, and writes nothing. Firmware from before 2026-12-02 does not report its key; the image is then uploaded as usual and the device rejects it during the check with error code `bad_image`. Either way the device keeps running the existing version, unaffected. The fix is to reflash over USB, as above.
 
 ## Updating the device web app
 

@@ -4480,9 +4480,16 @@
           },
           "bad_image": {
             "status": 400,
-            "description": "不是应用镜像、不完整，或校验、验签没通过（签名密钥不对）。没有写入",
+            "description": "不是应用镜像、不完整，或校验、验签没通过。没有写入",
             "x-en": {
-              "description": "Not an app image, incomplete, or the check or signature failed (wrong signing key). Nothing was installed"
+              "description": "Not an app image, incomplete, or the check or signature failed. Nothing was installed"
+            }
+          },
+          "wrong_key": {
+            "status": 400,
+            "description": "镜像是另一把签名密钥签的：设备只认它正在运行的固件的签名密钥（info 的 ota.sign_key）。没有写入；要换钥只能经 USB 重刷（stick usb-flash，或官网在线安装换回官方固件）",
+            "x-en": {
+              "description": "The image is signed with a different key: the device only accepts the signing key of the firmware it is running (ota.sign_key in info). Nothing was installed; changing keys requires reflashing over USB (stick usb-flash, or the web installer for official firmware)"
             }
           },
           "too_large": {
@@ -7884,6 +7891,13 @@
                 "description": "待确认时离自动回滚的秒数，否则 null",
                 "x-en": {
                   "description": "Seconds until automatic rollback while awaiting confirmation; otherwise null"
+                }
+              },
+              "sign_key": {
+                "type": "string",
+                "description": "经 Wi-Fi 更新时认的签名公钥摘要（运行中固件签名块里公钥的 SHA-256，64 位十六进制；读不出为空串）。2026-12-02 起的固件才有",
+                "x-en": {
+                  "description": "Digest of the signing public key accepted for Wi-Fi updates (SHA-256 of the public key in the running firmware's signature block, 64 hex digits; empty if unreadable). Firmware from 2026-12-02 on"
                 }
               },
               "slots": {

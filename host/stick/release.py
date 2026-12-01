@@ -33,6 +33,8 @@ OTA_IMG_VALID = 0x2              # esp_ota_img_states_t：已确认，引导程�
 SIG_BLOCK = 4096                 # 签名块占镜像末尾一个扇区（Secure Boot V2 格式，本项目只验签、不烧 eFuse）
 SIG_MAGIC = b"\xE7\x02"
 SIG_KEY = slice(36, 36 + 384 + 4 + 384 + 4)   # 公钥：模数、指数、预计算的 R 与 M'；它的 SHA-256 就是设备认的密钥摘要
+# 官方签名密钥的公钥摘要（keyling.dev 发布包 release.json 的 key_digest，公开信息）：报错时认出「设备在跑官方固件」
+OFFICIAL_KEY_DIGEST = "14a007743c0df020c746675c09c758270d12b1dc94253a3920ec9c78206e9427"
 FS_BLOCK = 4096
 FS_NAME_MAX = 64                 # CONFIG_LITTLEFS_OBJ_NAME_LEN
 FONT_SRC = "fonts/cjk.ttf"       # out/ 下；设备上是 /fs/fonts/cjk.ttf

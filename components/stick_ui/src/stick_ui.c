@@ -62,6 +62,7 @@ static const struct {
     {STATUS_OTA_FAILED,      "ota_begin",     UI_T24("无法开始写入"),     "Can't start writing"},
     {STATUS_OTA_FAILED,      "set_boot",      UI_T24("无法切换启动分区"), "Can't switch boot slot"},
     {STATUS_OTA_FAILED,      "wrong_project", UI_T24("固件不匹配"),       "Wrong firmware"},
+    {STATUS_OTA_FAILED,      "wrong_key",     UI_T24("签名密钥不同"),     "Different signing key"},
 };
 
 static const char *slot_text(const char *label)

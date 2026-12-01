@@ -81,6 +81,85 @@ def test_device_rejects_wrong_project(client, tmp_path):
     assert e.value.code == "wrong_project"
 
 
+def _signed_img(tmp_path, key_byte: int, project="stick_kernel", build="c1c2c3c4c5c6c7c8"):
+    """末尾带一个签名扇区（Secure Boot V2 格式：魔数 E7 02、偏移 36 起是公钥）的假镜像，公钥全填 key_byte。"""
+    from stick import release
+    data = bytearray(make_image(project, "0.2.0", build))
+    data += b"\xFF" * (-len(data) % release.SIG_BLOCK)
+    blk = bytearray(release.SIG_BLOCK)
+    blk[:2] = release.SIG_MAGIC
+    blk[release.SIG_KEY] = bytes([key_byte]) * (release.SIG_KEY.stop - release.SIG_KEY.start)
+    p = tmp_path / f"{project}-{build}-k{key_byte}.bin"
+    p.write_bytes(bytes(data + blk))
+    return str(p)
+
+
+def _key_of(image):
+    from pathlib import Path
+    from stick import release
+    return release.key_digest(Path(image).read_bytes())
+
+
+def test_deploy_same_sign_key_ok(fake, key, tmp_path):
+    img = _signed_img(tmp_path, 1)
+    fake.dev.sign_key = _key_of(img)
+    r = _deploy(fake, key, img)
+    assert r["ok"] and r["confirmed"], r
+
+
+def test_deploy_wrong_key_stops_before_upload(fake, key, tmp_path):
+    fake.dev.sign_key = _key_of(_signed_img(tmp_path, 1))
+    with pytest.raises(StickError) as e:
+        _deploy(fake, key, _signed_img(tmp_path, 2))
+    assert e.value.code == "wrong_key"
+    assert "usb-flash" in e.value.message and "另一把签名密钥" in e.value.message
+    assert e.value.data["device_key"] == fake.dev.sign_key
+    assert Client(fake.url).info()["ota"]["last"]["result"] == "none"   # 没上传
+
+
+def test_wrong_key_names_official_firmware(fake, key, tmp_path):
+    from stick import release
+    fake.dev.sign_key = release.OFFICIAL_KEY_DIGEST
+    with pytest.raises(StickError) as e:
+        _deploy(fake, key, _signed_img(tmp_path, 3))
+    assert "官方签名密钥签的固件" in e.value.message and "keyling.dev/install" in e.value.message
+
+
+def test_wrong_key_names_local_key(fake, key, tmp_path, monkeypatch):
+    img = _signed_img(tmp_path, 4)
+    monkeypatch.setattr(ops, "local_key_digest", lambda: _key_of(img))
+    fake.dev.sign_key = _key_of(_signed_img(tmp_path, 5))
+    with pytest.raises(StickError) as e:
+        _deploy(fake, key, img)
+    assert "这个镜像是本机签名密钥" in e.value.message
+    assert ops.sign_key_label(fake.dev.sign_key).startswith("另一把")
+    assert ops.sign_key_label(_key_of(img)).startswith("本机")
+
+
+def test_device_rejects_wrong_key(client, fake, tmp_path):
+    fake.dev.sign_key = _key_of(_signed_img(tmp_path, 1))
+    with pytest.raises(StickError) as e:
+        client.ota(_signed_img(tmp_path, 2), slot="kernel")
+    assert e.value.code == "wrong_key" and e.value.status == 400
+
+
+def test_device_side_wrong_key_gets_hint(fake, key, tmp_path, monkeypatch):
+    """主机没先比（比如设备没报 sign_key）时，设备验签报的 wrong_key 也补上怎么换钥。"""
+    fake.dev.sign_key = _key_of(_signed_img(tmp_path, 1))
+    monkeypatch.setattr(ops, "check_sign_key", lambda info, image: "")
+    with pytest.raises(StickError) as e:
+        _deploy(fake, key, _signed_img(tmp_path, 2))
+    assert e.value.code == "wrong_key" and "usb-flash" in e.value.message and "设备：" in e.value.message
+
+
+def test_bad_image_validate_failed_gets_hint(fake, key, tmp_path, monkeypatch):
+    fake.dev.sign_key = _key_of(_signed_img(tmp_path, 1))
+    monkeypatch.setattr(ops, "check_sign_key", lambda info, image: "")
+    with pytest.raises(StickError) as e:
+        _deploy(fake, key, _img(tmp_path))   # 没签名
+    assert e.value.code == "bad_image" and "usb-flash" in e.value.message
+
+
 def test_deploy_rescue(fake, key, tmp_path):
     r = _deploy(fake, key, _img(tmp_path, project="stick_rescue", build="5e5c0e0000000002"), target="rescue")
     assert r["ok"] and r["rescue"]["build"] == "5e5c0e0000000002"

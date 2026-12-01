@@ -131,6 +131,8 @@ def stick_deploy(target: Annotated[Literal["kernel", "rescue"],
                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """改完固件后用：构建 → 经 Wi-Fi 上传 → 等重启 → 核对构建号 → 健康检查 → 确认。
     失败时 error 为 rolled_back（新版本没起来）或 unhealthy（主动回滚），附日志；再用 stick_crash decode=true 看崩溃。
+    wrong_key：设备认的签名密钥（stick_info 的 ota.sign_key）与镜像的不同（比如设备在跑官网安装的官方固件），上传前就停、什么也没写；
+    Wi-Fi 推不进去，换钥只能经 USB：请用户按住 BOOT 插上 USB 后 stick_usb_flash，再 stick_deploy。不要反复重试。
     target=kernel 把新内核写进没在跑的那个槽并从那里启动：运行槽在 kernel_a / kernel_b 之间轮换，原来的槽留作回退
     （stick_rollback 回去）；构建号相同也照样写、照样换槽。
     target=rescue 危险：内核把新恢复固件写进 factory 分区，还会清掉另一个内核槽里的回退版本；恢复固件坏了只能 USB 救砖。"""

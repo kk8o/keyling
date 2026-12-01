@@ -213,6 +213,7 @@ class FakeDevice:
         self.prev_kernel: Optional[str] = None
         self.pending_deadline: Optional[float] = None
         self.last = {"result": "none", "build": "", "detail": ""}
+        self.sign_key = ""             # 设备认的签名公钥摘要（info 的 ota.sign_key）；空 = 像旧固件不报、也不比
         self.nonces: dict[str, float] = {}
         self.piggyback_nonce = True    # 鉴权过的回复带 X-Stick-Nonce（关掉 = 模拟旧固件）
         self.logs: list[tuple[int, int, str]] = []
@@ -1002,7 +1003,7 @@ class FakeDevice:
                 "paired": self.key is not None,
                 "lang": self.lang,
                 "ota": {"running": self.running, "boot": self.boot_label,
-                        "state": run["state"], "confirm_left_s": left,
+                        "state": run["state"], "confirm_left_s": left, "sign_key": self.sign_key,
                         "slots": slots, "last": dict(self.last)},
                 "crash": {"present": True, "build": self.crash_build, "size": len(self.crash), "task": "main", "pc": "0x42001234",
                           "backtrace": ["0x42001234", "0x42005678"]} if self.crash else {"present": False},
@@ -2011,6 +2012,17 @@ class _Handler(BaseHTTPRequestHandler):
             if desc["project"] != want:
                 dev.event("OTA_FAILED", -1, "wrong_project")
                 return self._err(400, "wrong_project", f"镜像是 {desc['project']}，这个槽要 {want}")
+            if dev.sign_key:   # 真设备收完验签：没签名 → bad_image；另一把密钥签的 → wrong_key
+                from .release import key_digest
+                try:
+                    k = key_digest(data)
+                except StickError:
+                    dev.event("OTA_FAILED", -1, "bad_image")
+                    return self._err(400, "bad_image", "ESP_ERR_OTA_VALIDATE_FAILED")
+                if k != dev.sign_key:
+                    dev.event("OTA_FAILED", -1, "wrong_key")
+                    return self._err(400, "wrong_key",
+                                     f"设备认签名密钥 {dev.sign_key[:8]}…，镜像是 {k[:8]}… 签的；换钥要经 USB 重刷")
             with dev.lock:
                 if slot == "rescue":
                     label = "rescue"
