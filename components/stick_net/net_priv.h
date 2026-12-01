@@ -15,6 +15,8 @@ typedef struct {
 
 extern httpd_handle_t g_net_httpd;
 extern const char    *g_net_mode;
+extern const char *(*g_net_lang_get)(bool *chosen);   // net_config_t 里的语言钩子，可为 NULL
+extern esp_err_t   (*g_net_lang_set)(const char *code);
 
 // net_auth.c
 esp_err_t net_auth_init(void);

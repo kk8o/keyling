@@ -904,6 +904,11 @@ static esp_err_t h_prov_status(httpd_req_t *req)
     }
     net_wifi_known(cJSON_AddArrayToObject(root, "known"));
     cJSON_AddNumberToObject(root, "max", NET_WIFI_SLOTS);
+    if (g_net_lang_get) {
+        bool chosen = false;
+        cJSON_AddStringToObject(root, "lang", g_net_lang_get(&chosen));
+        cJSON_AddBoolToObject(root, "lang_chosen", chosen);
+    }
     return net_reply_cjson(req, 200, root);
 }
 
@@ -1002,6 +1007,23 @@ static esp_err_t h_prov_leave(httpd_req_t *req)
     return err;
 }
 
+// 配网页设界面语言（表单 lang=zh|en）：页面按手机语言先设一次、人点切换时再设；设备屏幕立即换
+static esp_err_t h_prov_lang(httpd_req_t *req)
+{
+    s_prov_seen_ms = now_ms();
+    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
+    char *body;
+    if (net_body_read_all(req, 64, &body, NULL) != ESP_OK) return ESP_OK;
+    char lang[8] = {0};
+    bool ok = form_get(body, "lang", lang, sizeof(lang));
+    free(body);
+    if (!g_net_lang_set) return net_reply_error(req, 404, "not_found", "不支持设语言");
+    esp_err_t err = ok ? g_net_lang_set(lang) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_ERR_INVALID_ARG) return net_reply_error(req, 400, "bad_lang", "lang 要是 zh 或 en");
+    if (err != ESP_OK) return net_reply_error(req, 500, "nvs", esp_err_to_name(err));
+    return net_reply_ok(req);
+}
+
 void net_prov_routes(void)
 {
     net_route(HTTP_GET, "/", NET_AUTH_OPEN, h_root);
@@ -1010,4 +1032,5 @@ void net_prov_routes(void)
     net_route(HTTP_POST, "/prov/wifi", NET_AUTH_OPEN, h_prov_wifi);
     net_route(HTTP_POST, "/prov/forget", NET_AUTH_OPEN, h_prov_forget);
     net_route(HTTP_POST, "/prov/leave", NET_AUTH_OPEN, h_prov_leave);
+    net_route(HTTP_POST, "/prov/lang", NET_AUTH_OPEN, h_prov_lang);
 }

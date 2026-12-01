@@ -18,12 +18,14 @@
 
 static const char *TAG = "net";
 
-// 路由表放 PSRAM（每条 76 字节，64 条约 4.9 KB）；httpd 自己的处理器表（每条一个指针）仍在内部内存
-#define MAX_ROUTES 64
+// 路由表放 PSRAM（每条 76 字节，72 条约 5.5 KB）；httpd 自己的处理器表（每条一个指针）仍在内部内存
+#define MAX_ROUTES 72   // 12-01 内核用了 60 条
 #define MAX_INFO   8
 
 httpd_handle_t g_net_httpd;
 const char *g_net_mode = "kernel";
+const char *(*g_net_lang_get)(bool *chosen);
+esp_err_t (*g_net_lang_set)(const char *code);
 
 static net_route_t *s_routes;
 static net_handler_t s_static;
@@ -318,6 +320,7 @@ static esp_err_t h_info(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "api", 1);
     cJSON_AddStringToObject(root, "id", net_device_id());
     cJSON_AddStringToObject(root, "mode", g_net_mode);
+    if (g_net_lang_get) cJSON_AddStringToObject(root, "lang", g_net_lang_get(NULL));
     cJSON *fw = cJSON_AddObjectToObject(root, "fw");
     cJSON_AddStringToObject(fw, "project", d->project_name);
     cJSON_AddStringToObject(fw, "version", d->version);
@@ -372,6 +375,7 @@ esp_err_t net_start(const net_config_t *cfg)
 {
     if (g_net_httpd) return ESP_ERR_INVALID_STATE;
     if (cfg && cfg->mode) g_net_mode = cfg->mode;
+    if (cfg) { g_net_lang_get = cfg->lang_get; g_net_lang_set = cfg->lang_set; }
     net_device_id();
     ESP_ERROR_CHECK_WITHOUT_ABORT(net_auth_init());
     s_routes = heap_caps_calloc(MAX_ROUTES, sizeof(net_route_t), MALLOC_CAP_SPIRAM);

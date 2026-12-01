@@ -518,6 +518,12 @@ class Client:
     def set_time(self, tz: str, zone: str = "") -> dict:
         return self.post_json("/v1/time", {"tz": tz, "zone": zone})
 
+    def lang(self) -> dict:
+        return self.get_json("/v1/lang")
+
+    def set_lang(self, lang: str) -> dict:
+        return self.post_json("/v1/lang", {"lang": lang})
+
 
 TAG_RE = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
 

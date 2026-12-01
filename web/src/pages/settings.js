@@ -1,4 +1,4 @@
-// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、时区、设备与固件（找设备、重启）。
+// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、时区、屏幕语言、设备与固件（找设备、重启）。
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText, kb, uptime } from '../core/ui.js';
 import { useStore, set, toast } from '../core/store.js';
@@ -98,6 +98,17 @@ function TimeZone() {
         : html`<p class="dim" style="font-size:13px">网页里没有 ${zone} 的规则，用命令行 <code>stick tz</code> 设（它从本机时区库取）。</p>`}`}</div>`;
 }
 
+const LANGS = { zh: '中文', en: 'English' };
+
+function Lang() {
+  const [l, setL] = useState(null);
+  useEffect(() => { api.getJSON('/v1/lang').then(setL, e => { setL(false); toast(errText(e), 'err'); }); }, []);
+  const pick = k => k !== l.lang && api.postJSON('/v1/lang', { lang: k }).then(r => { setL(r); toast(`屏幕语言：${LANGS[k]}`); }, e => toast(errText(e), 'err'));
+  return html`<div class="card"><div class="row"><${Icon} n="text" /><h2 class="grow">屏幕语言</h2>
+      ${l && html`<span class="seg">${(l.langs || Object.keys(LANGS)).map(k => html`<button class=${k === l.lang ? 'on' : ''} onClick=${() => pick(k)}>${LANGS[k] || k}</button>`)}</span>`}</div>
+    <p class="dim" style="font-size:13px;margin:6px 0 0">${l ? '设备屏幕的系统界面，改了立即生效；应用自己的文字不变。' : l === false ? '读取失败，固件可能太旧。' : '读取中…'}</p></div>`;
+}
+
 function Device({ setDlg }) {
   const { info } = useStore();
   if (!info) return null;
@@ -127,7 +138,7 @@ export default function Settings({ pair }) {
     <div class="stack">
       ${s.paired && html`<${Wifi} setDlg=${setDlg} /><${Player} />`}
       <${Pairing} />
-      ${s.paired && html`<${TimeZone} /><${Device} setDlg=${setDlg} />`}
+      ${s.paired && html`<${TimeZone} /><${Lang} /><${Device} setDlg=${setDlg} />`}
     </div>
     ${dlg && html`<${Confirm} ...${dlg} onClose=${() => setDlg(null)} />`}`;
 }

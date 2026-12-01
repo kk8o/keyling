@@ -27,11 +27,12 @@
 - **记住的网络**（2026-12-01）：最多 3 个（`NET_WIFI_SLOTS`），存 NVS `net` 命名空间的 `wlist`（网络名、密码、上次连上的信道与 Unix 时间），最近连上的在前，满了挤掉最久没用的。只有**连上、拿到 IP** 才进表或排到第一：配网页与 `POST /v1/wifi` 提交的网络先当「候选」放在内存里，连上才记住；密码不对（auth）的候选直接丢掉，找不到（not_found）的留着下一轮再试。旧键 `ssid` / `pass` 始终同步成表里第一个，回滚到旧内核、旧恢复固件照样能连；开机时旧键与表头不同（旧固件上配过网）就把它并进来排第一。恢复固件与内核共用（stick_net）。
 - **选网顺序**：开机先按上次的信道直连最近那个（约 1 秒）；不行就扫描一次，在记住的里挑附近看得到的（最近用的优先），一个都看不到就挨个试（可能是隐藏网络）；一轮都失败按 1、2、4、8、10 秒退避后重新扫描。连着时掉线先在原网络上重试 3 次（退避 1、2、4 秒），再扫描换别的，所以路由器重启、`stick drill wifi` 不会换网络。连上路由器 15 秒还没拿到 IP 算失败（no_ip）。
 - `sta_timeout_s`（默认 60）内一个都连不上，或一个都没记住，就开 APSTA 配网：SSID = `id`，WPA2，密码 8 位随机数字（每次开热点重新生成），显示在屏幕上（含 Wi-Fi 二维码）。热点期间后台继续按上面的顺序重试。
-- 配网页：`http://192.168.4.1/`（只在配网期间开放、不要 HMAC；页面源文件 `components/stick_net/prov.html`，构建时去缩进与注释再 gzip 嵌进固件（`tools/gz_page.py`），约 5.8 KB）：
+- 配网页：`http://192.168.4.1/`（只在配网期间开放、不要 HMAC；页面源文件 `components/stick_net/prov.html`，构建时去缩进与注释再 gzip 嵌进固件（`tools/gz_page.py`），中英两套文字，约 7.4 KB）：
   - `GET /` 页面；`GET /prov/scan` 附近网络 `{"ok":true,"networks":[{"ssid","rssi","secure"}]}`（设备正在连网时 503 `scan_busy`）。
   - `POST /prov/wifi`（表单 `ssid`、`pass`）设为候选，回 `{"ok":true}`，约 1.5 秒后才切信道去连，让回复先到手机；不合法 400 `bad_wifi`。
   - `GET /prov/status` 给页面轮询：`{"ok":true,"id":..,"state":"idle|connecting|got_ap|up|failed","ssid":..,"reason":"auth|not_found|timeout|no_ip"|null,"ip":..,"rssi":..,"known":[{"ssid","last_ok","channel"}],"max":3}`；候选这次的结果优先，没有候选时连着就是 `up`。
   - `POST /prov/forget`（表单 `ssid`）忘记一个；没记住 404 `not_found`。
+  - `POST /prov/lang`（表单 `lang=zh|en`，2026-12-01）设界面语言，设备屏幕立即换（同 `POST /v1/lang`），回 `{"ok":true}`；不认识 400 `bad_lang`。`/prov/status` 另带 `"lang":"zh|en","lang_chosen":bool`。页面打开时：设备上有人选过语言（`lang_chosen`）就照它显示，没选过就按手机浏览器语言（`navigator.languages`，`zh*` 为中文，其余英文）显示并 `POST /prov/lang` 设一次；右上角可切换，切换也 `POST`。
   - `POST /prov/leave` 退出配网：清掉候选，回 `{"ok":true}`；已联网约 1.5 秒后关热点，没联网就约 1.5 秒后去连记住的网络（热点等连上再关）。页面上是失败页的「放弃，回到 X」和已连着时的「不换了，关掉热点」。
   - 页面提交后显示进度（已保存 → 连接网络 → 获取 IP），连上显示 IP，失败写原因；手机被切信道踢下热点时提示看屏幕，重连热点刷新后能看到上次的原因。
   - STA 连上 10 秒后关热点。
@@ -114,6 +115,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | POST /v1/wifi | HMAC | 有 | 体 `{"ssid":"..","pass":".."}` 设为候选、约 1.5 秒后断开当前网络去连它；连上才记住，连不上回到记住的网络。不合法 400 `bad_wifi` |
 | POST /v1/wifi/forget | HMAC | 有 | 体可省。`{"ssid":".."}` 只忘记这一个（连着的先连着，掉线后不再回来），没记住 404 `not_found`；不带名字全部清掉、断开并进配网 |
 | GET /v1/snap | HMAC | 有 | 屏幕原样，见下 |
+| GET /v1/lang | HMAC | 有 | 界面语言（2026-12-01）：`{"ok":true,"lang":"zh"\|"en","chosen":bool,"langs":["zh","en"]}`，见下「界面语言」 |
+| POST /v1/lang | HMAC | 有 | 体 `{"lang":"zh"\|"en"}` 存 NVS、屏幕立即换，回同 GET；不认识 400 `bad_lang` |
 | PUT /v1/ui/preview?seconds=N | HMAC | 无 | 整屏样张预览（2026-12-01）：体 = 320×172 RGB565 小端原始像素（同 `/v1/snap` 的格式，110,080 字节，主机转好）。画在 layer_sys 最上面，盖住一切（状态栏、系统页、提示条，连 HID 安全描边也盖住），`seconds` 1–600（省略 30）秒后自动撤掉并释放缓冲；再推一张就换图、重新计时；期间背光保持点亮。像素分块读进 PSRAM。回 `{"ok":true,"active":true,"left_s":n}`。长度不对、`seconds` 不对 400 `bad_args`；屏幕不是横屏 409 `bad_orientation`；拿不到界面锁 503 `busy`。只看样张用，不改任何设置 |
 | DELETE /v1/ui/preview | HMAC | 无 | 立即撤掉预览（没在显示也行），回同 GET |
 | GET /v1/ui/preview | HMAC | 无 | `{"ok":true,"active":bool,"left_s":n}`；不在显示 `left_s` 为 0 |
@@ -137,6 +140,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
   "heap": {"internal_free": 123456, "internal_min": 100000, "psram_free": 7000000},
   "wifi": {"ssid": "home", "rssi": -60, "ip": "192.168.1.20", "provisioning": false, "known": 2},
   "paired": true,
+  "lang": "zh",
   "ota": {
     "running": "kernel_a", "boot": "kernel_a", "state": "valid", "confirm_left_s": null,
     "slots": [
@@ -177,21 +181,28 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 200，`application/octet-stream`，头 `X-Width`、`X-Height`、`X-Format: rgb565le`。内容是屏幕上实际显示的全部层（含状态栏、系统页），按行排列。
 
+### 界面语言（2026-12-01）
+
+- 设备屏幕（系统界面）有中文、英文两套文字，都编进固件（内核与恢复固件都有），按 NVS `ui` 命名空间的 `lang`（`"zh"` / `"en"`）选；没设过按中文，`chosen` 为 false。英文只用 ASCII，内置字库子集本来就有，不占字形空间。
+- 三处可设：配网页（第 2 节 `POST /prov/lang`，没人选过时按手机语言自动设一次）、`POST /v1/lang`（主机 `stick lang zh|en`、MCP `stick_lang`、设备网页「设置」）。改了立即生效：常驻部件（主页、状态栏、提示条）与当前系统页按新语言重建，不重启。
+- 只管系统界面。应用自己的文字、日志、串口命令说明、接口回复里的 `message` 不随它变（错误以 `error` 代码为准）。
+- `/v1/info` 带 `"lang"`。代码里系统界面的文字写成 `L("中文", "English")`（`stick_ui.h` 的 `UI_TR`），英文名照 `site/i18n/glossary.md` 的「界面文字」。
+
 ## 5. 状态总线
 
 见 `components/stick_status/include/stick_status.h` 与 `status_map.def`。
 
 - 组件只报状态，不直接画界面、不直接点灯。
-- `status_map.def` 每行 `STATUS(id, kind, view, prio, led, icon, text)`：
+- `status_map.def` 每行 `STATUS(id, kind, view, prio, led, icon, text, text_en)`：
   - kind：STATE（持续，set / clear）或 EVENT（一次性）
   - view：NONE、BAR（状态栏图标）、TOAST（提示条）、PAGE（系统页，占应用区）
   - prio：0–9，同类视图里高的优先
   - led：灯珠信号（NONE、RESCUE、PROVISION、BUSY、FAULT、IDENTIFY、HID）；stick_ui 把信号映射成颜色与闪法
   - icon：图标名（stick_ui 映射到 LVGL 符号）
-  - text：屏幕上的短标题
+  - text / text_en：屏幕上的短标题，中文 / 英文（只用 ASCII），按界面语言取（第 4 节「界面语言」）；对外 JSON 不带标题
 - `value`：进度百分比或倒计时秒数，不用填 -1。`detail` 最长 63 字节。
 - `PROVISIONING` 的 detail 是 `"<ssid>\t<password>"`；`WIFI_UP` 的 detail 是 IP。
-- 事件的 detail 是机器代码（急停原因 `boot` `host` `lease` `usb`、崩溃原因 `panic` `int_wdt` `task_wdt` `wdt`、更新失败码、分区名 `kernel_a` `kernel_b` `rescue`），接口与日志原样用；提示条与「接收更新」页经 `ui_detail_text`（stick_ui.c 一张表）显示成中文，如「HID 已急停：主机」「上次异常重启：任务看门狗」「更新已写入：内核 B」；表里没有的代码原样显示。组件加新代码时顺手补这张表并重跑字体子集。
+- 事件的 detail 是机器代码（急停原因 `boot` `host` `lease` `usb`、崩溃原因 `panic` `int_wdt` `task_wdt` `wdt`、更新失败码、分区名 `kernel_a` `kernel_b` `rescue`），接口与日志原样用；提示条与「接收更新」页经 `ui_detail_text`（stick_ui.c 一张表，中英两列）按界面语言显示，如「HID 已急停：主机」/ "Emergency stop · Host"、「更新已写入：内核 B」；表里没有的代码原样显示。组件加新代码时顺手补这张表（两列都写）并重跑字体子集。
 
 ## 6. 串口控制台（USB 串口 / JTAG）
 

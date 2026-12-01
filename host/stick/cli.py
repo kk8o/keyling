@@ -680,6 +680,17 @@ def cmd_tz(a, out):
     return out.emit(ops.tz_sync(c, a.zone), h_tz)
 
 
+def h_lang(r: dict) -> str:
+    name = {"zh": "中文", "en": "English"}.get(r.get("lang"), r.get("lang"))
+    if "changed" in r:
+        return ("已改为 " if r["changed"] else "已经是 ") + name
+    return f"界面语言 {name}" + ("" if r.get("chosen") else "（没人选过，按默认）")
+
+
+def cmd_lang(a, out):
+    return out.emit(ops.lang(make_connect(a)(), a.lang), h_lang)
+
+
 def cmd_usb(a, out):
     return out.emit(ops.usb_mode(make_connect(a)(), a.mode), lambda r: f"USB 模式设为 {r['mode']}，重启中：{r['note']}")
 
@@ -1116,6 +1127,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="输出一行 JSON（同全局 --json）")
     s = add("usb", cmd_usb, "设 USB 模式并重启（hid 时 USB 串口消失）")
     s.add_argument("mode", choices=["hid", "serial"])
+    s = add("lang", cmd_lang, "设备屏幕的语言：zh 中文 / en 英文，立即生效；省略只看")
+    s.add_argument("lang", nargs="?", choices=["zh", "en"])
     s = add("tz", cmd_tz, "设备时区设成本机时区（或给 IANA 名）；deploy 确认后也会自动同步")
     s.add_argument("zone", nargs="?", help="IANA 时区名，如 Asia/Shanghai；省略用本机时区")
     s.add_argument("--show", action="store_true", help="只看设备与本机的时区，不改")

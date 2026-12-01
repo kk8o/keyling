@@ -12,6 +12,10 @@
   UI_T24("…")  最大用到 24 号的文字（提示条、正文），独有的字不进 32 号
   （宏在 components/stick_ui/src/ui_priv.h，原样展开成字面量）
   其余字面量三档都进。标错字号的后果：大字号回落到完整字库，恢复固件里没有完整字库，显示方框。
+
+界面语言（docs/interfaces.md 第 4 节）：系统界面写成 L("中文", "English")，可以套字号标记：L(UI_T20("中文"), "English")。
+英文只用 ASCII（内置子集本来就有，不增字）；status_map.def 的 STATUS(id, kind, view, prio, led, icon, text, text_en)
+最后一列是英文，这里核对它只含 ASCII。
 """
 import re
 import subprocess
@@ -44,6 +48,23 @@ LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
 TAGGED = re.compile(r'\bUI_T(20|24)\(\s*"((?:[^"\\\n]|\\.)*)"\s*\)')
+# 不上屏幕的字面量不收：日志（ESP_LOGx 的格式串）、编译期断言的说明
+NOT_SHOWN = re.compile(r'\bESP_LOG[EWIDV]\s*\(\s*\w+\s*,\s*"(?:[^"\\\n]|\\.)*"|\b_Static_assert\s*\([^;]*\)\s*;')
+
+
+STATUS_ROW = re.compile(r'^STATUS\((.*)\)\s*$', re.M)
+
+
+def check_status_en() -> None:
+    """status_map.def 每行 8 列，英文标题（最后一列）只用 ASCII。"""
+    text = COMMENT.sub("", SOURCES[0].read_text(encoding="utf-8"))
+    for row in STATUS_ROW.findall(text):
+        lits = LITERAL.findall(row)
+        cols = [c.strip() for c in LITERAL.sub('""', row).split(",")]
+        if len(cols) != 8 or len(lits) != 2:
+            sys.exit(f"status_map.def 这一行要 8 列（最后两列是中文、英文标题）：STATUS({row})")
+        if any(ord(c) > 0x7E for c in lits[1]):
+            sys.exit(f"status_map.def 的英文标题只用 ASCII：{lits[1]}")
 
 
 def collect_chars() -> dict[int, str]:
@@ -56,7 +77,7 @@ def collect_chars() -> dict[int, str]:
                 need[c] = max(need.get(c, 0), size)
 
     for p in SOURCES:
-        text = COMMENT.sub("", p.read_text(encoding="utf-8"))
+        text = NOT_SHOWN.sub("", COMMENT.sub("", p.read_text(encoding="utf-8")))
         whole = 20 if p.name in SMALL_ONLY_FILES else None
         for tag, lit in TAGGED.findall(text):
             add(lit, whole or int(tag))
@@ -106,6 +127,7 @@ def main() -> None:
     if not SRC_FONT.exists():
         sys.exit(missing_message())
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    check_status_en()
     by_size = collect_chars()
     chars = by_size[20]
     print(f"非 ASCII 字符 {len(chars)} 个：{chars}")

@@ -22,6 +22,23 @@ lv_obj_t *ui_app_root(void);
 // 默认主页（IP、版本、运行时长）。没有前台应用时显示；M3 应用启动时关掉。
 void ui_home_show(bool show);
 
+// ---- 界面语言（docs/interfaces.md 第 4 节「界面语言」） ----
+// 系统界面中英两套文字都编进固件，按 NVS ui/lang 选；没设过按中文。英文只用 ASCII，内置字库本来就有。
+typedef enum { UI_LANG_ZH = 0, UI_LANG_EN = 1, UI_LANG_COUNT } ui_lang_t;
+// 开机读 NVS（nvs_flash_init 之后、ui_init 之前调一次）
+void ui_lang_load(void);
+ui_lang_t ui_lang(void);
+// "zh" / "en"
+const char *ui_lang_code(void);
+// 有没有人选过（配网页、设备网页、主机设过）；没选过时配网页按手机的语言先设一次
+bool ui_lang_chosen(void);
+bool ui_lang_parse(const char *code, ui_lang_t *out);
+// 存 NVS 并立即重画（内部拿 display_lock，别先持锁；在 HTTP 等任务里调）。
+// 返回 ESP_ERR_INVALID_ARG（不认识的代码）、NVS 错误、ESP_ERR_TIMEOUT（2 秒拿不到 LVGL 锁，已存，下次开机生效）
+esp_err_t ui_lang_set_code(const char *code);
+// 按当前语言取一句：UI_TR("恢复模式", "Rescue mode")。两句都要是常量（字库子集按字面量收字）。
+#define UI_TR(zh, en) (ui_lang() == UI_LANG_EN ? (en) : (zh))
+
 // 字号阶梯（1.47 寸屏约 247 ppi，按一臂远可读定）
 #define UI_FONT_SMALL 20  // 次要：标签、提示、状态栏
 #define UI_FONT_BODY  24  // 正文

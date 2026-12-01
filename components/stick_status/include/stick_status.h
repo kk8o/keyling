@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 typedef enum {
-#define STATUS(id, kind, view, prio, led, icon, text) STATUS_##id,
+#define STATUS(id, kind, view, prio, led, icon, text, text_en) STATUS_##id,
 #include "status_map.def"
 #undef STATUS
     STATUS__COUNT
@@ -28,7 +28,8 @@ typedef struct {
     status_kind_t kind;
     status_view_t view;
     uint8_t       prio;
-    const char   *text;   // 屏幕标题
+    const char   *text;   // 屏幕标题（中文；对外 JSON 也用它）
+    const char   *text_en;   // 英文界面的标题（只是数据，stick_ui 按界面语言选）
 } status_info_t;
 
 typedef struct {

@@ -7,7 +7,7 @@
 - 语气：与中文一致，短句、陈述、少形容词。用第二人称 you，不用 we。标题用 Sentence case（只首字母大写），不用 Title Case。
 - 产品名 **Keyling**（英文页不写「键灵」）。代号 `stick`、`stick-xxxxxx`、`X-Stick-*`、`_stick._tcp` 原样保留。
 - 命令、路径、JSON 字段、错误代码、代码块里的内容一律不译；代码块里的中文注释译成英文；示例数据里的中文（如宏名「画图测试」）保留并在正文里给出英文释义。
-- 设备屏幕与设备网页目前只有中文：写界面上的文字时用英文名加粗，第一次出现时在半角括号里给出中文原文，如 **Settings** (「设置」)。之后只用英文名。界面的英文名用下面「界面文字」一节定好的，设备界面出英文版时也照它。
+- 设备屏幕（12-01 起）有中英两套界面，英文页的屏幕截图用英文版（`screens/en/`，`site/tools/gen_screens.py` 生成），写屏幕上的文字直接用英文名加粗。设备网页目前只有中文：写网页上的文字时用英文名加粗，第一次出现时在半角括号里给出中文原文，如 **Settings** (「设置」)，之后只用英文名。英文名都用下面「界面文字」一节定好的。
 - 站内链接：中文页 `/docs/xxx` → 英文页 `/en/docs/xxx`；`/install` → `/en/install`；首页 `/` → `/en/`。图片路径不变（`/assets/...`）。外部链接不变。
 - 页内锚点：英文标题的锚点按 github-slugger 规则生成（全小写、空格变连字符、去掉标点），链接到别的英文文档的小节时照此写。
 - 提示框：`> **提示**` → `> **Tip**`，`> **注意**` → `> **Note**`，`> **警告**` → `> **Warning**`。
@@ -100,6 +100,22 @@
 | 离线（设备网页右上角） | Offline |
 | 第 i/n 个 | i of n |
 | 不换了，关掉热点 | Keep current network, close hotspot |
+| Wi-Fi 设置（配网页标题） | Wi-Fi setup |
+| 已连接 / 未连接 / 正在连接（配网页） | Connected / Not connected / Connecting |
+| 连接中断（配网页，手机掉线） | Disconnected |
+| 退出配网（配网页） | Leaving setup |
+| 附近的网络 / 其他网络… | Nearby networks / Other network… |
+| 已记住的网络 / 已记住 | Saved networks / Saved |
+| 忘记（网络） | Forget |
+| 刷新 / 扫描中… | Refresh / Scanning… |
+| 显示 / 隐藏（密码） | Show / Hide |
+| 连接（按钮） | Connect |
+| 连接网络 / 获取 IP 地址（连接步骤） | Join network / Get IP address |
+| 重试 / 重新输入密码 / 选别的网络 | Try again / Re-enter password / Choose another network |
+| 放弃，回到 X | Cancel, go back to X |
+| 密码不对 / 找不到这个网络 / 连接超时 / 连上了但没拿到地址 | Wrong password / Network not found / Connection timed out / No IP address |
+| 屏幕语言（设备网页「设置」） | Screen language |
+| 语言切换（配网页右上角） | 中文 / English（各用本语言写） |
 | 接入 Agent | Connect an agent |
 | 开机自动启动 | Start on boot |
 | 设为当前 | Set as current |
@@ -110,3 +126,54 @@
 | 全新安装 / 只更新固件（官网安装页） | Clean install / Update firmware only |
 | 开始安装（安装对话框） | Install |
 | 安装完成（安装对话框） | Installation complete |
+
+### 设备屏幕（系统界面，2026-12-01 起有英文版）
+
+代码里写成 `L("中文", "English")`，状态标题在 `status_map.def` 的 `text_en` 列。只用 ASCII；屏幕窄（320×172），放不下就换更短的说法，不缩字号。样张 `uv run --with pillow python tools/ui_mockup.py --crystal --lang en`（`out/ui/crystal-en/`）。
+
+| 中文 | 英文 |
+|---|---|
+| 键灵（开机页字标） | Keyling |
+| 按 BOOT 进入恢复 | Press BOOT for rescue |
+| 内核 0.1.0 / 恢复固件 0.1.0（开机页） | Kernel 0.1.0 / Rescue 0.1.0 |
+| 正在连接 / 已联网 / 未联网（状态） | Connecting / Connected / Not connected |
+| 在线 / 连接中 / 配网中 / 未联网（主页卡片右侧） | Online / Connecting / Setup / Offline |
+| 配网中（主页卡片大字） | Wi-Fi setup |
+| 未对时 | Time not set |
+| 12月1日 / 星期一 | Dec 1 / Monday |
+| 运行 0:13 / 运行 2 天 3 时 | Up 0:13 / Up 2d 3h |
+| 扫码连接 | Scan to join |
+| 密码 / 无密码 | Password / None |
+| 按住 5 秒退出（配网页） | Hold 5s to exit |
+| 接收更新 | Receiving update |
+| 准备更新 / 正在更新 | Preparing / Updating |
+| 写入 内核 B（更新页） | Kernel B（英文只写分区名） |
+| 内核 A / 内核 B / 恢复固件（分区） | Kernel A / Kernel B / Rescue firmware |
+| 请勿断电 | Don't unplug |
+| 待确认 | Pending |
+| HID 已解锁 / HID 输出中 / HID 已急停 | HID armed / HID active / Emergency stop |
+| 故障 | Fault |
+| 配对请求 | Pairing request |
+| 单击 BOOT 允许 / 双击拒绝 | Click to allow / Double-click to deny |
+| 已配对 | Paired |
+| 更新已写入 / 新版本已确认 / 更新失败 / 已回滚 | Update written / New version confirmed / Update failed / Rolled back |
+| 上次异常重启 | Unexpected restart |
+| Wi-Fi 已保存 | Wi-Fi saved |
+| 找设备 / 设备正在闪灯 | Find device / LED is flashing |
+| 正在重启 | Restarting |
+| 应用出错 | App error |
+| 鉴权失败 | Auth failed |
+| BOOT 键 / 主机 / 租约到期 / USB 断开（急停原因） | BOOT button / Host / Lease expired / USB disconnected |
+| 程序崩溃 / 中断看门狗 / 任务看门狗 / 看门狗 | Panic / Interrupt watchdog / Task watchdog / Watchdog |
+| 数据不完整 / 镜像无效 / 校验不符 / 内存不足 | Incomplete data / Invalid image / Checksum mismatch / Out of memory |
+| 没有可用分区 / 无法开始写入 / 无法切换启动分区 / 固件不匹配 | No free slot / Can't start writing / Can't switch boot slot / Wrong firmware |
+| 实时控制（监视页） | Live control |
+| 就绪 / 运行中 / 已停止 / 出错 | Ready / Running / Stopped / Error |
+| 执行中 / 已解锁 / 已上锁（监视页大字） | Active / Armed / Disarmed |
+| 网络（来源） | Network |
+| 批次 3/7 / 队列 5 / 空闲 / 租约 59 s | Batch 3/7 / Queue 5 / Idle / Lease 59 s |
+| 等待按键 | No keys yet |
+| 拖动中 / 左键 / 右键 / 中键 / 侧键 | Dragging / Left click / Right click / Middle click / Side click |
+| 滚轮 上 / 滚轮 下 / 绝对定位 / 移动 | Wheel up / Wheel down / Absolute / Moving |
+| 主机急停 · 键已松开（停止面板） | Host · Keys released（原因只写来源：BOOT / Host / Lease / USB） |
+| 队列已清空 / 主机没有续租约 | Queue cleared / Host didn't renew lease |

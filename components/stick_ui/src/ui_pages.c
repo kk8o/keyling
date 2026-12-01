@@ -24,9 +24,12 @@ static lv_obj_t *s_w_qr, *s_w_ssid, *s_w_pass, *s_w_wifi;
 static lv_obj_t *s_w_hint_ic, *s_w_hint;  // 配网页底行：地址与「按住 5 秒退出」轮换
 static int s_hint_ph;
 static lv_obj_t *s_rings[3];             // 找设备的扩散环
-static int32_t s_boot_total;
+static int32_t s_boot_total;             // 开机倒计时总秒数（第一次看到的）
 const ui_page_hooks_t *g_ui_pair;          // 配对请求页（ui_pair.c，只在内核挂上）
-static bool s_hook_page;                  // 当前页由钩子画             // 开机倒计时总秒数（第一次看到的）
+static bool s_hook_page;                  // 当前页由钩子画
+static int s_built_lang = -1;             // 当前页建的时候的语言（ui_lang() | 选过 ? 2 : 0），变了就重建
+static bool s_quiet;                      // 换语言重建：不放入场动画、不重置开机倒计时
+static bool s_prov_both;                  // 配网页中英都显示（还没人选过语言）
 
 #define PAGE_Y(y) ((y) - UI_BAR_H)       // 样张整屏 y → 页内 y
 
@@ -96,8 +99,9 @@ static lv_anim_t *anim_go(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_
 
 // ---------- 开机提示（整屏坐标） ----------
 #define LOGO_S   42
-#define LOGO_CX  (UI_W / 2 - 36)   // 标志 42 + 间隔 9 + 字标「键灵」64，整组居中
+#define LOGO_GAP 9
 #define LOGO_CY  62
+static int32_t s_logo_cx;   // 标志 42 + 间隔 9 + 字标（「键灵」64 / 「Keyling」约 114），整组居中
 
 static void scale_exec(void *o, int32_t v) { lv_obj_set_style_transform_scale(o, v, 0); }
 static void text_opa_exec(void *o, int32_t v) { lv_obj_set_style_text_opa(o, (lv_opa_t)v, 0); }
@@ -107,7 +111,7 @@ static lv_obj_t *build_logo(lv_obj_t *p)
 {
     lv_obj_t *k = ui_box(p);
     lv_obj_set_size(k, LOGO_S, LOGO_S);
-    lv_obj_set_pos(k, LOGO_CX - LOGO_S / 2, LOGO_CY - LOGO_S / 2);
+    lv_obj_set_pos(k, s_logo_cx - LOGO_S / 2, LOGO_CY - LOGO_S / 2);
     lv_obj_set_style_radius(k, 12, 0);
     lv_obj_set_style_bg_color(k, UI_C_ACCENT, 0);
     lv_obj_set_style_bg_grad_color(k, UI_C_ACCENT2, 0);
@@ -146,14 +150,17 @@ static lv_obj_t *build_logo(lv_obj_t *p)
 
 static void build_boot_hint(lv_obj_t *p)
 {
+    const char *mark = L("键灵", "Keyling");
+    s_logo_cx = UI_W / 2 - (LOGO_S + LOGO_GAP + text_w(mark, UI_FONT_TITLE)) / 2 + LOGO_S / 2;
     lv_obj_t *logo = build_logo(p);
-    lv_obj_t *word = label_at(p, UI_FONT_TITLE, UI_C_T1, "键灵", LOGO_CX + 30, 74, 0);
-    center_at(p, UI_FONT_SMALL, UI_C_T2, status_info(STATUS_BOOT_HINT)->text, 118);
+    lv_obj_t *word = label_at(p, UI_FONT_TITLE, UI_C_T1, mark, s_logo_cx + LOGO_S / 2 + LOGO_GAP, 74, 0);
+    center_at(p, UI_FONT_SMALL, UI_C_T2, ui_status_text(STATUS_BOOT_HINT), 118);
     s_w_bar = ui_tube(p, (UI_W - 150) / 2, 128, 150, 8, UI_C_ACCENT);
     char ver[48];
-    snprintf(ver, sizeof(ver), "%s %s", ui_mode() == UI_MODE_RESCUE ? "恢复固件" : "内核",
+    snprintf(ver, sizeof(ver), "%s %s", ui_mode() == UI_MODE_RESCUE ? L("恢复固件", "Rescue") : L("内核", "Kernel"),
              esp_app_get_description()->version);
     center_at(p, UI_FONT_SMALL, UI_C_T3, ver, 162);
+    if (s_quiet) return;   // 换语言重建：倒计时接着走，不再放入场
     s_boot_total = 0;
 
     // 入场：标志 85% → 100%，字标淡入
@@ -170,9 +177,14 @@ static void update_boot_hint(int32_t value)
 }
 
 // ---------- 配网 ----------
+// 右栏两种排法（样张 04 / 04c）：选过语言只显示那一种；还没人选过（配网前设备不知道用户的语言）中英都显示：
+// 标题下加一行 20 号英文，「密码」后跟「Password」，底行在地址、中文退出提示、英文退出提示三者间轮换
 #define PROV_X 156
+#define PROV_W (UI_W - PROV_X - 4)
 #define PROV_ADDR "192.168.4.1"
 #define PROV_HINT_MS 3000
+#define PROV_EXIT_ZH UI_T20("按住 5 秒退出")
+#define PROV_EXIT_EN "Hold 5s to exit"
 
 static void build_provisioning(lv_obj_t *p)
 {
@@ -189,28 +201,42 @@ static void build_provisioning(lv_obj_t *p)
     lv_qrcode_set_light_color(s_w_qr, lv_color_white());
     lv_obj_center(s_w_qr);
 
-    // 右栏：标题、热点名、密码（最要紧，32 号）、配网页地址
-    const int32_t w = UI_W - PROV_X - 4;
-    label_at(p, UI_FONT_BODY, UI_C_T1, UI_T24("扫码连接"), PROV_X, PAGE_Y(54), w);
+    // 右栏：标题、热点名、密码（最要紧，32 号）、配网页地址。底行字可以伸到屏幕右沿（英文退出提示约 139 px）
+    const int32_t w = PROV_W;
+    s_prov_both = !ui_lang_chosen();
+    int32_t y_ssid = 81, y_pass = 140, y_hint = 163;
+    if (s_prov_both) {
+        label_at(p, UI_FONT_BODY, UI_C_T1, UI_T24("扫码连接"), PROV_X, PAGE_Y(50), w);
+        label_at(p, UI_FONT_SMALL, UI_C_T2, "Scan to join", PROV_X, PAGE_Y(70), w);
+        const char *pwd = UI_T20("密码");
+        label_at(p, UI_FONT_SMALL, UI_C_T3, pwd, PROV_X, PAGE_Y(118), 0);
+        label_at(p, UI_FONT_SMALL, UI_C_T3, "Password", PROV_X + text_w(pwd, UI_FONT_SMALL) + 8, PAGE_Y(118), 0);
+        y_ssid = 94, y_pass = 147, y_hint = 167;
+    } else {
+        label_at(p, UI_FONT_BODY, UI_C_T1, L(UI_T24("扫码连接"), "Scan to join"), PROV_X, PAGE_Y(54), w);
+        label_at(p, UI_FONT_SMALL, UI_C_T3, L(UI_T20("密码"), "Password"), PROV_X, PAGE_Y(106), w);
+    }
     s_w_wifi = ui_icon(p, UI_IC_WIFI1, 18, UI_C_ACCENT);
-    lv_obj_set_pos(s_w_wifi, PROV_X + 10 - 9, PAGE_Y(74) - 9);
-    s_w_ssid = label_at(p, UI_FONT_SMALL, UI_C_T2, "", PROV_X + 26, PAGE_Y(81), w - 26);
-    label_at(p, UI_FONT_SMALL, UI_C_T3, UI_T20("密码"), PROV_X, PAGE_Y(106), w);
-    s_w_pass = label_at(p, UI_FONT_TITLE, UI_C_ACCENT, "", PROV_X, PAGE_Y(140), w);
+    lv_obj_set_pos(s_w_wifi, PROV_X + 10 - 9, PAGE_Y(y_ssid - 7) - 9);
+    s_w_ssid = label_at(p, UI_FONT_SMALL, UI_C_T2, "", PROV_X + 26, PAGE_Y(y_ssid), w - 26);
+    s_w_pass = label_at(p, UI_FONT_TITLE, UI_C_ACCENT, "", PROV_X, PAGE_Y(y_pass), w);
     s_w_hint_ic = ui_icon(p, UI_IC_GLOBE, 18, UI_C_T3);
-    lv_obj_set_pos(s_w_hint_ic, PROV_X + 9 - 9, PAGE_Y(156) - 9);
-    s_w_hint = label_at(p, UI_FONT_SMALL, UI_C_T3, PROV_ADDR, PROV_X + 24, PAGE_Y(163), w - 24);
+    lv_obj_set_pos(s_w_hint_ic, PROV_X + 9 - 9, PAGE_Y(y_hint - 7) - 9);
+    s_w_hint = label_at(p, UI_FONT_SMALL, UI_C_T3, PROV_ADDR, PROV_X + 24, PAGE_Y(y_hint), UI_W - PROV_X - 24);
     s_hint_ph = 0;
 }
 
-// 底行每 3 秒轮换：配网页地址 ↔ 配网中再按住 BOOT 5 秒退出（stick_core 的 BUTTON_HOLD）
+// 底行每 3 秒轮换：配网页地址 ↔ 配网中再按住 BOOT 5 秒退出（stick_core 的 BUTTON_HOLD）；
+// 中英都显示时三段轮换：地址 → 中文退出提示 → 英文退出提示
 static void tick_provisioning(uint32_t now_ms)
 {
-    const int ph = (int)(now_ms / PROV_HINT_MS % 2);
+    const int n = s_prov_both ? 3 : 2;
+    const int ph = (int)(now_ms / PROV_HINT_MS % (uint32_t)n);
     if (ph == s_hint_ph) return;
     s_hint_ph = ph;
+    const char *ex = s_prov_both ? (ph == 1 ? PROV_EXIT_ZH : PROV_EXIT_EN) : L(PROV_EXIT_ZH, PROV_EXIT_EN);
     ui_icon_set(s_w_hint_ic, ph ? UI_IC_POWER : UI_IC_GLOBE, ph ? UI_C_ACCENT : UI_C_T3);
-    lv_label_set_text(s_w_hint, ph ? UI_T20("按住 5 秒退出") : PROV_ADDR);
+    lv_label_set_text(s_w_hint, ph ? ex : PROV_ADDR);
     lv_obj_set_style_text_color(s_w_hint, ph ? UI_C_T2 : UI_C_T3, 0);
 }
 
@@ -239,7 +265,7 @@ static void update_provisioning(const char *detail)
         snprintf(ssid, sizeof(ssid), "%s", detail);
     }
     lv_label_set_text(s_w_ssid, ssid);
-    lv_label_set_text(s_w_pass, pass[0] ? pass : "无密码");
+    lv_label_set_text(s_w_pass, pass[0] ? pass : s_prov_both ? "None" : L("无密码", "None"));
     lv_obj_set_style_text_color(s_w_pass, pass[0] ? UI_C_ACCENT : UI_C_T3, 0);
 
     char es[2 * STATUS_DETAIL_MAX], ep[2 * STATUS_DETAIL_MAX], qr[5 * STATUS_DETAIL_MAX];
@@ -392,7 +418,7 @@ static void build_ota(lv_obj_t *p)
     s_w_detail = label_at(p, UI_FONT_SMALL, UI_C_T2, "", OTA_X, PAGE_Y(98), w);
 
     // 琥珀胶囊：闪电 + 请勿断电（本体 1 px 亮边，子对象坐标从亮边内算）
-    static const char warn[] = UI_T20("请勿断电");
+    const char *warn = L(UI_T20("请勿断电"), "Don't unplug");
     const lv_color_t on = ui_on_color(UI_C_AMBER);
     lv_obj_t *chip = ui_crystal(p, OTA_X, PAGE_Y(116), text_w(warn, UI_FONT_SMALL) + 36, 26, 13, UI_C_AMBER,
                                 UI_XTL_GLOW);
@@ -420,9 +446,10 @@ static void update_ota(int32_t value, const char *detail)
     ui_label_base(s_w_value, x0, OTA_CY + 12);
     ui_label_base(s_w_unit, x0 + nw + 1, OTA_CY + 12);
 
-    lv_label_set_text(s_w_title, value < 0 ? "准备更新" : "正在更新");
+    lv_label_set_text(s_w_title, value < 0 ? L("准备更新", "Preparing") : L("正在更新", "Updating"));
+    // 英文只写分区名（「Writing Rescue firmware」放不下 168 px）
     const char *slot = ui_detail_text(STATUS_OTA_RECEIVING, detail);
-    if (slot[0]) snprintf(buf, sizeof(buf), UI_T20("写入 %s"), slot);
+    if (slot[0]) snprintf(buf, sizeof(buf), L(UI_T20("写入 %s"), "%s"), slot);
     else buf[0] = 0;
     lv_label_set_text(s_w_detail, buf);
 }
@@ -460,9 +487,9 @@ static void build_identify(lv_obj_t *p)
     }
 
     // 样张里字下有一块模糊垫底；设备上没有模糊只剩硬边，光环又每帧重画，不做垫底
-    center_at(p, UI_FONT_SMALL, UI_C_T2, status_info(STATUS_IDENTIFY)->text, PAGE_Y(74));
+    center_at(p, UI_FONT_SMALL, UI_C_T2, ui_status_text(STATUS_IDENTIFY), PAGE_Y(74));
     center_at(p, UI_FONT_TITLE, UI_C_T1, ui_name(), PAGE_Y(116));
-    center_at(p, UI_FONT_SMALL, UI_C_T3, UI_T20("设备正在闪灯"), PAGE_Y(150));
+    center_at(p, UI_FONT_SMALL, UI_C_T3, L(UI_T20("设备正在闪灯"), "LED is flashing"), PAGE_Y(150));
 }
 
 // ---------- 正在重启 ----------
@@ -480,7 +507,7 @@ static void build_rebooting(lv_obj_t *p)
     lv_obj_set_style_arc_color(sp, UI_C_ACCENT, LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(sp, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(sp, true, LV_PART_INDICATOR);
-    center_at(p, UI_FONT_BODY, UI_C_T1, status_info(STATUS_REBOOTING)->text, PAGE_Y(140));
+    center_at(p, UI_FONT_BODY, UI_C_T1, ui_status_text(STATUS_REBOOTING), PAGE_Y(140));
 }
 
 // ---------- 通用页：水晶球图标 + 标题 + 说明 ----------
@@ -489,15 +516,27 @@ static void build_generic(lv_obj_t *p, status_id_t id)
     const lv_color_t c = ui_color_of(id);
     lv_obj_t *ball = ui_ball(p, UI_W / 2, 36, 20, c, UI_XTL_GLOW);
     lv_obj_center(ui_icon(ball, ui_icon_of(id), 24, ui_on_color(c)));
-    center_at(p, UI_FONT_TITLE, UI_C_T1, status_info(id)->text, 94);
+    center_at(p, UI_FONT_TITLE, UI_C_T1, ui_status_text(id), 94);
     s_w_detail = center_at(p, UI_FONT_BODY, UI_C_T2, "", 128);
 }
 
 // ---------- 入口 ----------
+void ui_pages_relang(uint32_t now_ms)
+{
+    if (!s_visible || s_cur < 0) return;
+    char detail[STATUS_DETAIL_MAX];
+    snprintf(detail, sizeof(detail), "%s", s_detail);   // ui_pages_show 会改写 s_detail，先拷出来
+    s_built_lang = -1;
+    ui_pages_show((status_id_t)s_cur, s_value, detail, now_ms);
+}
+
 void ui_pages_show(status_id_t id, int32_t value, const char *detail, uint32_t now_ms)
 {
     bool rebuilt = false;
-    if ((int)id != s_cur) {
+    // 语言变了（或配网页上第一次有人选了语言）就重建同一页
+    const int lang = (int)ui_lang() | (ui_lang_chosen() ? 2 : 0);
+    if ((int)id != s_cur || lang != s_built_lang) {
+        s_quiet = (int)id == s_cur;
         // 开机页整屏（盖住状态栏位置），其它页在状态栏下方
         const bool full = id == STATUS_BOOT_HINT;
         const int32_t y0 = full ? 0 : UI_BAR_H, h = full ? UI_H : UI_AREA_H;
@@ -523,8 +562,10 @@ void ui_pages_show(status_id_t id, int32_t value, const char *detail, uint32_t n
             break;
         default:                   build_generic(s_body, id); break;
         }
-        if (!full) ui_anim_enter(s_body, 8, 0);   // 开机页有自己的入场
+        if (!full && !s_quiet) ui_anim_enter(s_body, 8, 0);   // 开机页有自己的入场
         s_cur = id;
+        s_built_lang = lang;
+        s_quiet = false;
         rebuilt = true;
     }
     if (!s_visible) {

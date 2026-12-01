@@ -11,6 +11,8 @@
         {"m": "GET", "p": "/v1/logs", "auth": "hmac", "sum": "日志环", "q": [["since", "只要这个序号之后的（上次的 next）"], ["max", "最多几行"]]},
         {"m": "POST", "p": "/v1/identify", "auth": "hmac", "sum": "找设备：屏幕与灯珠提示 5 秒"},
         {"m": "POST", "p": "/v1/reboot", "auth": "hmac", "sum": "回复后 0.5 秒重启", "risk": "reboot"},
+        {"m": "GET", "p": "/v1/lang", "auth": "hmac", "sum": "屏幕（系统界面）的语言：zh / en，chosen 表示有人选过"},
+        {"m": "POST", "p": "/v1/lang", "auth": "hmac", "sum": "设屏幕语言，存下并立即生效", "body": {"lang": "en"}},
         {"m": "GET", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "时间与时区（POSIX TZ + IANA 名）"},
         {"m": "POST", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "设时区，立即生效", "body": {"tz": "AEST-10AEDT,M10.1.0,M4.1.0/3", "zone": "Australia/Sydney"}},
         {"m": "GET", "p": "/v1/button", "auth": "hmac", "only": "kernel", "sum": "BOOT 键事件环（单击 / 双击 / 长按 / 按住，stop 标记急停）", "q": [["since", "只要这个序号之后的"]]}
@@ -26,6 +28,7 @@
         {"m": "GET", "p": "/prov/scan", "auth": "open", "sum": "附近网络（只在配网期间）", "prov": true},
         {"m": "POST", "p": "/prov/wifi", "auth": "open", "sum": "配网页提交（表单 ssid、pass；只在配网期间）", "prov": true, "body": "form"},
         {"m": "POST", "p": "/prov/forget", "auth": "open", "sum": "配网页忘记一个网络（表单 ssid；只在配网期间）", "prov": true, "body": "form"},
+        {"m": "POST", "p": "/prov/lang", "auth": "open", "sum": "配网页设屏幕语言（表单 lang=zh|en；只在配网期间）", "prov": true, "body": "form"},
         {"m": "POST", "p": "/prov/leave", "auth": "open", "sum": "退出配网：放弃候选，关热点、回记住的网络（只在配网期间）", "prov": true, "body": {}}
       ]
     },

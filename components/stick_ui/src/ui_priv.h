@@ -14,6 +14,12 @@
 #define UI_R_CARD   14      // 卡片圆角
 #define UI_R_SMALL  8
 
+// ---------- 界面语言 ----------
+// 系统界面里的文字一律写成 L("中文", "English")（stick_ui.h 的 UI_TR）；英文名照 site/i18n/glossary.md「界面文字」。
+#define L(zh, en) UI_TR(zh, en)
+// 换语言后重画：删掉重建常驻部件（主页、状态栏、提示条）并重建当前系统页。持 display_lock 时调（ui_lang.c）。
+void ui_lang_apply(void);
+
 // ---------- 设计令牌（与 ui_mockup.py 同值） ----------
 #define UI_HEX_BG_TOP   0x0D1119   // 底：竖向渐变，上
 #define UI_HEX_BG_BOT   0x06080C   // 下
@@ -124,7 +130,8 @@ typedef enum {
 
 ui_led_sig_t ui_led_of(status_id_t id);
 lv_color_t ui_color_of(status_id_t id);
-const char *ui_detail_text(status_id_t id, const char *detail);  // 事件细节代码 → 界面文字
+const char *ui_detail_text(status_id_t id, const char *detail);  // 事件细节代码 → 界面文字（按界面语言）
+const char *ui_status_text(status_id_t id);                      // status_map.def 的标题：text / text_en 按界面语言
 ui_mode_t ui_mode(void);
 const char *ui_name(void);
 
@@ -165,6 +172,8 @@ void ui_pages_init(void);
 // 每个刷新周期调用：id 变了就重建，否则只更新数值。now_ms 用于闪烁等动效。
 void ui_pages_show(status_id_t id, int32_t value, const char *detail, uint32_t now_ms);
 void ui_pages_hide(void);
+// 换语言：正在显示的系统页按新语言立即重建（不放入场动画）
+void ui_pages_relang(uint32_t now_ms);
 bool ui_pages_visible(void);
 // 开机页整屏显示（盖住状态栏）时为 true，stick_ui.c 据此隐藏状态栏
 bool ui_pages_fullscreen(void);

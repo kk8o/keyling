@@ -576,6 +576,13 @@ def stick_tz(zone: Annotated[Optional[str], Field(description="IANA 时区名，
     return _do(lambda: ops.tz_show(c()) if show else ops.tz_sync(c(), zone))
 
 
+@mcp.tool(annotations=WRITE)
+def stick_lang(lang: Annotated[Optional[Literal["zh", "en"]], Field(description="zh 中文 / en 英文；省略只看")] = None,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备屏幕（系统界面）的语言，存 NVS、立即生效，内核与恢复固件都认。只管系统界面，不改应用、日志与接口回复。"""
+    return _do(lambda: ops.lang(_client(device, url, key), lang))
+
+
 # ==== 文件 ====
 @mcp.tool(annotations=RO)
 def stick_fs_ls(path: Annotated[str, Field(description="存储区路径，以 / 开头，如 /apps")] = "/",

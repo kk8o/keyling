@@ -15,8 +15,8 @@ static const char *TAG = "status";
 #define QUEUE_DEPTH   32
 
 static const status_info_t s_info[STATUS__COUNT] = {
-#define STATUS(id, kind, view, prio, led, icon, text) \
-    [STATUS_##id] = {#id, STATUS_KIND_##kind, STATUS_VIEW_##view, prio, text},
+#define STATUS(id, kind, view, prio, led, icon, text, text_en) \
+    [STATUS_##id] = {#id, STATUS_KIND_##kind, STATUS_VIEW_##view, prio, text, text_en},
 #include "status_map.def"
 #undef STATUS
 };

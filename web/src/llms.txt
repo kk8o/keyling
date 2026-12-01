@@ -87,5 +87,6 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/fs/list?path=/data/macro`、`GET` / `PUT` / `DELETE /v1/fs?path=..` | 存储区文件；宏是 `/data/macro/<宏名>.json` |
 | `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload |
 | `GET /v1/button` | BOOT 键事件（让用户按键确认） |
+| `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | 设备屏幕的语言（`zh` / `en`） |
 
 全部接口与在线调试：网页 http://<设备地址>/#/api 。

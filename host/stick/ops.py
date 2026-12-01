@@ -178,6 +178,23 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
     return result
 
 
+# ---- 界面语言 ----
+
+LANGS = ("zh", "en")
+
+
+def lang(c: Client, code: Optional[str] = None) -> dict:
+    """设备屏幕的语言（interfaces.md 第 4 节「界面语言」）。给 code 就设（zh / en，立即生效），不给只看。"""
+    if code is None:
+        return _ok(c.lang())
+    if code not in LANGS:
+        raise StickError("bad_lang", f"lang 要是 {' / '.join(LANGS)}")
+    before = _ok(c.lang()).get("lang")
+    r = _ok(c.set_lang(code))
+    r["changed"] = before != r.get("lang")
+    return r
+
+
 # ---- 时区 ----
 
 def tz_show(c: Client) -> dict:

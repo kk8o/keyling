@@ -15,6 +15,9 @@ extern "C" {
 typedef struct {
     const char *mode;          // "kernel" / "rescue"：写进 mDNS TXT 与 /v1/info
     uint32_t    sta_timeout_s; // 连不上多久开配网热点；0 = 默认 60
+    // 界面语言（配网页用，见 interfaces.md 第 2 节）：由 stick_core 接到 stick_ui；都可为 NULL（配网页就不显示语言）
+    const char *(*lang_get)(bool *chosen);   // 当前 "zh" / "en"；*chosen = 有没有人选过
+    esp_err_t   (*lang_set)(const char *code); // ESP_ERR_INVALID_ARG = 不认识
 } net_config_t;
 
 // 调用前：nvs_flash_init、esp_netif_init、esp_event_loop_create_default、status_init 都已完成。
@@ -59,7 +62,7 @@ typedef enum { NET_AUTH_OPEN, NET_AUTH_HMAC } net_auth_t;
 typedef esp_err_t (*net_handler_t)(httpd_req_t *req);
 
 // uri 用 httpd 通配匹配。HMAC 路由在调用 handler 之前已核过 nonce 与 mac；
-// 请求体必须经下面 net_body_* 读取，它会核体哈希。同一路由最多注册一次；总数上限 64。
+// 请求体必须经下面 net_body_* 读取，它会核体哈希。同一路由最多注册一次；总数上限 72。
 esp_err_t net_route(httpd_method_t method, const char *uri, net_auth_t auth, net_handler_t handler);
 
 // 静态网页（内核的 /fs/www）：没有路由接的 GET 请求，路径不是 /v1、/v1/*、/prov/*，且不在配网期间，

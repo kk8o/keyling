@@ -40,7 +40,8 @@ export default function Guide() {
     <${Sec} icon="wifi" title="换网络">
       <ul><li>设备记住最近连过的 3 个网络，带到记住过的地方会自动连上。</li>
         <li>新网络：<b>按住 BOOT 5 秒</b>，屏幕出现热点二维码，手机扫码连上后打开 <code>192.168.4.1</code> 选网络、填密码。页面会显示连接进度与结果。</li>
-        <li>也可以在「设置 → Wi-Fi」里添加（设备会断开现在的网络去连新的）。设备只支持 2.4 GHz。</li></ul><//>
+        <li>也可以在「设置 → Wi-Fi」里添加（设备会断开现在的网络去连新的）。设备只支持 2.4 GHz。</li>
+        <li>配网页右上角可切换中文 / English，设备屏幕跟着换；之后在「设置 → 屏幕语言」里改。</li></ul><//>
 
     <${Sec} icon="bot" title="给 Agent 用">
       <p>首页「接入 Agent」那句话发给 Claude 等 Agent 即可。它会读 <a href="/llms.txt" target="_blank">http://${ip}/llms.txt</a>，请求配对时你在设备上单击 BOOT 允许。</p><//>

@@ -38,6 +38,7 @@
 #define SIDE_X  158
 #define RX(x)   ((x) - SIDE_X)                   // 右边容器
 #define SIDE_R  308                              // 右边界（整屏）
+#define TITLE_R (UI_W - 4)                       // 大字标题可以伸到这里（英文「Running」「Disarmed」）
 
 // ---------- 状态（应用 / 主机写，LVGL 任务读） ----------
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -344,7 +345,7 @@ static void build_right(void)
     s_ball = ui_ball(s_right, RX(172), RY(80), 5, UI_C_OK, 0);
     lv_obj_set_hidden(s_halo, true);
     lv_obj_set_hidden(s_ball, true);
-    s_title = text(s_right, UI_FONT_TITLE, UI_C_T1, RX(166), RY(92), SIDE_R - 166);
+    s_title = text(s_right, UI_FONT_TITLE, UI_C_T1, RX(166), RY(92), TITLE_R - 166);
     ui_label_marquee(s_title);   // 大字常是宏名：放不下就滚
     s_line1 = text(s_right, UI_FONT_SMALL, UI_C_T1, RX(166), RY(120), SIDE_R - 166);
     s_tube = ui_tube(s_right, RX(166), RY(130), SIDE_R - 166, 9, UI_C_OK);
@@ -465,13 +466,14 @@ static int s_trail_n;
 static uint32_t s_trail_seq;
 static float s_vx, s_vy;
 
+// 停止面板副标题里的原因（英文只写来源，后面跟「· Keys released」要放进 224 px）
 static const char *stop_reason(const char *why)
 {
-    if (strcmp(why, "boot") == 0) return "BOOT 急停";
-    if (strcmp(why, "host") == 0) return "主机急停";
-    if (strcmp(why, "lease") == 0) return "租约到期";
-    if (strcmp(why, "usb") == 0) return "USB 断开";
-    return why[0] ? why : "已急停";
+    if (strcmp(why, "boot") == 0) return L("BOOT 急停", "BOOT");
+    if (strcmp(why, "host") == 0) return L("主机急停", "Host");
+    if (strcmp(why, "lease") == 0) return L("租约到期", "Lease");
+    if (strcmp(why, "usb") == 0) return L("USB 断开", "USB");
+    return why[0] ? why : L("已急停", "Stopped");
 }
 
 static lv_color_t state_color(ui_mon_state_t s)
@@ -573,7 +575,7 @@ static void draw_keyboard(const ui_hid_snap_t *h, uint32_t now)
         if (text_w(next, UI_FONT_SMALL) > 122) break;
         snprintf(line, sizeof(line), "%s", next);
     }
-    if (!h->nrecent) snprintf(line, sizeof(line), "等待按键");
+    if (!h->nrecent) snprintf(line, sizeof(line), "%s", L("等待按键", "No keys yet"));
     set_txt(s_ticker, &tick_c, line);
     set_txt_color(s_ticker, &tick_col, h->nrecent ? UI_C_T2 : UI_C_T3);
 }
@@ -634,14 +636,14 @@ static void draw_mouse(const ui_hid_snap_t *h, uint32_t now)
 
     const bool moving = recent(h->rel_ms, now, RECENT_MS) || recent(h->abs_ms, now, RECENT_MS);
     const char *t = "";
-    if (h->btn && moving) t = "拖动中";
-    else if (btn & 0x01) t = "左键";
-    else if (btn & 0x02) t = "右键";
-    else if (btn & 0x04) t = "中键";
-    else if (btn & 0x18) t = "侧键";
-    else if (wheel) t = h->wheel_sum >= s_prev.wheel_sum ? "滚轮 上" : "滚轮 下";
-    else if (recent(h->abs_ms, now, RECENT_MS)) t = "绝对定位";
-    else if (recent(h->rel_ms, now, RECENT_MS)) t = "移动";
+    if (h->btn && moving) t = L("拖动中", "Dragging");
+    else if (btn & 0x01) t = L("左键", "Left click");
+    else if (btn & 0x02) t = L("右键", "Right click");
+    else if (btn & 0x04) t = L("中键", "Middle click");
+    else if (btn & 0x18) t = L("侧键", "Side click");
+    else if (wheel) t = h->wheel_sum >= s_prev.wheel_sum ? L("滚轮 上", "Wheel up") : L("滚轮 下", "Wheel down");
+    else if (recent(h->abs_ms, now, RECENT_MS)) t = L("绝对定位", "Absolute");
+    else if (recent(h->rel_ms, now, RECENT_MS)) t = L("移动", "Moving");
     set_txt(s_m_txt, &txt_c, t);
 }
 
@@ -662,7 +664,8 @@ static void draw_right(const ui_mon_status_t *st, bool have, const ui_hid_snap_t
         snprintf(mode, sizeof(mode), "%s", st->mode);
         snprintf(src, sizeof(src), "%s", st->source);
         static const char *const def[] = {"就绪", "运行中", "已停止", "出错"};
-        snprintf(title, sizeof(title), "%s", st->title[0] ? st->title : def[st->state & 3]);
+        static const char *const def_en[] = {"Ready", "Running", "Stopped", "Error"};
+        snprintf(title, sizeof(title), "%s", st->title[0] ? st->title : L(def[st->state & 3], def_en[st->state & 3]));
         snprintf(l1, sizeof(l1), "%s", st->line1);
         snprintf(l2, sizeof(l2), "%s", st->line2);
         color = state_color(st->state);
@@ -680,12 +683,13 @@ static void draw_right(const ui_mon_status_t *st, bool have, const ui_hid_snap_t
             last_count = 0;
         }
         snprintf(mode, sizeof(mode), "MCP");
-        snprintf(src, sizeof(src), "%s", last_count && last_tag[0] ? last_tag : "网络");
-        snprintf(title, sizeof(title), "%s", h->active ? "执行中" : h->armed ? "已解锁" : "已上锁");
-        if (last_count) snprintf(l1, sizeof(l1), "批次 %u/%u", last_done, last_count);
-        else if (h->queue) snprintf(l1, sizeof(l1), "队列 %lu", (unsigned long)h->queue);
-        else snprintf(l1, sizeof(l1), "空闲");
-        if (h->armed) snprintf(l2, sizeof(l2), "租约 %ld s", (long)h->armed_left_s);
+        snprintf(src, sizeof(src), "%s", last_count && last_tag[0] ? last_tag : L("网络", "Network"));
+        snprintf(title, sizeof(title), "%s", h->active ? L("执行中", "Active") : h->armed ? L("已解锁", "Armed")
+                                                                                         : L("已上锁", "Disarmed"));
+        if (last_count) snprintf(l1, sizeof(l1), L("批次 %u/%u", "Batch %u/%u"), last_done, last_count);
+        else if (h->queue) snprintf(l1, sizeof(l1), L("队列 %lu", "Queue %lu"), (unsigned long)h->queue);
+        else snprintf(l1, sizeof(l1), "%s", L("空闲", "Idle"));
+        if (h->armed) snprintf(l2, sizeof(l2), L("租约 %ld s", "Lease %ld s"), (long)h->armed_left_s);
         else l2[0] = 0;
         color = UI_C_AMBER;
         title_color = h->armed || h->active ? UI_C_AMBER : UI_C_T2;
@@ -715,7 +719,7 @@ static void draw_right(const ui_mon_status_t *st, bool have, const ui_hid_snap_t
     if (tx != title_x) {
         title_x = tx;
         ui_label_base(s_title, RX(tx), RY(92));
-        lv_obj_set_width(s_title, SIDE_R - tx);
+        lv_obj_set_width(s_title, TITLE_R - tx);
     }
     set_mq(s_title, &title_c, title);
     set_txt_color(s_title, &title_col, title_color);
@@ -753,15 +757,16 @@ static void draw_stop(const ui_mon_status_t *st, bool app_stop, uint32_t now)
     static int title_base = -1;
     const bool why_recent = s_stop_at && (uint32_t)(now - s_stop_at) < STOP_REASON_MS;
     char sub[64] = "";
-    if (why_recent) snprintf(sub, sizeof(sub), "%s · 键已松开", stop_reason(s_stop_why));
+    if (why_recent) snprintf(sub, sizeof(sub), L("%s · 键已松开", "%s · Keys released"), stop_reason(s_stop_why));
+    const char *stopped = L("已停止", "Stopped");
     if (app_stop) {
-        set_mq(s_stop_title, &t_c, st->title[0] ? st->title : st->state == UI_MON_ERROR ? "出错" : "已停止");
+        set_mq(s_stop_title, &t_c, st->title[0] ? st->title : st->state == UI_MON_ERROR ? L("出错", "Error") : stopped);
         set_txt(s_stop_l1, &l1_c, st->line1);
         set_txt(s_stop_l2, &l2_c, st->line2);
     } else {
-        set_mq(s_stop_title, &t_c, "已停止");
-        set_txt(s_stop_l1, &l1_c, "队列已清空");
-        set_txt(s_stop_l2, &l2_c, strcmp(s_stop_why, "lease") == 0 ? "主机没有续租约" : "");
+        set_mq(s_stop_title, &t_c, stopped);
+        set_txt(s_stop_l1, &l1_c, L("队列已清空", "Queue cleared"));
+        set_txt(s_stop_l2, &l2_c, strcmp(s_stop_why, "lease") == 0 ? L("主机没有续租约", "Host didn't renew lease") : "");
     }
     set_txt(s_stop_sub, &s_c, sub);
     // 没有副标题时标题在面板里竖直居中
@@ -812,7 +817,7 @@ static void mon_tick(uint32_t now, bool stopped_new, const char *stop_why)
         lv_obj_set_hidden(s_root, !show);
         if (show) lv_obj_move_foreground(s_root);
     }
-    snprintf(s_bar_name, sizeof(s_bar_name), "%s", have ? st.name : net || auto_stop ? "实时控制" : "");
+    snprintf(s_bar_name, sizeof(s_bar_name), "%s", have ? st.name : net || auto_stop ? L("实时控制", "Live control") : "");
     if (!show) {
         side_anims_off();
         return;

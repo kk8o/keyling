@@ -3,7 +3,8 @@
 靠 POST /v1/debug/status 注入状态、/v1/identify、`stick monitor` 叫出各页，不碰 HID 输出。
 用法（仓库根目录）：uv run --project host python tools/ui_shots.py [场景 ...]
 场景：home toast boot provision ota identify monitor stopped reboot（默认除 reboot 外全部；reboot 页会停 9 秒）
-输出：out/ui/shots/<场景>.png 与 compare.png（左设备、右样张）。样张先用 tools/ui_mockup.py --crystal 生成。
+输出：out/ui/shots/<场景>.png 与 compare.png（左设备、右样张）；设备是英文时放 out/ui/shots-en/、对照 crystal-en。
+样张先用 tools/ui_mockup.py --crystal（英文加 --lang en）生成。
 刚部署完会有 5 秒「新版本已确认」提示条，等它走完再跑。
 """
 import json
@@ -17,10 +18,12 @@ from PIL import Image, ImageDraw
 from stick import ops
 
 ROOT = Path(__file__).resolve().parent.parent
-SHOTS = ROOT / "out" / "ui" / "shots"
-MOCK = ROOT / "out" / "ui" / "crystal"
-SHOTS.mkdir(parents=True, exist_ok=True)
 c = ops.make_connect()()
+# 按设备当前的界面语言对照：英文用 ui_mockup.py --crystal --lang en 的样张，截屏放 shots-en/
+EN = c.get_json("/v1/lang").get("lang") == "en"
+SHOTS = ROOT / "out" / "ui" / ("shots-en" if EN else "shots")
+MOCK = ROOT / "out" / "ui" / ("crystal-en" if EN else "crystal")
+SHOTS.mkdir(parents=True, exist_ok=True)
 
 
 def inject(id_, op="set", value=-1, detail="", seconds=15):

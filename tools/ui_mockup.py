@@ -5,6 +5,9 @@
 
 用法（仓库根目录）：uv run --with pillow python tools/ui_mockup.py
 输出 out/ui/：各页 PNG（原尺寸，推设备用）、sheet.png（2 倍拼版）、motion.gif（2 倍动效演示）。
+--crystal 是现行样式（out/ui/crystal/）；加 --lang en 画英文界面（out/ui/crystal-en/），文字与固件的
+L("中文", "English") 同值（docs/interfaces.md 第 4 节「界面语言」，英文名照 site/i18n/glossary.md「界面文字」）。
+04c / 04d 是还没人选过语言时的配网页（中英都显示，两种语言下一样）。
 """
 from __future__ import annotations
 
@@ -21,10 +24,22 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out" / "ui"
 GLASS = "--glass" in sys.argv          # 玻璃拟态：极光底 + 磨砂卡片
 CRYSTAL = "--crystal" in sys.argv      # 水晶按钮：干净深色底，元素本身有立体高光
+LANG = sys.argv[sys.argv.index("--lang") + 1] if "--lang" in sys.argv else "zh"
+EN = LANG == "en"
+if LANG not in ("zh", "en"):
+    sys.exit("--lang 只认 zh / en")
 if GLASS:
     OUT = OUT / "glass"
 elif CRYSTAL:
     OUT = OUT / "crystal"
+if EN:
+    OUT = OUT.with_name(OUT.name + "-en") if OUT.name != "ui" else OUT / "en"
+
+
+def T(zh: str, en: str) -> str:
+    """同固件的 L(zh, en)：按 --lang 取一句。"""
+    return en if EN else zh
+
 CARD_C = 0x1D2636                       # 水晶卡片本色（中性石板蓝）
 W, H, BAR = 320, 172, 24
 SS = 4
@@ -364,48 +379,72 @@ def hid_glow(c: Canvas, k: float = 1.0):
 
 # ---------------- 各页 ----------------
 def home(c: Canvas, t=0.0, rescue=False):
-    status_bar(c, badge="恢复模式" if rescue else None, wifi=3)
+    status_bar(c, badge=T("恢复模式", "Rescue mode") if rescue else None, wifi=3)
     colon = (int(t * 2) % 2 == 0)
     c.text(M + 2, 84, "14", 48, T1, wght=600)
     x = M + 2 + Canvas.tw("14", 48, 600)
     c.text(x + 2, 80, ":", 48, T1 if colon else T3, wght=600)
     c.text(x + 2 + Canvas.tw(":", 48, 600) + 2, 84, "32", 48, T1, wght=600)
-    c.text(W - M - 2, 56, "12月1日", 20, T2, anchor="r")
-    c.text(W - M - 2, 80, "星期一", 20, T3, anchor="r")
+    c.text(W - M - 2, 56, T("12月1日", "Dec 1"), 20, T2, anchor="r")
+    c.text(W - M - 2, 80, T("星期一", "Monday"), 20, T3, anchor="r")
     y = 96
     card(c, 10, y, W - 20, 66, border=tint(AMBER, 0.6) if rescue else LINE)
     c.icon("wifi", 30, y + 19, 20, ACCENT)
     c.text(46, y + 28, "192.168.4.31", 24, T1)
+    dot_x = W - 24 - Canvas.tw(T("在线", "Online"), 20) - 12   # 同固件：状态点在文字左边 12 px
     if CRYSTAL:
-        ball(c, W - 76, y + 19, 5, OK)
+        ball(c, dot_x, y + 19, 5, OK)
     else:
-        c.circle(W - 76, y + 19, 4, fill=OK)
-        c.circle(W - 76, y + 19, 8, fill=OK, opacity=0.25)
-    c.text(W - 24, y + 26, "在线", 20, T2, anchor="r")
+        c.circle(dot_x, y + 19, 4, fill=OK)
+        c.circle(dot_x, y + 19, 8, fill=OK, opacity=0.25)
+    c.text(W - 24, y + 26, T("在线", "Online"), 20, T2, anchor="r")
     if rescue:
-        c.text(22, y + 54, "等待推送内核", 20, AMBER)
-        c.text(W - 22, y + 54, "恢复 0.1.0", 20, T3, anchor="r")
+        # 同固件：左「等待推送内核」，右版本；放不下版本（英文）就只留左边
+        wait, ver = T("等待推送内核", "Waiting for kernel push"), T("恢复 0.1.0", "Rescue 0.1.0")
+        c.text(22, y + 54, wait, 20, AMBER)
+        if Canvas.tw(wait, 20) + 12 + Canvas.tw(ver, 20) <= W - 44:
+            c.text(W - 22, y + 54, ver, 20, T3, anchor="r")
     else:
         c.text(22, y + 54, "0.1.0", 20, T2)
         c.text(22 + Canvas.tw("0.1.0", 20) + 8, y + 54, "4626a557", 20, T3)
-        c.text(W - 22, y + 54, "运行 0:13", 20, T3, anchor="r")
+        c.text(W - 22, y + 54, T("运行 0:13", "Up 0:13"), 20, T3, anchor="r")
 
 
-def toast(c: Canvas, s="HID 已急停 · 主机", icon="keyboard", color=AMBER, t=1.0, left=0.6):
+TOAST_TEXT_W, TOAST_LH = 240, 30       # 同固件：一行放不下折两行（24 号行高 30）
+
+
+def wrap(s: str, size: int, width: int) -> list:
+    """按空格折行（近似 LVGL：放得下就不折；最多两行）。"""
+    if Canvas.tw(s, size) <= width:
+        return [s]
+    words, line = s.split(" "), ""
+    for i, wd in enumerate(words):
+        cand = (line + " " + wd) if line else wd
+        if Canvas.tw(cand, size) > width and line:
+            return [line, " ".join(words[i:])]
+        line = cand
+    return [line]
+
+
+def toast(c: Canvas, s=None, icon="keyboard", color=AMBER, t=1.0, left=0.6):
     """提示条：底部浮起的胶囊；t 0–1 入场（上浮 + 淡入，带回弹），left 剩余时长比例。"""
+    if s is None:
+        s = T("HID 已急停 · 主机", "Emergency stop · Host")
     e = 1 - (1 - min(1, t)) ** 3
     over = math.sin(min(1, t) * math.pi) * 3 if t < 1 else 0
     dy = (1 - e) * 22 - over
     op = min(1.0, t * 1.6)
-    tw = Canvas.tw(s, 24)
-    w, h = tw + 64, 42
+    lines = wrap(s, 24, TOAST_TEXT_W)
+    tw = TOAST_TEXT_W if len(lines) > 1 else Canvas.tw(s, 24)
+    w, h = tw + 64, 42 + (len(lines) - 1) * TOAST_LH
     x, y = (W - w) / 2, H - h - 8 + dy
     if CRYSTAL:
         c.rrect(x + 2, y + 6, w - 4, h, 21, fill=0x000000, a=200, blur=6, opacity=op)
         crystal(c, x, y, w, h, 21, 0x263247, glow=0, gloss=0.5, rim=0.5, refract=False)
         ball(c, x + 22, y + h / 2, 14, color, glow=0.4)
         c.icon(icon, x + 22, y + h / 2, 18, on_text(color))
-        c.text(x + 44, y + 29, s, 24, T1, a=int(255 * op))
+        for i, ln in enumerate(lines):
+            c.text(x + 44, y + 29 + i * TOAST_LH, ln, 24, T1, a=int(255 * op))
         if left > 0:
             c.rrect(x + 21, y + h - 3, (w - 42) * left, 2, 1, fill=color, opacity=op * 0.8)
         return
@@ -486,20 +525,22 @@ def boot(c: Canvas, t=0.5, left=0.6):
     """开机：整屏（状态栏不显示）。标志 + 字标，底部 BOOT 提示与倒计时条。"""
     k = min(1.0, 0.85 + t * 0.3)
     op = min(1.0, t * 2)
-    lx = W / 2 - 36                     # 标志 42 + 间隔 9 + 字标「键灵」64，整组居中
+    mark = T("键灵", "Keyling")
+    lx = W // 2 - (42 + 9 + Canvas.tw(mark, 32)) // 2 + 21   # 标志 42 + 间隔 9 + 字标，整组居中（同固件）
     logo(c, lx, 62, 42, k)
-    c.text(lx + 30, 74, "键灵", 32, T1, a=int(255 * op))
-    c.text(W / 2, 118, "按 BOOT 进入恢复", 20, T2, anchor="m")
+    c.text(lx + 30, 74, mark, 32, T1, a=int(255 * op))
+    c.text(W / 2, 118, T("按 BOOT 进入恢复", "Press BOOT for rescue"), 20, T2, anchor="m")
     bw = 150
     if CRYSTAL:
         tube(c, (W - bw) / 2, 128, bw, 8, left, ACCENT)
     else:
         c.rrect((W - bw) / 2, 130, bw, 4, 2, fill=SURF2)
         c.hgrad(int((W - bw) / 2), 130, max(4, int(bw * left)), 4, ACCENT, ACCENT2, radius=2)
-    c.text(W / 2, 162, "内核 0.1.0", 20, T3, anchor="m")
+    c.text(W / 2, 162, T("内核 0.1.0", "Kernel 0.1.0"), 20, T3, anchor="m")
 
 
-def provisioning(c: Canvas, t=0.0, hint=False):
+def provisioning(c: Canvas, t=0.0, hint=False, both=False):
+    """配网页。both：还没人选过语言（中英都显示）；hint 是底行的退出提示（both 时 "zh" / "en" 选哪种语言的）。"""
     status_bar(c, wifi=0)
     tx, ty, ts = 12, 32, 128
     c.rrect(tx, ty, ts, ts, 12, fill=0xFFFFFF)
@@ -508,17 +549,27 @@ def provisioning(c: Canvas, t=0.0, hint=False):
     if GLASS:
         glass(c, 148, 30, 162, 136)
         x = 160
-    c.text(x, 54, "扫码连接", 24, T1)
-    c.icon("wifi", x + 10, 74, 18, ACCENT, level=int(t * 3) % 4)
-    c.text(x + 26, 81, "stick-cb1fd4", 20, T2)
-    c.text(x, 106, "密码", 20, T3)
-    c.text(x, 140, "12345678", 32, ACCENT)
-    if hint:   # 底行每 3 秒和地址轮换：配网中再按住 BOOT 5 秒退出
-        c.icon("power", x + 9, 156, 16, ACCENT)
-        c.text(x + 24, 163, "按住 5 秒退出", 20, T2)
+    if both:   # 同固件 build_provisioning：标题下加一行英文，「密码」后跟「Password」，往下错开
+        c.text(x, 50, "扫码连接", 24, T1)
+        c.text(x, 70, "Scan to join", 20, T2)
+        c.text(x, 118, "密码", 20, T3)
+        c.text(x + Canvas.tw("密码", 20) + 8, 118, "Password", 20, T3)
+        y_ssid, y_pass, y_hint = 94, 147, 167
+        exit_txt = "按住 5 秒退出" if hint == "zh" else "Hold 5s to exit"
     else:
-        c.icon("globe", x + 9, 156, 16, T3)
-        c.text(x + 24, 163, "192.168.4.1", 20, T3)
+        c.text(x, 54, T("扫码连接", "Scan to join"), 24, T1)
+        c.text(x, 106, T("密码", "Password"), 20, T3)
+        y_ssid, y_pass, y_hint = 81, 140, 163
+        exit_txt = T("按住 5 秒退出", "Hold 5s to exit")
+    c.icon("wifi", x + 10, y_ssid - 7, 18, ACCENT, level=int(t * 3) % 4)
+    c.text(x + 26, y_ssid, "stick-cb1fd4", 20, T2)
+    c.text(x, y_pass, "12345678", 32, ACCENT)
+    if hint:   # 底行每 3 秒和地址轮换：配网中再按住 BOOT 5 秒退出
+        c.icon("power", x + 9, y_hint - 7, 16, ACCENT)
+        c.text(x + 24, y_hint, exit_txt, 20, T2)
+    else:
+        c.icon("globe", x + 9, y_hint - 7, 16, T3)
+        c.text(x + 24, y_hint, "192.168.4.1", 20, T3)
 
 
 def qr_fake(c: Canvas, x, y, s):
@@ -559,18 +610,19 @@ def ota(c: Canvas, pct=62, t=0.0):
     c.text(cx - (nw + pw) / 2, cy + 12, num, 32, T1)
     c.text(cx - (nw + pw) / 2 + nw + 1, cy + 12, "%", 20, T2)
     x = 148
-    c.text(x, 66, "正在更新", 32, T1)
-    c.text(x, 98, "写入 内核 B", 20, T2)
+    c.text(x, 66, T("正在更新", "Updating"), 32, T1)
+    c.text(x, 98, T("写入 内核 B", "Kernel B"), 20, T2)
     c.text(x, 122, "1.12 / 1.80 MB", 20, T3)
-    chip_w = Canvas.tw("请勿断电", 20) + 36
+    warn = T("请勿断电", "Don't unplug")
+    chip_w = Canvas.tw(warn, 20) + 36
     if CRYSTAL:
         crystal(c, x, 136, chip_w, 26, 13, AMBER, glow=0.45)
         c.icon("bolt", x + 15, 149, 16, on_text(AMBER))
-        c.text(x + 28, 156, "请勿断电", 20, on_text(AMBER))
+        c.text(x + 28, 156, warn, 20, on_text(AMBER))
     else:
         c.rrect(x, 136, chip_w, 26, 13, fill=tint(AMBER, 0.18))
         c.icon("bolt", x + 15, 149, 16, AMBER)
-        c.text(x + 28, 156, "请勿断电", 20, AMBER)
+        c.text(x + 28, 156, warn, 20, AMBER)
 
 
 def identify(c: Canvas, t=0.0):
@@ -584,9 +636,9 @@ def identify(c: Canvas, t=0.0):
         glass(c, cx - 112, cy - 52, 224, 110, 22)
     else:
         c.rrect(cx - 105, cy - 46, 210, 88, 30, fill=BG_BOT, blur=14, opacity=0.85)
-    c.text(cx, 74, "找设备", 20, T2, anchor="m")
+    c.text(cx, 74, T("找设备", "Find device"), 20, T2, anchor="m")
     c.text(cx, 116, "stick-cb1fd4", 32, T1, anchor="m")
-    c.text(cx, 150, "设备正在闪灯", 20, T3, anchor="m")
+    c.text(cx, 150, T("设备正在闪灯", "LED is flashing"), 20, T3, anchor="m")
 
 
 def rebooting(c: Canvas, t=0.0):
@@ -598,12 +650,12 @@ def rebooting(c: Canvas, t=0.0):
     a0 = (t * 360 * 1.2) % 360
     span = 70 + 50 * math.sin(t * 4)
     c.arc(cx, cy, r, a0, a0 + span, 4, ACCENT, ACCENT2)
-    c.text(cx, 140, "正在重启", 24, T1, anchor="m")
+    c.text(cx, 140, T("正在重启", "Restarting"), 24, T1, anchor="m")
 
 
 def monitor(c: Canvas, t=0.0, press=1.0, glow=1.0, key="S"):
     """监视页（定稿排法）：左卡上半大键帽 + 右侧修饰键四行，下半最近按键；右边状态。"""
-    status_bar(c, name="填单", name_color=T1, wifi=3, hid="active")
+    status_bar(c, name=T("填单", "Fill form"), name_color=T1, wifi=3, hid="active")
     card(c, 10, 30, 146, 132)
     kx, ky, ks = 22, 42, 62
     dn = 3 * press
@@ -643,8 +695,8 @@ def monitor(c: Canvas, t=0.0, press=1.0, glow=1.0, key="S"):
         ball(c, x + 6, 80, 5, OK)
     else:
         c.circle(x + 6, 80, 4, fill=OK)
-    c.text(x + 18, 92, "运行中", 32, T1)
-    c.text(x, 120, "第 12 轮", 20, T1)
+    c.text(x + 18, 92, T("运行中", "Running"), 32, T1)
+    c.text(x, 120, T("第 12 轮", "Round 12"), 20, T1)
     c.text(W - M, 120, "3/7", 20, T2, anchor="r")
     bw2 = W - M - x
     fill_w = int(bw2 * 0.4)
@@ -657,13 +709,13 @@ def monitor(c: Canvas, t=0.0, press=1.0, glow=1.0, key="S"):
     if x <= sx and sx + 14 <= x + fill_w:
         c.rrect(sx, 132, 14, 6, 3, fill=0xFFFFFF, a=110, blur=2)
     c.text(x, 158, "40%", 20, T3)
-    c.text(W - M, 158, "剩 2 分", 20, T3, anchor="r")
+    c.text(W - M, 158, T("剩 2 分", "2 min left"), 20, T3, anchor="r")
     if glow:
         hid_glow(c, 0.5 + 0.5 * glow)
 
 
 def stopped(c: Canvas, t=1.0):
-    status_bar(c, name="填单", name_color=T1, wifi=3)
+    status_bar(c, name=T("填单", "Fill form"), name_color=T1, wifi=3)
     e = 1 - (1 - min(1, t)) ** 3
     y = 30 + (1 - e) * 10
     card(c, 10, y, W - 20, 82, border=tint(RED, 0.7), fill=tint(RED, 0.16, BG_TOP))
@@ -673,10 +725,10 @@ def stopped(c: Canvas, t=1.0):
     else:
         c.circle(44, y + 41, 20, fill=tint(RED, 0.35, BG_TOP))
         c.icon("stop", 44, y + 41, 22, RED)
-    c.text(74, y + 38, "已停止", 32, T1)
-    c.text(74, y + 66, "主机急停 · 键已松开", 20, tint(RED, 0.75, T1))
-    c.text(M + 2, 140, "停在第 12 轮 3/7 保存", 20, T2)
-    c.text(M + 2, 164, "再单击 BOOT 从第 1 步开始", 20, T1)
+    c.text(74, y + 38, T("已停止", "Stopped"), 32, T1)
+    c.text(74, y + 66, T("主机急停 · 键已松开", "Host · Keys released"), 20, tint(RED, 0.75, T1))
+    c.text(M + 2, 140, T("停在第 12 轮 3/7 保存", "Stopped at round 12, 3/7 Save"), 20, T2)
+    c.text(M + 2, 164, T("再单击 BOOT 从第 1 步开始", "Click BOOT to start over"), 20, T1)
 
 
 def rescue_home(c: Canvas, t=0.0):
@@ -690,17 +742,21 @@ def pair(c: Canvas, left=0.7, name="Chrome · Windows", code="4821"):
     card(c, x, y, w, h)
     crystal(c, x + 12, y + 14, 36, 36, 11, ACCENT, glow=0.6)
     c.icon("lock", x + 30, y + 32, 20, on_text(ACCENT))
-    c.text(x + 58, y + 30, "配对请求", 20, T1, wght=600)
+    c.text(x + 58, y + 30, T("配对请求", "Pairing request"), 20, T1, wght=600)
     c.text(x + 58, y + 50, name, 20, T2)
     c.text(x + w - 14, y + 96, code, 48, ACCENT, wght=700, anchor="r")
-    c.text(x + 14, y + 82, "单击 BOOT 允许", 20, T1)
-    c.text(x + 14, y + 104, "双击拒绝", 20, T3)
-    tube(c, x + 14, y + h - 16, w - 28, 6, left, ACCENT)
+    if EN:   # 同固件 ui_pair.c：第一行左边只有 150 px，第二行放到数字基线下面，倒计时管下移 6 px
+        c.text(x + 14, y + 86, "Click to allow", 20, T1)
+        c.text(x + 14, y + 113, "Double-click to deny", 20, T3)
+    else:
+        c.text(x + 14, y + 82, "单击 BOOT 允许", 20, T1)
+        c.text(x + 14, y + 104, "双击拒绝", 20, T3)
+    tube(c, x + 14, y + h - (10 if EN else 16), w - 28, 6, left, ACCENT)
 
 
 def paired(c: Canvas):
     home(c, 0.0)
-    toast(c, s="已配对 · Chrome", icon="check", color=OK, t=1.0, left=0.7)
+    toast(c, s=T("已配对 · Chrome", "Paired · Chrome"), icon="check", color=OK, t=1.0, left=0.7)
 
 
 SCREENS = [
@@ -709,6 +765,8 @@ SCREENS = [
     ("03-boot", "开机", lambda c: boot(c, 1.0, 0.6)),
     ("04-provision", "配网", lambda c: provisioning(c, 0.7)),
     ("04b-provision-exit", "配网 · 退出提示（与地址轮换）", lambda c: provisioning(c, 0.7, hint=True)),
+    ("04c-provision-both", "配网 · 没选过语言（中英）", lambda c: provisioning(c, 0.7, both=True)),
+    ("04d-provision-both-exit", "配网 · 没选过语言 · 英文退出提示", lambda c: provisioning(c, 0.7, hint="en", both=True)),
     ("05-ota", "接收更新", lambda c: ota(c, 62)),
     ("06-identify", "找设备", lambda c: identify(c, 0.5)),
     ("07-reboot", "正在重启", lambda c: rebooting(c, 0.3)),
@@ -719,6 +777,13 @@ SCREENS = [
     ("12-pair-agent", "配对请求 · Agent", lambda c: pair(c, 0.35, name="Claude Code", code="0937")),
     ("13-paired", "已配对", lambda c: paired(c)),
 ]
+if EN:   # 英文样张多几张：最长的提示条、恢复模式下的提示条
+    SCREENS += [
+        ("14-toast-long", "提示条 · 最长（两行）",
+         lambda c: (home(c, 0.0), toast(c, s="Update failed · Checksum mismatch", icon="alert", color=RED))),
+        ("15-rescue-toast", "恢复固件 · 更新已写入",
+         lambda c: (rescue_home(c), toast(c, s="Update written · Rescue firmware", icon="check", color=OK))),
+    ]
 
 
 def render(fn, bg=True) -> Image.Image:

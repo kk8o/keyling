@@ -3,7 +3,7 @@
 /*******************************************************************************
  * Size: 48 px
  * Bpp: 4
- * Opts: --font C:\Projects\esp-stick\out\fonts\noto-sc-600.ttf --size 48 --bpp 4 --format lvgl --no-compress --lv-font-name ui_font_48 --lv-include lvgl.h -o C:\Projects\esp-stick\components\stick_ui\fonts\ui_font_48.c --symbols 0123456789:%.-+/ 
+ * Opts: --font C:\Projects\keyling\out\fonts\noto-sc-600.ttf --size 48 --bpp 4 --format lvgl --no-compress --lv-font-name ui_font_48 --lv-include lvgl.h -o C:\Projects\keyling\components\stick_ui\fonts\ui_font_48.c --symbols 0123456789:%.-+/ 
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

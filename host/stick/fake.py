@@ -225,6 +225,7 @@ class FakeDevice:
         # HID
         self.usb_nvs = "hid"          # NVS 里的 USB 模式，重启生效
         self.tz, self.zone = "CST-8", "Asia/Shanghai"  # NVS 里的时区，立即生效
+        self.lang, self.lang_chosen = "zh", False       # NVS ui/lang（界面语言）
         self.usb_mode = "hid"
         self.usb_plugged = True       # 电脑是否枚举（测试可改）
         self.armed_until = 0.0
@@ -993,6 +994,7 @@ class FakeDevice:
                 "wifi": {"ssid": self.wifi_current, "rssi": -50, "ip": "127.0.0.1", "provisioning": False,
                          "known": len(self.wifi_known)},
                 "paired": self.key is not None,
+                "lang": self.lang,
                 "ota": {"running": self.running, "boot": self.boot_label,
                         "state": run["state"], "confirm_left_s": left,
                         "slots": slots, "last": dict(self.last)},
@@ -1120,6 +1122,7 @@ class _Handler(BaseHTTPRequestHandler):
                  ("POST", "/v1/ota"), ("POST", "/v1/ota/confirm"), ("POST", "/v1/ota/rollback"),
                  ("POST", "/v1/boot"), ("POST", "/v1/reboot"), ("POST", "/v1/identify"),
                  ("GET", "/v1/wifi"), ("POST", "/v1/wifi"), ("POST", "/v1/wifi/forget"), ("GET", "/v1/snap"),
+                 ("GET", "/v1/lang"), ("POST", "/v1/lang"),
                  ("POST", "/v1/debug/net_drop"), ("POST", "/v1/debug/crash")}
         kernel_only = {("GET", "/v1/hid"), ("POST", "/v1/hid/arm"), ("POST", "/v1/hid/disarm"), ("POST", "/v1/hid"),
                        ("POST", "/v1/hid/timeline"), ("POST", "/v1/hid/play_file"), ("GET", "/v1/hid/play_file"),
@@ -1173,6 +1176,14 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._kernel(route, q, js)
 
         with dev.lock:
+            # ---- 界面语言 ----
+            if route == ("POST", "/v1/lang"):
+                if js.get("lang") not in ("zh", "en"):
+                    return self._err(400, "bad_lang", "lang 要是 zh 或 en")
+                dev.lang, dev.lang_chosen = js["lang"], True
+                dev.log(f"ui_lang: 界面语言 {dev.lang}")
+            if route in (("GET", "/v1/lang"), ("POST", "/v1/lang")):
+                return self._ok(lang=dev.lang, chosen=dev.lang_chosen, langs=["zh", "en"])
             if route == ("GET", "/v1/status"):
                 active = [{"id": k, **v} for k, v in dev.active.items()]
                 return self._json(200, {"ok": True, "active": active, "recent": list(dev.recent)})

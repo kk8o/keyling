@@ -33,42 +33,42 @@ LV_FONT_DECLARE(ui_font_48);
 
 // ---------- 静态表 ----------
 static const uint8_t s_led[STATUS__COUNT] = {
-#define STATUS(id, kind, view, prio, led, icon, text) [STATUS_##id] = UI_LED_##led,
+#define STATUS(id, kind, view, prio, led, icon, text, text_en) [STATUS_##id] = UI_LED_##led,
 #include "status_map.def"
 #undef STATUS
 };
 
 ui_led_sig_t ui_led_of(status_id_t id) { return id < STATUS__COUNT ? (ui_led_sig_t)s_led[id] : UI_LED_NONE; }
 
-// 事件细节：组件上报的是机器代码（接口与日志照旧用它），界面上换成中文；不认识的原样显示
+// 事件细节：组件上报的是机器代码（接口与日志照旧用它），界面上按界面语言换成文字；不认识的原样显示
 static const struct {
     status_id_t id;
     const char *code;
-    const char *text;
+    const char *text, *text_en;
 } s_detail_text[] = {
-    {STATUS_HID_STOPPED,     "boot",          UI_T24("BOOT 键")},
-    {STATUS_HID_STOPPED,     "host",          UI_T24("主机")},
-    {STATUS_HID_STOPPED,     "lease",         UI_T24("租约到期")},
-    {STATUS_HID_STOPPED,     "usb",           UI_T24("USB 断开")},
-    {STATUS_CRASH_RECOVERED, "panic",         UI_T24("程序崩溃")},
-    {STATUS_CRASH_RECOVERED, "int_wdt",       UI_T24("中断看门狗")},
-    {STATUS_CRASH_RECOVERED, "task_wdt",      UI_T24("任务看门狗")},
-    {STATUS_CRASH_RECOVERED, "wdt",           UI_T24("看门狗")},
-    {STATUS_OTA_FAILED,      "bad_body",      UI_T24("数据不完整")},
-    {STATUS_OTA_FAILED,      "bad_image",     UI_T24("镜像无效")},
-    {STATUS_OTA_FAILED,      "body_mismatch", UI_T24("校验不符")},
-    {STATUS_OTA_FAILED,      "no_memory",     UI_T24("内存不足")},
-    {STATUS_OTA_FAILED,      "no_slot",       UI_T24("没有可用分区")},
-    {STATUS_OTA_FAILED,      "ota_begin",     UI_T24("无法开始写入")},
-    {STATUS_OTA_FAILED,      "set_boot",      UI_T24("无法切换启动分区")},
-    {STATUS_OTA_FAILED,      "wrong_project", UI_T24("固件不匹配")},
+    {STATUS_HID_STOPPED,     "boot",          UI_T24("BOOT 键"),          "BOOT button"},
+    {STATUS_HID_STOPPED,     "host",          UI_T24("主机"),             "Host"},
+    {STATUS_HID_STOPPED,     "lease",         UI_T24("租约到期"),         "Lease expired"},
+    {STATUS_HID_STOPPED,     "usb",           UI_T24("USB 断开"),         "USB disconnected"},
+    {STATUS_CRASH_RECOVERED, "panic",         UI_T24("程序崩溃"),         "Panic"},
+    {STATUS_CRASH_RECOVERED, "int_wdt",       UI_T24("中断看门狗"),       "Interrupt watchdog"},
+    {STATUS_CRASH_RECOVERED, "task_wdt",      UI_T24("任务看门狗"),       "Task watchdog"},
+    {STATUS_CRASH_RECOVERED, "wdt",           UI_T24("看门狗"),           "Watchdog"},
+    {STATUS_OTA_FAILED,      "bad_body",      UI_T24("数据不完整"),       "Incomplete data"},
+    {STATUS_OTA_FAILED,      "bad_image",     UI_T24("镜像无效"),         "Invalid image"},
+    {STATUS_OTA_FAILED,      "body_mismatch", UI_T24("校验不符"),         "Checksum mismatch"},
+    {STATUS_OTA_FAILED,      "no_memory",     UI_T24("内存不足"),         "Out of memory"},
+    {STATUS_OTA_FAILED,      "no_slot",       UI_T24("没有可用分区"),     "No free slot"},
+    {STATUS_OTA_FAILED,      "ota_begin",     UI_T24("无法开始写入"),     "Can't start writing"},
+    {STATUS_OTA_FAILED,      "set_boot",      UI_T24("无法切换启动分区"), "Can't switch boot slot"},
+    {STATUS_OTA_FAILED,      "wrong_project", UI_T24("固件不匹配"),       "Wrong firmware"},
 };
 
 static const char *slot_text(const char *label)
 {
-    if (strcmp(label, "kernel_a") == 0) return UI_T24("内核 A");
-    if (strcmp(label, "kernel_b") == 0) return UI_T24("内核 B");
-    if (strcmp(label, "rescue") == 0) return UI_T24("恢复固件");
+    if (strcmp(label, "kernel_a") == 0) return L(UI_T24("内核 A"), "Kernel A");
+    if (strcmp(label, "kernel_b") == 0) return L(UI_T24("内核 B"), "Kernel B");
+    if (strcmp(label, "rescue") == 0) return L(UI_T24("恢复固件"), "Rescue firmware");
     return label;
 }
 
@@ -77,8 +77,15 @@ const char *ui_detail_text(status_id_t id, const char *detail)
     if (!detail) return "";
     if (id == STATUS_OTA_WRITTEN || id == STATUS_OTA_RECEIVING) return slot_text(detail);
     for (size_t i = 0; i < sizeof(s_detail_text) / sizeof(s_detail_text[0]); i++)
-        if (s_detail_text[i].id == id && strcmp(s_detail_text[i].code, detail) == 0) return s_detail_text[i].text;
+        if (s_detail_text[i].id == id && strcmp(s_detail_text[i].code, detail) == 0)
+            return L(s_detail_text[i].text, s_detail_text[i].text_en);
     return detail;
+}
+
+const char *ui_status_text(status_id_t id)
+{
+    const status_info_t *in = status_info(id);
+    return in ? L(in->text, in->text_en) : "";
 }
 
 lv_color_t ui_color_of(status_id_t id)
@@ -378,7 +385,7 @@ static void bar_create(void)
     lv_obj_set_size(s_bar, UI_W, UI_BAR_H);
     lv_obj_set_overflow_visible(s_bar, true);   // 徽标投光伸到栏外
 
-    const char *badge = status_info(STATUS_RESCUE_MODE)->text;
+    const char *badge = ui_status_text(STATUS_RESCUE_MODE);
     s_badge = ui_chip(s_bar, UI_M, 2, UI_C_AMBER, badge);
     s_badge_w = ui_chip_width(badge);
     lv_obj_set_hidden(s_badge, true);
@@ -406,6 +413,14 @@ static void bar_create(void)
     lv_obj_set_pos(ui_icon(s_pill, UI_IC_REFRESH, BAR_IC, UI_C_ACCENT), 3, 0);
     s_pill_lbl = lbl_at(s_pill, UI_FONT_SMALL, UI_C_ACCENT, 24, BAR_BASE - 3, "");
     lv_obj_set_hidden(s_pill, true);
+}
+
+// 换语言：只有恢复模式徽标带字
+static void bar_relang(void)
+{
+    const char *badge = ui_status_text(STATUS_RESCUE_MODE);
+    ui_chip_set(s_badge, UI_C_AMBER, badge);
+    s_badge_w = ui_chip_width(badge);
 }
 
 // 状态栏图标与颜色
@@ -498,6 +513,8 @@ static void bar_update(uint32_t now)
 static lv_obj_t *s_toast, *s_toast_ball, *s_toast_icon, *s_toast_lbl, *s_toast_line;
 static uint32_t s_toast_until;
 static bool s_toast_on, s_toast_fading;
+static toast_t s_toast_cur;   // 正在显示的那条（换语言时重排）
+static int32_t toast_layout(const toast_t *t);
 
 static void anim_y(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 static void anim_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)LV_CLAMP(0, v, 255), 0); }
@@ -572,9 +589,37 @@ static void toast_update(uint32_t now)
     }
     taskEXIT_CRITICAL(&s_mux);
     if (!have) return;
+    s_toast_cur = t;
+    const int32_t w = toast_layout(&t);
 
+    // 倒计时细线：与球同色，TOAST_MS 里从全宽线性缩到 0
+    lv_anim_delete(s_toast_line, NULL);
+    anim_go(s_toast_line, anim_w, w - 42, 0, TOAST_MS, lv_anim_path_linear, NULL);
+
+    // 入场：从下方 22 px 上浮到位（轻微回弹）并淡入
+    lv_anim_delete(s_toast, NULL);
+    lv_obj_set_style_opa(s_toast, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_translate_y(s_toast, 22, 0);
+    anim_go(s_toast, anim_y, 22, 0, UI_ANIM_TOAST, lv_anim_path_overshoot, NULL);
+    anim_go(s_toast, anim_opa, 0, 255, UI_ANIM_TOAST * 5 / 8, lv_anim_path_ease_out, anim_opa_done);
+    lv_obj_set_hidden(s_toast, false);
+    s_toast_on = true;
+    s_toast_fading = false;
+    s_toast_until = now + TOAST_MS;
+}
+
+// 换语言：正在显示的提示条按新语言重排（不重放入场，倒计时照旧）
+static void toast_relang(void)
+{
+    if (s_toast_on && !s_toast_fading) toast_layout(&s_toast_cur);
+}
+
+// 提示条的文字、尺寸、颜色（不含动画）；返回宽度
+static int32_t toast_layout(const toast_t *tp)
+{
+    const toast_t t = *tp;
     char txt[STATUS_DETAIL_MAX + 48];
-    const char *title = status_info(t.id)->text;
+    const char *title = ui_status_text(t.id);
     if (t.detail[0]) snprintf(txt, sizeof(txt), "%s · %s", title, ui_detail_text(t.id, t.detail));
     else snprintf(txt, sizeof(txt), "%s", title);
     const lv_color_t c = ui_color_of(t.id);
@@ -600,22 +645,9 @@ static void toast_update(uint32_t now)
     if (ui_led_of(t.id) == UI_LED_FAULT) ui_crystal_set_rim(s_toast, UI_C_RED, 200);
     else ui_crystal_set_rim(s_toast, ui_mix(lv_color_hex(UI_HEX_TOAST), lv_color_white(), 140), 115);
 
-    // 倒计时细线：与球同色，TOAST_MS 里从全宽线性缩到 0
     lv_obj_set_style_bg_color(s_toast_line, c, 0);
     lv_obj_set_pos(s_toast_line, 21 - o, h - 3 - o);
-    lv_anim_delete(s_toast_line, NULL);
-    anim_go(s_toast_line, anim_w, w - 42, 0, TOAST_MS, lv_anim_path_linear, NULL);
-
-    // 入场：从下方 22 px 上浮到位（轻微回弹）并淡入
-    lv_anim_delete(s_toast, NULL);
-    lv_obj_set_style_opa(s_toast, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_translate_y(s_toast, 22, 0);
-    anim_go(s_toast, anim_y, 22, 0, UI_ANIM_TOAST, lv_anim_path_overshoot, NULL);
-    anim_go(s_toast, anim_opa, 0, 255, UI_ANIM_TOAST * 5 / 8, lv_anim_path_ease_out, anim_opa_done);
-    lv_obj_set_hidden(s_toast, false);
-    s_toast_on = true;
-    s_toast_fading = false;
-    s_toast_until = now + TOAST_MS;
+    return w;
 }
 
 // ---------- 安全描边（layer_sys，HID 输出中）：四边琥珀柔光向内渐隐 + 整屏圆角细边 ----------
@@ -700,6 +732,8 @@ static uint32_t s_home_next;
 #define CX(x) ((x) - s_cx)       // 整屏 → 卡片内容区
 #define CY(y) ((y) - s_cy)
 
+static void home_build(void);
+
 static void home_create(void)
 {
     lv_obj_t *scr = lv_screen_active();
@@ -713,6 +747,16 @@ static void home_create(void)
     s_home = ui_box(scr);
     lv_obj_set_size(s_home, UI_W, UI_AREA_H);
     lv_obj_set_pos(s_home, 0, UI_BAR_H);
+    home_build();
+}
+
+// 主页内容（s_home 的子对象）。换语言时清掉重建：s_home 本身不动，叠放次序（应用区之上、监视页之下）不变
+static void home_build(void)
+{
+    s_ip_txt[0] = 0;
+    s_net_st = s_colon_ph = s_synced = -1;
+    s_home_next = 0;
+    s_up = NULL;
 
     // 时钟：时、冒号、分三个标签（冒号略高，单独闪烁）
     s_hh = lbl_at(s_home, UI_FONT_HUGE, UI_C_T3, 14, HY(84), "");
@@ -733,14 +777,20 @@ static void home_create(void)
     lv_label_set_long_mode(s_ip, LV_LABEL_LONG_MODE_DOTS);
     ui_label_lines(s_ip, 1);
     s_dot = ui_ball(card, CX(244), CY(115), 5, UI_C_T3, 0);
-    s_net = lbl_right(card, UI_FONT_SMALL, UI_C_T2, CX(296), CY(122), 80, "");
+    s_net = lbl_right(card, UI_FONT_SMALL, UI_C_T2, CX(296), CY(122), 120, "");   // 英文「Connecting」约 111 px
 
     const esp_app_desc_t *d = esp_app_get_description();
     if (rescue) {
+        // 左「等待推送内核」，右版本；英文较长，放不下版本就只留左边（状态栏徽标与开机页都有恢复固件版本）
         char v[48];
-        snprintf(v, sizeof(v), "恢复 %s", d->version);
-        lbl_at(card, UI_FONT_SMALL, UI_C_AMBER, CX(22), CY(150), UI_T20("等待推送内核"));
-        lbl_right(card, UI_FONT_SMALL, UI_C_T3, CX(298), CY(150), 150, v);
+        snprintf(v, sizeof(v), L(UI_T20("恢复 %s"), "Rescue %s"), d->version);
+        const char *wait = L(UI_T20("等待推送内核"), "Waiting for kernel push");
+        lv_obj_t *l = lbl_at(card, UI_FONT_SMALL, UI_C_AMBER, CX(22), CY(150), wait);
+        const int32_t room = 298 - 22, ww = text_w(wait, UI_FONT_SMALL), vw = text_w(v, UI_FONT_SMALL);
+        lv_obj_set_width(l, room);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        ui_label_lines(l, 1);
+        if (ww + 12 + vw <= room) lbl_right(card, UI_FONT_SMALL, UI_C_T3, CX(298), CY(150), 150, v);
     } else {
         char build[17] = {0};
         esp_app_get_elf_sha256(build, 9);
@@ -753,16 +803,26 @@ static void home_create(void)
 static void clock_update(void)
 {
     static const char *const wd[7] = {UI_T20("日"), UI_T20("一"), UI_T20("二"), UI_T20("三"), UI_T20("四"), UI_T20("五"), UI_T20("六")};
+    static const char *const wd_en[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const mon_en[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const bool en = ui_lang() == UI_LANG_EN;
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
     const int synced = tm.tm_year + 1900 >= 2024;   // 还没对时：时钟停在 1970 年
-    char hh[12] = "--", mm[12] = "--", date[32] = UI_T20("未对时"), wday[16] = "";
+    char hh[12] = "--", mm[12] = "--", date[32], wday[16] = "";
+    snprintf(date, sizeof(date), "%s", L(UI_T20("未对时"), "Time not set"));
     if (synced) {
         snprintf(hh, sizeof(hh), "%d", tm.tm_hour);
         snprintf(mm, sizeof(mm), "%02d", tm.tm_min);
-        snprintf(date, sizeof(date), UI_T20("%d月%d日"), tm.tm_mon + 1, tm.tm_mday);
-        snprintf(wday, sizeof(wday), UI_T20("星期%s"), wd[tm.tm_wday % 7]);
+        if (en) {   // 「Dec 1」「Monday」
+            snprintf(date, sizeof(date), "%s %d", mon_en[tm.tm_mon % 12], tm.tm_mday);
+            snprintf(wday, sizeof(wday), "%s", wd_en[tm.tm_wday % 7]);
+        } else {
+            snprintf(date, sizeof(date), UI_T20("%d月%d日"), tm.tm_mon + 1, tm.tm_mday);
+            snprintf(wday, sizeof(wday), UI_T20("星期%s"), wd[tm.tm_wday % 7]);
+        }
     }
     if (synced != s_synced) {
         s_synced = synced;
@@ -781,21 +841,25 @@ static void clock_update(void)
 
 static void net_update(void)
 {
-    static const char *const st_txt[4] = {UI_T20("在线"), UI_T20("连接中"), UI_T20("配网中"), UI_T20("未联网")};
+    static const char *const st_zh[4] = {UI_T20("在线"), UI_T20("连接中"), UI_T20("配网中"), UI_T20("未联网")};
+    static const char *const st_en[4] = {"Online", "Connecting", "Setup", "Offline"};
     const st_t *up = &s_st_snap[STATUS_WIFI_UP];
     const int st = up->on ? 0 : s_st_snap[STATUS_PROVISIONING].on ? 2 : s_st_snap[STATUS_WIFI_CONNECTING].on ? 1 : 3;
+    const char *st_txt = L(st_zh[st], st_en[st]);
     char ip[40];
     if (up->on && up->detail[0]) snprintf(ip, sizeof(ip), "%.39s", up->detail);
-    else snprintf(ip, sizeof(ip), "%s", st == 2 ? UI_T24("配网中") : st == 1 ? UI_T24("正在连接") : UI_T24("未联网"));
+    else snprintf(ip, sizeof(ip), "%s", st == 2   ? L(UI_T24("配网中"), "Wi-Fi setup")
+                                        : st == 1 ? L(UI_T24("正在连接"), "Connecting")
+                                                  : L(UI_T24("未联网"), "Not connected"));
     set_text_if(s_ip, s_ip_txt, sizeof(s_ip_txt), ip);
     if (st == s_net_st) return;
     s_net_st = st;
     const lv_color_t c = st == 0 ? UI_C_OK : st == 3 ? UI_C_T3 : UI_C_ACCENT;
-    text_if(s_net, st_txt[st]);
+    text_if(s_net, st_txt);
     ui_crystal_set_color(s_dot, c);
     ui_icon_set(s_net_ic, st == 3 ? UI_IC_WIFI0 : UI_IC_WIFI3, st == 0 ? UI_C_ACCENT : st == 3 ? UI_C_T3 : UI_C_T2);
     // 状态点在文字左边 12 px（圆心），IP 到点前 8 px 为止
-    const int32_t cx = CX(296) - text_w(st_txt[st], UI_FONT_SMALL) - 12;
+    const int32_t cx = CX(296) - text_w(st_txt, UI_FONT_SMALL) - 12;
     lv_obj_set_x(s_dot, cx - 5);
     lv_obj_set_width(s_ip, cx - 5 - 8 - CX(46));
 }
@@ -819,8 +883,8 @@ static void home_update(uint32_t now)
     if (s_up) {
         const uint32_t s = now / 1000, d = s / 86400, h = s / 3600 % 24, m = s / 60 % 60;
         char up[32];
-        if (d) snprintf(up, sizeof(up), UI_T20("运行 %lu 天 %lu 时"), (unsigned long)d, (unsigned long)h);
-        else snprintf(up, sizeof(up), UI_T20("运行 %lu:%02lu"), (unsigned long)h, (unsigned long)m);
+        if (d) snprintf(up, sizeof(up), L(UI_T20("运行 %lu 天 %lu 时"), "Up %lud %luh"), (unsigned long)d, (unsigned long)h);
+        else snprintf(up, sizeof(up), L(UI_T20("运行 %lu:%02lu"), "Up %lu:%02lu"), (unsigned long)h, (unsigned long)m);
         text_if(s_up, up);
     }
 }
@@ -828,6 +892,18 @@ static void home_update(uint32_t now)
 lv_obj_t *ui_app_root(void) { return s_app; }
 lv_obj_t *ui_screen_area(void) { return lv_screen_active(); }
 void ui_home_show(bool show) { s_home_want = show; }
+
+// 换语言（ui_lang.c 持 display_lock 时调）：主页清掉重建，状态栏徽标换字，正在显示的提示条重排，当前系统页重建。
+// 监视页的文字每个刷新周期按语言重算（只在变了时改），不用管。
+void ui_lang_apply(void)
+{
+    if (!s_inited) return;
+    lv_obj_clean(s_home);
+    home_build();
+    bar_relang();
+    toast_relang();
+    ui_pages_relang(now_ms());
+}
 
 // ---------- 系统页选择 ----------
 static void page_update(uint32_t now)

@@ -272,7 +272,7 @@ ui_icon_t ui_icon_of(status_id_t id)
 #define UI_ICF_HOME     UI_IC_NONE
 #define UI_ICF_LOCK     UI_IC_LOCK
     static const uint8_t map[STATUS__COUNT] = {
-#define STATUS(id, kind, view, prio, led, icon, text) [STATUS_##id] = UI_ICF_##icon,
+#define STATUS(id, kind, view, prio, led, icon, text, text_en) [STATUS_##id] = UI_ICF_##icon,
 #include "status_map.def"
 #undef STATUS
     };

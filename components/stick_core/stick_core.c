@@ -120,6 +120,48 @@ static void boot_hint_task(void *arg)
     vTaskDelete(NULL);
 }
 
+// 界面语言（docs/interfaces.md 第 4 节）：GET / POST /v1/lang，内核与恢复固件都有
+static esp_err_t lang_reply(httpd_req_t *req)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    cJSON_AddStringToObject(o, "lang", ui_lang_code());
+    cJSON_AddBoolToObject(o, "chosen", ui_lang_chosen());
+    cJSON *all = cJSON_AddArrayToObject(o, "langs");
+    cJSON_AddItemToArray(all, cJSON_CreateString("zh"));
+    cJSON_AddItemToArray(all, cJSON_CreateString("en"));
+    return net_reply_cjson(req, 200, o);
+}
+
+static esp_err_t lang_get_handler(httpd_req_t *req) { return lang_reply(req); }
+
+static esp_err_t lang_post_handler(httpd_req_t *req)
+{
+    char *body;
+    if (net_body_read_all(req, 128, &body, NULL) != ESP_OK) return ESP_OK;
+    cJSON *j = cJSON_Parse(body);
+    free(body);
+    const cJSON *l = j ? cJSON_GetObjectItemCaseSensitive(j, "lang") : NULL;
+    esp_err_t err = cJSON_IsString(l) ? ui_lang_set_code(l->valuestring) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(j);
+    if (err == ESP_ERR_INVALID_ARG) return net_reply_error(req, 400, "bad_lang", "lang 要是 zh 或 en");
+    if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return net_reply_error(req, 500, "nvs", esp_err_to_name(err));
+    return lang_reply(req);
+}
+
+// 配网页经 stick_net 设语言（stick_net 不依赖界面组件，由这里接上）
+static const char *net_lang_get(bool *chosen)
+{
+    if (chosen) *chosen = ui_lang_chosen();
+    return ui_lang_code();
+}
+
+static esp_err_t net_lang_set(const char *code)
+{
+    esp_err_t err = ui_lang_set_code(code);
+    return err == ESP_ERR_TIMEOUT ? ESP_OK : err;
+}
+
 static esp_err_t init_nvs(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -157,6 +199,7 @@ esp_err_t core_start(core_mode_t mode)
     ESP_ERROR_CHECK(status_init());
     ota_boot_guard(&ota_cfg);
     if (rescue) rescue_tz_load();
+    ui_lang_load();
 
     ESP_ERROR_CHECK(display_init(DISPLAY_LANDSCAPE));
     ESP_ERROR_CHECK(led_init());
@@ -174,11 +217,14 @@ esp_err_t core_start(core_mode_t mode)
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    const net_config_t net_cfg = {.mode = rescue ? "rescue" : "kernel", .sta_timeout_s = 60};
+    const net_config_t net_cfg = {.mode = rescue ? "rescue" : "kernel", .sta_timeout_s = 60,
+                                   .lang_get = net_lang_get, .lang_set = net_lang_set};
     ESP_ERROR_CHECK(net_start(&net_cfg));
     ESP_ERROR_CHECK(ota_start(&ota_cfg));
     ESP_ERROR_CHECK(log_start_http());
     ESP_ERROR_CHECK(net_route(HTTP_GET, "/v1/snap", NET_AUTH_HMAC, snap_handler));
+    ESP_ERROR_CHECK(net_route(HTTP_GET, "/v1/lang", NET_AUTH_HMAC, lang_get_handler));
+    ESP_ERROR_CHECK(net_route(HTTP_POST, "/v1/lang", NET_AUTH_HMAC, lang_post_handler));
     console_register("snap", "截屏（base64）", cmd_snap);
     console_register("panic", "制造一次崩溃（测试用）", cmd_panic);
     ESP_ERROR_CHECK(console_start());
