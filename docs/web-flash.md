@@ -2,7 +2,7 @@
 
 目标：在官网 keyling.dev 上点一下按钮，用浏览器给一块新开发板装好官方固件，不装 ESP-IDF、不装 `stick`。开发者自己编译固件的路线不变，仍按 `docs/getting-started.md`。
 
-状态：2026-12-01 第一版以**测试版**上线（当时用 ESP Web Tools，界面只有英文）；同日换成自己写的安装程序（esptool-js，中英双语，第 1 节）。已做：`stick release`（发布包）、官网安装页 keyling.dev/install 与 /en/install、0.1.0 发布包：最早是内核 0edc3cc7、恢复固件 117d257b（`/firmware/0.1.0-60165e57/`，下面的实测用的都是它）；12-01 晚换成中英双语的内核 b6ee5a25、恢复固件 0f9f1de4（`/firmware/0.1.0-77248583/`，网页 1.0.0+f44bc785，签名密钥同一把），这组还没经网页刷机验过。**第 4 节真机验证**：自写安装程序 12-01 在真机上验过全新安装与只更新固件（第 1–3、5 项与配对），剩跑示例宏与经 Wi-Fi 更新，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
+状态：2026-12-01 第一版以**测试版**上线（当时用 ESP Web Tools，界面只有英文）；同日换成自己写的安装程序（esptool-js，中英双语，第 1 节）。已做：`stick release`（发布包）、官网安装页 keyling.dev/install 与 /en/install、0.1.0 发布包：最早是内核 0edc3cc7、恢复固件 117d257b（`/firmware/0.1.0-60165e57/`，下面的实测用的都是它）；12-01 晚换成中英双语的内核 b6ee5a25、恢复固件 0f9f1de4（`/firmware/0.1.0-77248583/`，网页 1.0.0+f44bc785，签名密钥同一把），12-01 晚经线上安装页全新安装验过（第 4 节）。**第 4 节真机验证**：自写安装程序 12-01 在真机上验过全新安装与只更新固件（第 1–3、5 项与配对），剩跑示例宏与经 Wi-Fi 更新，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
 
 ## 1. 方案
 
@@ -73,6 +73,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 - 未测：第 4 项的跑示例宏（会往电脑上按键）、第 6 项经 Wi-Fi `stick deploy` 更新与回滚。
 
 **12-01 晚换成双语构建**（`stick release --kernel b6ee5a25 --rescue 0f9f1de4`，未加 `--verified`）：两个构建都经 Wi-Fi `stick deploy` 跑在真机上、`selftest --quick` 通过，但这份发布包本身还没经网页刷机，上面的清单要对它再走一遍（至少第 1–3、5 项），过了再 `--verified`。线上 6 个镜像的哈希与本地一致；旧的 `0.1.0-60165e57/` 留在服务器上。
+
+**12-01 晚实测（keyling.dev 线上安装页，双语发布包 0.1.0-77248583，全新安装）**：刷完开机直接进配网；手机配网时配网页的中文 / English 切换带着屏幕一起换（设备语言随之存成 English）。配网后运行 kernel_a（valid）、kernel_b 空，开机过 60 秒不回滚，开机原因 poweron；构建号内核 b6ee5a25、恢复固件 0f9f1de4。`stick pair --wifi` 单击 BOOT 配对成功。日志「存储区已挂载」「字库已载入 4 档」；`/fonts/cjk.ttf`、应用 clock / hello / macro、示例宏「画图测试」（是当前宏，宏播放器没自动启动：开机自启记在 NVS，擦除后要重新打开）、设备网页 1.0.0+f44bc785、`llms.txt` 与 wheel 都在；TF 卡原有内容不受影响。时区回到默认 Asia/Shanghai，`stick tz` 同步。第 6 项：经 Wi-Fi `stick deploy` 上 kernel_b 并确认（23 秒），`stick rollback` 回到 kernel_a（valid），通过。屏幕中英切换截屏正常。至此第 1–3、5、6 项与配对都通过；未测：跑示例宏（会往电脑上按键）、只更新固件时「原来在 kernel_b」的情况。
 
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
