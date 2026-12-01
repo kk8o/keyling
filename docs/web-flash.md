@@ -2,11 +2,16 @@
 
 目标：在官网 keyling.dev 上点一下按钮，用浏览器给一块新开发板装好官方固件，不装 ESP-IDF、不装 `stick`。开发者自己编译固件的路线不变，仍按 `docs/getting-started.md`。
 
-状态：2026-12-01 第一版以**测试版**上线。已做：`stick release`（发布包）、官网安装页 keyling.dev/install、0.1.0 发布包（内核 0edc3cc7、恢复固件 117d257b）。**未做：第 4 节的真机验证**，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
+状态：2026-12-01 第一版以**测试版**上线（当时用 ESP Web Tools，界面只有英文）；同日换成自己写的安装程序（esptool-js，中英双语，第 1 节）。已做：`stick release`（发布包）、官网安装页 keyling.dev/install 与 /en/install、0.1.0 发布包（内核 0edc3cc7、恢复固件 117d257b）。**未做：第 4 节的真机验证**，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
 
 ## 1. 方案
 
-用 [ESP Web Tools](https://esphome.github.io/esp-web-tools)（ESPHome、WLED、Tasmota 的网页安装器都用它）：浏览器经 Web Serial 连芯片的下载模式，esptool-js 烧写。页面上一个 `<esp-web-install-button manifest="...">`，配一份 manifest 描述芯片与各块镜像的偏移。支持 ESP32-S3 的原生 USB；可选「擦除后全新安装」；可选 Improv Wi-Fi（刷完在网页里配网）。
+自己写安装程序（`site/src/scripts/flasher.ts`），底层用乐鑫的 [esptool-js](https://github.com/espressif/esptool-js)（0.7.1，npm 包，官网构建时打包，按需加载）：浏览器经 Web Serial 连芯片的下载模式，写入各块镜像。不用 ESP Web Tools：它的界面只有英文、写死在库里，擦不擦由 manifest 的开关间接决定，还带着用不上的 Improv 配网。自己写的好处：
+
+- 文字跟官网走中英双语（文字表 `site/src/i18n/<语言>/flasher.ts`）。
+- 流程按键灵来：选串口（只列乐鑫的 USB 设备，VID 0x303A）→ 连下载模式、认芯片与 Flash 大小，同时下载固件并按 `release.json` 核对每个文件的大小与 SHA-256 → 显示芯片、Flash、版本、安装方式，**人确认后才动 Flash** → 全新安装先擦整片 → 逐块写入，每块写完让芯片算 Flash 上那段的 MD5 与本地比对 → 复位 → 提示拔下重插。
+- 出错时按阶段说清楚：连不上（没进下载模式）、串口被占用、芯片不对、Flash 太小、下载或校验失败（设备没动）、写入中断（重新进下载模式再装，不会变砖）；附可复制的详细日志。
+- 写入期间屏幕常亮（Wake Lock）、离开页面要确认、对话框不能用 Esc 关。
 
 Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keyling.dev 天然满足。
 
@@ -23,14 +28,14 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 页面给两个选项：**全新安装**（擦除整片 Flash，烧以上全部）与**只更新固件**（不擦除，烧引导程序、分区表、otadata、两个固件；保留 NVS 里的 Wi-Fi 与配对密钥、存储区里的应用）。只更新固件也要烧 otadata：设备原来可能跑在 kernel_b，不改 otadata 新内核不会被选中。
 
-两个选项各一份 manifest，擦不擦由 ESP Web Tools 的 `new_install_prompt_erase` 决定（10.5.2 实测，固件不带 Improv 时）：
+两个选项的差别由安装程序自己决定，读的是 `release.json` 的文件表：
 
-| manifest | `new_install_prompt_erase` | 对话框 |
+| 选项 | 擦除 | 写入 |
 |---|---|---|
-| `manifest-full.json` | 不带 | 不询问，总是先擦除整片 |
-| `manifest-update.json` | `true` | 出现 Erase device 复选框，默认不勾，不勾就不擦 |
+| 全新安装 | 先擦整片 Flash | `release.json` 里的全部文件 |
+| 只更新固件 | 不擦 | 除 `storage.bin` 以外的文件 |
 
-库里没有「不询问也不擦除」的组合，所以「只更新固件」要用户别勾那个框；安装页读到的更新 manifest 不带这一项时会停用「只更新固件」按钮。
+`stick release` 仍照旧生成两份 ESP Web Tools 格式的 manifest（`manifest-full.json`、`manifest-update.json`），给想用 ESP Web Tools 或别的工具的人；官网安装页不用它们。
 
 存储区镜像的内容（`stick release` 生成）：完整字库 `/fonts/cjk.ttf`、设备网页 `/www/`（要先 `stick www build`）、仓库 `apps/` 下的应用、`examples/macros/` 的示例宏。自启动应用存在 NVS 里，全新安装后没有自启动应用，要在设备网页上设。镜像用 littlefs-python 生成（版本与 esp_littlefs 组件的 `image-building-requirements.txt` 一致，块 4096、文件名上限 64、文件名按 UTF-8），只含用到的块，不补到分区大小。
 
@@ -38,7 +43,7 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 1. 用 Chrome / Edge 打开 keyling.dev/install。
 2. **按住 BOOT 插上 USB**，进芯片的下载模式。内核把 USB 设成 HID，平时没有串口，只能这样进。页面配一张图示。
-3. 点「全新安装」或「只更新固件」，在弹窗里选串口，按对话框确认，等一两分钟。
+3. 点「全新安装」或「只更新固件」，在浏览器弹窗里选串口；对话框显示芯片、Flash、版本后点「开始安装」，等一两分钟。
 4. 刷完**拔下重新插上**（这次不按 BOOT）：按住 BOOT 进的下载模式不会自己退出。
 5. 设备开机后打开配网热点，手机配网（`docs/getting-started.md` 第 5 步）。只更新固件的设备沿用原来的网络，跳过这一步。
 6. 浏览器打开设备网页，单击 BOOT 完成配对；或把首页「接入 Agent」卡片里的那段话复制给 Agent。
@@ -57,7 +62,7 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 2. 配网后 `/v1/info` 正常，`ota` 里运行槽是 kernel_a、状态 valid。
 3. 存储区镜像挂得上（日志没有「存储区挂不上，格式化」），设备网页、完整字库、应用、示例宏都在。
 4. 按 BOOT 配对、跑示例宏。
-5. 只更新固件：不勾 Erase device，刷完 Wi-Fi、配对、应用还在；原来跑在 kernel_b 的设备刷完进 kernel_a。
+5. 只更新固件：刷完 Wi-Fi、配对、应用还在；原来跑在 kernel_b 的设备刷完进 kernel_a。
 6. 之后经 Wi-Fi 的 `stick deploy` 照常能更新、能回滚。
 
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
@@ -88,8 +93,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 - manifest 与各块镜像放在 keyling.dev 同源，避开跨域问题：`/firmware/<版本>-<内容哈希前 8 位>/` 放镜像、两份 manifest 与 `release.json`，内容变了目录名就变，服务器长缓存。
 - 体积：引导程序、分区表、两个固件合计约 3.5 MB；存储区镜像 8.3 MB，但大部分是空白，esptool 传输时压缩。
-- `/firmware/latest/` 只放两份 manifest 与 `release.json` 的副本，镜像路径指回版本目录，不缓存；发版只换这三个小文件。ESP Web Tools 的 manifest 没有校验和字段，各文件的大小与 SHA-256、两个构建号、签名密钥摘要写在 `release.json`（安装页读它显示版本）。
-- 刷机库 ESP Web Tools 自托管在 `/vendor/esp-web-tools-<版本>/`，整站没有第三方请求。
+- `/firmware/latest/` 只放两份 manifest 与 `release.json` 的副本，镜像路径指回版本目录，不缓存；发版只换这三个小文件。`release.json` 写各文件的偏移、大小与 SHA-256、两个构建号、签名密钥摘要；安装页按它下载、核对、写入，并显示版本。
+- esptool-js 在官网构建时打进 `/_astro/`（文件名带内容哈希，长缓存），整站没有第三方请求。
 - 部署见 `deploy/README.md`。
 
 ## 8. 可选：Improv Wi-Fi
@@ -100,6 +105,6 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 1. **`stick release`**（已做）：从 `out/builds/` 的归档里取两个固件（默认最近一次，可指定构建号；`--build` 先构建），核对同一把密钥签名、同一份分区表；产出引导程序、分区表、otadata、两个固件、存储区镜像（`--no-storage` 不带）、两份 manifest 与 `release.json`；放进 `out/release/firmware/`，官网构建时拷进站点。
 2. **真机验证**（第 4 节）：网页刷一块板，确认直接进内核、不回滚、能配网、能配对。
-3. **安装页**（已做，`site/src/pages/install.html`）：安装按钮、进下载模式的图示、浏览器检测、「全新安装」与「只更新固件」两个选项、刷完之后的下一步。
+3. **安装页与安装程序**（已做，`site/src/components/pages/Install.astro`、`site/src/scripts/flasher.ts`）：安装按钮、进下载模式的图示、浏览器检测、「全新安装」与「只更新固件」两个选项、确认与进度对话框、刷完之后的下一步；中英双语。
 4. **验签失败的报错**（第 5 节）与文档说明：官方固件和自编固件的区别、怎么互相切换。
 5. 可选：Improv Serial（第 8 节）。

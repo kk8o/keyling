@@ -1,0 +1,77 @@
+// 在线安装对话框（src/scripts/flasher.ts）的文字。整张表以 JSON 写进安装页，脚本按当前语言取。
+// {名字} 是占位；带 <b>、<a> 的句子按 HTML 输出（只放这里写死的标签，不拼外部内容）。
+export default {
+  close: '关闭',
+  title: {
+    connect: '连接设备',
+    confirm: '确认安装',
+    run: '正在安装',
+    done: '安装完成',
+    error: '安装没有完成',
+  },
+  steps: {
+    connect: '连接设备',
+    download: '下载并校验固件',
+    erase: '擦除整片 Flash',
+    write: '写入并校验',
+    reset: '重启设备',
+  },
+  mode: {
+    full: '全新安装',
+    update: '只更新固件',
+  },
+  info: {
+    chip: '芯片',
+    flash: 'Flash',
+    version: '固件版本',
+    mode: '安装方式',
+  },
+  confirm: {
+    full: '<strong>会清空设备上的全部数据</strong>：Wi-Fi、配对、应用与宏。',
+    update: '不擦除：保留 Wi-Fi、配对、应用与数据。',
+    start: '开始安装',
+    cancel: '取消',
+  },
+  run: {
+    keep: '安装期间保持本页在前台，不要拔下设备。',
+    erasing: '正在擦除，约需半分钟',
+    writing: '正在写入{part}（{i}/{n}）',
+    resetting: '正在重启',
+  },
+  parts: {
+    bootloader: '引导程序',
+    partitions: '分区表',
+    otadata: '启动选择',
+    rescue: '恢复固件',
+    kernel: '内核',
+    storage: '存储区',
+    other: '{name}',
+  },
+  done: {
+    lead: '固件已写入，逐块校验通过。',
+    replug: '<b>拔下设备，重新插上</b>，这次不按 BOOT。',
+    full: '屏幕亮起后显示配网热点，照<a href="#step-4">配网</a>一步连上 Wi-Fi。',
+    update: '设备沿用原来的 Wi-Fi 与配对，开机后就能用。',
+    ok: '完成',
+  },
+  error: {
+    connect: '连不上设备的下载模式。拔下设备，<b>按住 BOOT 键再插上</b>，然后重试。',
+    busy: '串口被占用。关掉正在使用它的程序或网页（如串口监视器、另一个安装页），然后重试。',
+    chip: '检测到的芯片是 {chip}，不是 ESP32-S3。键灵只支持微雪 ESP32-S3-LCD-1.47。',
+    flashSize: '这块板的 Flash 是 {have}，固件需要 {need}。请确认开发板型号。',
+    release: '读不到固件发布信息，设备没有改动。稍后刷新页面重试。',
+    download: '下载固件失败，设备没有改动。检查网络后刷新页面重试。',
+    hash: '固件文件 {file} 校验不符，设备没有改动。刷新页面重试。',
+    write: '写入没有完成，设备上的固件不完整。设备不会变砖：下载模式在芯片 ROM 里。<b>按住 BOOT 重新插上</b>，再装一次。',
+    load: '安装程序加载失败。刷新页面重试。',
+    unknown: '出现意外错误。可以重试；反复出现时请附上下面的日志反馈。',
+    retry: '重试',
+  },
+  log: {
+    show: '详细日志',
+    copy: '复制日志',
+    copied: '已复制',
+    copyFailed: '复制失败，请手动选中',
+  },
+  leave: '正在安装，离开本页会中断写入。',
+};

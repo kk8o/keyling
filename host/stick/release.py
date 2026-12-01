@@ -1,5 +1,5 @@
 """发布包（docs/web-flash.md）：把归档的恢复固件与内核，连同引导程序、分区表、otadata、存储区镜像，
-打成浏览器可刷的一组文件与 ESP Web Tools 的 manifest，给官网的在线安装页用。只在仓库里用，不碰设备。
+打成浏览器可刷的一组文件：release.json（官网在线安装页按它下载、核对、写入）与兼容 ESP Web Tools 的 manifest。只在仓库里用，不碰设备。
 
 产物（默认 out/release/firmware/，不进 git；官网构建时拷进站点的 /firmware/）：
   <版本>-<内容哈希前 8 位>/   bootloader.bin partition-table.bin otadata.bin rescue.bin kernel.bin [storage.bin]

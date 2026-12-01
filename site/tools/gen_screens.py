@@ -1,4 +1,4 @@
-"""官网用的设备界面图：生成到 site/src/assets/img/screens/（进 git；out/ 不进 git，所以成品要提交）。
+"""官网用的设备界面图：生成到 site/public/assets/img/screens/（进 git；out/ 不进 git，所以成品要提交）。
 
 三类来源：
 1. 界面样张：tools/ui_mockup.py --crystal 按 320×172 真实像素画的各页（设计令牌与固件同值）。
@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "site" / "src" / "assets" / "img" / "screens"
+OUT = ROOT / "site" / "public" / "assets" / "img" / "screens"
 SCALE = 2
 BAR = 24   # 状态栏高度
 

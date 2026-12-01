@@ -1,0 +1,6 @@
+---
+import DocPage from '../../components/DocPage.astro';
+import { docPaths } from '../../lib/docs';
+export const getStaticPaths = () => docPaths('zh');
+---
+<DocPage locale="zh" slug={Astro.props.slug} />

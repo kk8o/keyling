@@ -12,7 +12,7 @@ SITE_ROOT=/var/www/keyling.dev
 CONF=/etc/nginx/sites-available/keyling.dev
 cd "$(dirname "$0")/.."
 
-node site/build.mjs
+(cd site && npm ci --no-audit --no-fund && npm run build)
 test -f site/dist/index.html || { echo "site/dist/index.html 不在，构建没成功"; exit 1; }
 if [ ! -f site/dist/firmware/latest/release.json ]; then
   echo "注意：site/dist/firmware/ 里没有发布包（先 stick release），在线安装页会没有固件可刷"
@@ -28,6 +28,6 @@ if [ "$WITH_NGINX" = "--nginx" ]; then
 fi
 
 echo "验收"
-for u in / /install /docs/ /firmware/latest/release.json; do
+for u in / /install /docs/ /en/ /en/install /en/docs/ /firmware/latest/release.json; do
   printf '  %-34s %s\n' "$u" "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://keyling.dev$u")"
 done

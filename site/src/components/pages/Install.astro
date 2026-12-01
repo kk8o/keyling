@@ -1,0 +1,224 @@
+---
+// 在线安装页：安装条件、五步流程、两个安装按钮（对话框与写入在 src/scripts/flasher.ts）、签名与恢复。
+import Base from '../../layouts/Base.astro';
+import '../../styles/install.css';
+import { href, t, fmt, type Locale } from '../../i18n';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const D = t(locale);
+const T = D.install;
+const S = T.steps;
+const H = (p: string) => href(locale, p);
+const url = 'https://keyling.dev' + H('/install');
+const flasherJson = JSON.stringify(D.flasher);
+const pageJson = JSON.stringify(T.version);
+const arrow = '<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg>';
+const icoNote = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.6l8 14H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="14.4" r="1" fill="currentColor"/></svg>';
+const icoWarn = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6.6 2.5h6.8l4.1 4.1v6.8l-4.1 4.1H6.6l-4.1-4.1V6.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 6v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="13.8" r="1" fill="currentColor"/></svg>';
+---
+<Base locale={locale} path="/install" title={T.title} description={T.description} nav="install" bodyClass="page-install">
+<Fragment slot="head">
+<script type="application/json" id="flasher-i18n" set:html={flasherJson} />
+<script type="application/json" id="install-i18n" set:html={pageJson} />
+</Fragment>
+<div class="wrap">
+
+  <header class="ihero">
+    <p class="eyebrow">{T.eyebrow}</p>
+    <h1>{T.h1}</h1>
+    <p class="lead">{T.lead}</p>
+    <p class="ver" id="ver" hidden></p>
+    <div class="callout callout-note" id="beta" role="note">
+      <Fragment set:html={icoNote} />
+      <div class="callout-body"><p><strong class="callout-label">{T.beta.label}</strong><Fragment set:html={T.beta.text} /></p></div>
+    </div>
+    <div class="callout callout-warn" id="nosup" role="note" hidden>
+      <Fragment set:html={icoWarn} />
+      <div class="callout-body"><p set:html={T.nosup} /></div>
+    </div>
+    <div class="callout callout-warn" id="nosec" role="note" hidden>
+      <Fragment set:html={icoWarn} />
+      <div class="callout-body"><p set:html={fmt(T.nosec, { url })} /></div>
+    </div>
+    <ol class="track" aria-label={T.track.label}>
+      <li><a href="#step-1">{T.track.s1}</a></li>
+      <li><a href="#step-2">{T.track.s2}</a></li>
+      <li><a href="#step-3">{T.track.s3}</a></li>
+      <li><a href="#step-4">{T.track.s4}</a></li>
+      <li><a href="#step-5">{T.track.s5}</a></li>
+    </ol>
+  </header>
+
+  <div class="ilayout">
+  <aside class="iaside" id="need" aria-labelledby="need-h">
+    <h2 id="need-h">{T.need.title}</h2>
+    <ul class="need">
+      <li>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="5" height="6" rx="1"/><rect x="7" y="6" width="15" height="12" rx="3"/><rect x="10" y="9" width="9" height="6" rx="1.2"/></svg>
+        <div><b>{T.need.board}</b><span>{T.need.boardText}</span></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V6M12 6l-2.5 3M12 6l2.5 3M7 11v2.5l5 3M17 9.5V13l-5 2.5"/><circle cx="12" cy="21" r="1" fill="currentColor"/><rect x="5.7" y="8.4" width="2.6" height="2.6"/><circle cx="17" cy="8.2" r="1.3"/></svg>
+        <div><b>{T.need.port}</b><span>{T.need.portText}</span></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M2.5 9h19M6 6.5h.01M9 6.5h.01"/></svg>
+        <div><b>{T.need.browser}</b><span>{T.need.browserText}</span></div>
+      </li>
+    </ul>
+    <h2 class="aside-h">{T.need.docs}</h2>
+    <div class="help">
+      <a class="more" href={H('/docs/quick-start')}>{T.links.quickStart}<Fragment set:html={arrow} /></a>
+      <a class="more" href={H('/docs/update-recovery')}>{T.links.updateRecovery}<Fragment set:html={arrow} /></a>
+      <a class="more" href={H('/docs/wifi')}>{T.links.wifi}<Fragment set:html={arrow} /></a>
+    </div>
+  </aside>
+
+  <div class="imain">
+  <section class="isec" id="steps" aria-labelledby="steps-h">
+    <h2 id="steps-h">{S.title}</h2>
+    <p class="sub">{S.sub}</p>
+    <ol class="isteps">
+      <li class="istep" id="step-1">
+        <div class="ibox split">
+          <div>
+            <h3>{S.s1.title}</h3>
+            <p set:html={S.s1.p1} />
+            <p>{S.s1.p2}</p>
+            <p>{S.s1.p3}</p>
+          </div>
+          <figure class="fig">
+            <svg viewBox="0 0 264 232" role="img" aria-label={S.s1.figLabel}>
+              <rect x="83" y="10" width="54" height="56" rx="3" fill="var(--surface-2)" stroke="var(--text-2)" stroke-width="1.5"/>
+              <rect x="95" y="24" width="10" height="10" rx="1" fill="var(--bg-2)" stroke="var(--text-2)"/>
+              <rect x="115" y="24" width="10" height="10" rx="1" fill="var(--bg-2)" stroke="var(--text-2)"/>
+              <rect x="66" y="58" width="88" height="166" rx="10" fill="var(--surface)" stroke="var(--text-2)" stroke-width="1.5"/>
+              <rect x="75" y="88" width="70" height="126" rx="9" fill="var(--surface-2)" stroke="var(--text-3)"/>
+              <text x="110" y="156" text-anchor="middle" font-size="13" fill="var(--text-2)">{S.s1.figScreen}</text>
+              <circle cx="158" cy="76" r="14" fill="var(--accent)" opacity=".18"/>
+              <circle cx="158" cy="76" r="14" fill="none" stroke="var(--accent)" stroke-opacity=".55"/>
+              <rect x="154" y="68" width="8" height="16" rx="2.5" fill="var(--accent)"/>
+              <path d="M172 76H190" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round"/>
+              <text x="195" y="74" font-size="14" font-weight="600" fill="var(--text)">{S.s1.figBoot}</text>
+              <text x="195" y="93" font-size="13" fill="var(--text-2)">{S.s1.figHold}</text>
+              <path d="M83 38H64" stroke="var(--text-3)" stroke-linecap="round"/>
+              <text x="60" y="42.5" text-anchor="end" font-size="13" fill="var(--text-2)">{S.s1.figUsb}</text>
+            </svg>
+            <figcaption>{S.s1.figCaption}</figcaption>
+          </figure>
+        </div>
+      </li>
+
+      <li class="istep key" id="step-2">
+        <div class="ibox">
+          <h3>{S.s2.title}</h3>
+          <div class="modes">
+            <div class="mode">
+              <h4>{S.s2.fullTitle}<span class="chip accent">{S.s2.fullChip}</span></h4>
+              <p>{S.s2.fullText}</p>
+              <div class="act">
+                <button class="btn primary" type="button" data-flash="full" disabled>{S.s2.fullTitle}</button>
+                <span class="na alt">{S.s2.unavailable}</span>
+              </div>
+            </div>
+            <div class="mode">
+              <h4>{S.s2.updateTitle}</h4>
+              <p>{S.s2.updateText}</p>
+              <div class="act">
+                <button class="btn" type="button" data-flash="update" disabled>{S.s2.updateTitle}</button>
+                <span class="na alt">{S.s2.unavailable}</span>
+              </div>
+            </div>
+          </div>
+          <p set:html={S.s2.p1} />
+          <p>{S.s2.p2}</p>
+          <p>{S.s2.p3}</p>
+        </div>
+      </li>
+
+      <li class="istep" id="step-3">
+        <div class="ibox">
+          <h3>{S.s3.title}</h3>
+          <p set:html={S.s3.p1} />
+        </div>
+      </li>
+
+      <li class="istep" id="step-4">
+        <div class="ibox">
+          <h3>{S.s4.title}</h3>
+          <p set:html={S.s4.p1} />
+          <p>{S.s4.p2}</p>
+          <p>{S.s4.p3}</p>
+        </div>
+      </li>
+
+      <li class="istep" id="step-5">
+        <div class="ibox">
+          <h3>{S.s5.title}</h3>
+          <p set:html={S.s5.p1} />
+          <p set:html={S.s5.p2} />
+        </div>
+      </li>
+    </ol>
+    <p class="fine">{S.fine}</p>
+  </section>
+
+  <section class="isec" id="more" aria-labelledby="more-h">
+    <h2 id="more-h">{T.more.title}</h2>
+    <p class="sub">{T.more.sub}</p>
+    <div class="after">
+      <div class="card" id="sign">
+        <h3>{T.more.signTitle}</h3>
+        <p>{T.more.sign1}</p>
+        <p set:html={T.more.sign2} />
+      </div>
+      <div class="card" id="recover">
+        <h3>{T.more.recoverTitle}</h3>
+        <p>{T.more.recover1}</p>
+        <p>{T.more.recover2}</p>
+      </div>
+    </div>
+    <div class="help-row">
+      <a class="more" href={H('/docs/quick-start')}>{T.links.quickStart}<Fragment set:html={arrow} /></a>
+      <a class="more" href={H('/docs/update-recovery')}>{T.links.updateRecovery}<Fragment set:html={arrow} /></a>
+    </div>
+  </section>
+  </div>
+  </div>
+
+</div>
+</Base>
+
+<script>
+  // 浏览器检测与版本信息。安装按钮由 flasher.ts 在能用时启用。
+  const d = document, root = d.documentElement;
+  const $ = (id: string) => d.getElementById(id)!;
+  if (!window.isSecureContext) { $('nosec').hidden = false; root.classList.add('no-serial'); }
+  else if (!('serial' in navigator)) { $('nosup').hidden = false; root.classList.add('no-serial'); }
+
+  const L = JSON.parse($('install-i18n').textContent || '{}') as { current: string; kernel: string; rescue: string };
+  const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : '');
+  fetch('/firmware/latest/release.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((j: any) => {
+      if (!j || typeof j !== 'object') return;
+      if (j.verified === true) $('beta').hidden = true;
+      const version = str(j.version, 32);
+      if (!version) return;
+      const parts: [string, string][] = [['', version + (str(j.channel, 16) ? ' ' + j.channel : '')]];
+      if (str(j.released, 16)) parts.push(['', j.released]);
+      if (j.kernel && str(j.kernel.build, 64)) parts.push([L.kernel + ' ', j.kernel.build.slice(0, 8)]);
+      if (j.rescue && str(j.rescue.build, 64)) parts.push([L.rescue + ' ', j.rescue.build.slice(0, 8)]);
+      const el = $('ver');
+      el.textContent = L.current + ' ';
+      parts.forEach((p, i) => {
+        if (i) el.append(' · ');
+        if (p[0]) el.append(p[0]);
+        const s = d.createElement('span'); s.textContent = p[1]; el.append(s);
+      });
+      el.hidden = false;
+    });
+</script>
+<script src="../../scripts/flasher.ts"></script>

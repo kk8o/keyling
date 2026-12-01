@@ -100,7 +100,7 @@ def stick_release(kernel: Annotated[Optional[str], Field(description="归档里�
                   out: Annotated[Optional[str], Field(description="输出目录，默认 out/release/firmware")] = None
                   ) -> CallToolResult:
     """打发布包（docs/web-flash.md）：把归档的恢复固件与内核连同引导程序、分区表、otadata、存储区镜像，
-    打成浏览器可刷的一组文件与 ESP Web Tools 的 manifest，给官网在线安装页用。只在本机生成文件，不碰设备、不上传。
+    打成浏览器可刷的一组文件（release.json 给官网在线安装页，另附兼容 ESP Web Tools 的 manifest）。只在本机生成文件，不碰设备、不上传。
     要求两个固件是同一把密钥签的；发出去的固件只接受这把密钥签的 Wi-Fi 更新，所以只用官方密钥打包。
     存储区镜像要先 stick_www_build，并且 out/fonts/cjk.ttf 在。"""
     from . import release

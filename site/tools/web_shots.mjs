@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 给官网截设备网页的图：起假设备（site/tools/shots_fake.py，身份是占位值）与本地网页服务（web/tools/dev.mjs），
-// 用无头 Edge / Chrome 经 DevTools 协议按桌面显示器的尺寸（1440×900）逐页截图，存到 site/src/assets/img/web/。
+// 用无头 Edge / Chrome 经 DevTools 协议按桌面显示器的尺寸（1440×900）逐页截图，存到 site/public/assets/img/web/。
 // 只用 Node 内置模块（Node 22 起自带 WebSocket）。浏览器用临时的用户目录，不碰你自己的浏览器资料。
 //
 // 用法（仓库根目录，先 `stick www build`）：node site/tools/web_shots.mjs
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const OUT = path.join(REPO, 'site', 'src', 'assets', 'img', 'web');
+const OUT = path.join(REPO, 'site', 'public', 'assets', 'img', 'web');
 const KEY = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';   // 只给本机的假设备用
 const FAKE_PORT = 8790, WEB_PORT = 8780, CDP_PORT = 9377;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;

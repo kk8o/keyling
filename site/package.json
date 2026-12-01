@@ -2,16 +2,20 @@
   "name": "keyling-site",
   "version": "1.0.0",
   "private": true,
-  "description": "键灵 Keyling 官网 keyling.dev 的静态站构建",
+  "description": "键灵 Keyling 官网 keyling.dev（Astro 静态站，中英双语）",
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "serve": "node build.mjs --serve"
+    "dev": "node tools/astro.mjs dev",
+    "build": "node tools/astro.mjs build",
+    "preview": "node tools/astro.mjs preview",
+    "astro": "node tools/astro.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "astro": "7.4.13",
+    "esptool-js": "0.7.1",
     "marked": "18.2.1"
   }
 }

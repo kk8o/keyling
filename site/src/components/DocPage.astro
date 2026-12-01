@@ -1,0 +1,81 @@
+---
+// 文档页：左边文档导航，中间正文与本页目录，底部上一篇 / 下一篇。
+import Base from '../layouts/Base.astro';
+import { GROUPS } from '../content.config';
+import { href, t, type Locale } from '../i18n';
+import { docsFor } from '../lib/docs';
+import { calloutIcon } from '../lib/markdown.mjs';
+
+interface Props { locale: Locale; slug: string }
+const { locale, slug } = Astro.props;
+const T = t(locale);
+const docs = await docsFor(locale);
+const doc = docs.find((d) => d.slug === slug)!;
+const i = docs.indexOf(doc);
+const prev = docs[i - 1], next = docs[i + 1];
+const isIndex = slug === 'index';
+const REPO_URL = 'https://github.com/kk8o/keyling';
+const groups = GROUPS.map((g) => ({ g, items: docs.filter((d) => d.group === g && d.slug !== 'index') })).filter((x) => x.items.length);
+const toc = isIndex ? [...doc.toc, { depth: 2, id: 'all-docs', text: T.docs.all }] : doc.toc;
+// 本页目录：二级标题一项，三级标题挂在上一个二级标题下面
+const tree: { id: string; text: string; kids: { id: string; text: string }[] }[] = [];
+for (const h of toc) {
+  if (h.depth === 2 || !tree.length) tree.push({ id: h.id, text: h.text, kids: [] });
+  else tree.at(-1)!.kids.push({ id: h.id, text: h.text });
+}
+const untranslated = doc.contentLocale !== locale;
+---
+<Base locale={locale} path={doc.path} title={isIndex ? T.docs.title : doc.title} description={doc.summary} nav="docs" bodyClass="page-doc" ogType="article">
+<div class="wrap docs">
+<div class="docs-side">
+<button type="button" class="docs-menu-btn" popovertarget="docs-nav" aria-controls="docs-nav"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>{T.docs.menu}</span><span class="docs-menu-cur">{isIndex ? T.docs.home : doc.title}</span></button>
+<nav id="docs-nav" class="docs-nav" popover="auto" aria-label={T.docs.navLabel}>
+  <ul class="docs-nav-top"><li><a href={href(locale, '/docs/')} aria-current={isIndex ? 'page' : undefined}>{T.docs.home}</a></li></ul>
+  {groups.map(({ g, items }) => (
+    <>
+      <p class="docs-nav-group" id={`docs-nav-g${GROUPS.indexOf(g)}`}>{T.docs.groups[g]}</p>
+      <ul aria-labelledby={`docs-nav-g${GROUPS.indexOf(g)}`}>
+        {items.map((d) => <li><a href={d.url} aria-current={d === doc ? 'page' : undefined}>{d.title}</a></li>)}
+      </ul>
+    </>
+  ))}
+</nav>
+</div>
+<article class="doc" lang={untranslated ? 'zh-CN' : undefined}>
+<header class="doc-head">
+<p class="crumb"><a href={href(locale, '/docs/')}>{T.docs.title}</a>{!isIndex && <><span aria-hidden="true">/</span>{T.docs.groups[doc.group]}</>}</p>
+<h1>{isIndex ? T.docs.heading : doc.title}</h1>
+{doc.summary && <p class="lead">{doc.summary}</p>}
+</header>
+{untranslated && (
+  <div class="callout callout-note" role="note" lang={locale}><Fragment set:html={calloutIcon('note')} /><div class="callout-body"><p>{T.docs.untranslated}</p></div></div>
+)}
+{tree.length >= 2 && (
+  <nav class="toc" aria-labelledby="toc-title"><button type="button" class="toc-toggle" aria-expanded="false" aria-controls="toc-list"><span id="toc-title">{T.docs.toc}</span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <ol id="toc-list">
+      {tree.map((h) => <li><a href={`#${h.id}`}>{h.text}</a>{h.kids.length > 0 && <ol>{h.kids.map((k) => <li><a href={`#${k.id}`}>{k.text}</a></li>)}</ol>}</li>)}
+    </ol>
+  </nav>
+)}
+<div class="prose">
+<Fragment set:html={doc.html} />
+{isIndex && (
+  <>
+    <h2 id="all-docs" tabindex="-1">{T.docs.all}<a class="anchor" href="#all-docs" aria-label={T.docs.all}>#</a></h2>
+    {groups.map(({ g, items }) => (
+      <>
+        <h3 class="doc-group">{T.docs.groups[g]}</h3>
+        <ul class="doc-list">{items.map((d) => <li><a href={d.url}><strong>{d.title}</strong><span>{d.summary}</span></a></li>)}</ul>
+      </>
+    ))}
+  </>
+)}
+</div>
+<nav class="pager" aria-label={T.docs.pager}>
+  {prev ? <a class="pager-prev" href={prev.url} rel="prev"><span>{T.docs.prev}</span><strong>{prev.title}</strong></a> : <span></span>}
+  {next ? <a class="pager-next" href={next.url} rel="next"><span>{T.docs.next}</span><strong>{next.title}</strong></a> : <span></span>}
+</nav>
+<p class="doc-foot"><a href={`${REPO_URL}/blob/main/${doc.file}`} rel="noopener">{T.docs.source}</a></p>
+</article>
+</div>
+</Base>

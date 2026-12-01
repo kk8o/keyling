@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "site-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["site/tools/astro.mjs", "dev", "--port", "8793"],
+      "port": 8793
+    },
+    {
+      "name": "site-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["site/tools/astro.mjs", "preview", "--port", "8794"],
+      "port": 8794
+    }
+  ]
+}

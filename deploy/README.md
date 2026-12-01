@@ -1,6 +1,6 @@
 # 部署官网 keyling.dev
 
-官网是纯静态站：源文件在 `site/`，`node site/build.mjs` 构建到 `site/dist/`（不进 git），服务器的网站根目录是它的一份副本。在线安装用的固件包由 `stick release` 生成在 `out/release/firmware/`（不进 git），构建时拷进 `site/dist/firmware/`。
+官网是纯静态站（Astro，中文在根路径、英文在 `/en/`）：源文件在 `site/`，`cd site && npm run build` 构建到 `site/dist/`（不进 git），服务器的网站根目录是它的一份副本。本地预览 `cd site && npm run dev`（http://localhost:8793/）。在线安装用的固件包由 `stick release` 生成在 `out/release/firmware/`（不进 git），构建时拷进 `site/dist/firmware/`。
 
 ## 日常发布
 

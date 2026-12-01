@@ -1,0 +1,504 @@
+---
+// 首页。结构、class、插图与旧的 site/old-pages/index.html 一致；文字全在 src/i18n/<语言>/home.ts。
+import Base from '../../layouts/Base.astro';
+import { href, t, fmt, type Locale } from '../../i18n';
+import { loadRelease, versionLabel } from '../../lib/release.mjs';
+import { codeBlock } from '../../lib/markdown.mjs';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const T = t(locale).home;
+const H = (p: string) => href(locale, p);
+const REPO_URL = 'https://github.com/kk8o/keyling';
+const fw = versionLabel(loadRelease());
+const seq = { n: 0 };
+const manualCode = codeBlock(T.agent.manualCode, 'powershell', T.agent.manualTitle, { locale, seq });
+const callsCode = codeBlock(T.agent.callsCode, 'json', T.agent.callsTitle, { locale, seq });
+
+const WEB_TABS = ['edit', 'macros', 'home', 'api', 'settings', 'guide'] as const;
+const SCREENS = [
+  ['home', 'home'], ['provision', 'provision'], ['pairAgent', 'pair-agent'], ['monitor', 'monitor'],
+  ['stopped', 'stopped'], ['ota', 'ota'], ['rescue', 'rescue'], ['boot', 'boot'],
+] as const;
+const SPEC_ROWS = ['board', 'chip', 'screen', 'usb', 'wireless', 'storage', 'io', 'firmware', 'stack', 'host'] as const;
+const FEATURES = [
+  { k: 'timeline', icon: '<circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/>' },
+  { k: 'verify', icon: '<path d="M1.8 10S4.8 4.5 10 4.5 18.2 10 18.2 10 15.2 15.5 10 15.5 1.8 10 1.8 10Z"/><circle cx="10" cy="10" r="2.4"/>' },
+  { k: 'stop', amber: true, join: true, icon: '<path d="M6.6 2.5h6.8l4.1 4.1v6.8l-4.1 4.1H6.6l-4.1-4.1V6.6z"/><rect x="7.2" y="7.2" width="5.6" height="5.6" rx="1" fill="currentColor" stroke="none"/>' },
+  { k: 'status', amber: true, icon: '<rect x="2" y="4" width="16" height="12" rx="2.5"/><rect x="4.6" y="6.6" width="10.8" height="6.8" rx="1" stroke-dasharray="2 1.6"/>' },
+  { k: 'update', icon: '<path d="M10 2.2l6.3 2.4v4.6c0 4-2.7 7-6.3 8.6-3.6-1.6-6.3-4.6-6.3-8.6V4.6z"/><path d="M7.2 10l2 2 3.6-4"/>' },
+  { k: 'rescue', icon: '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3"/><path d="M4.7 4.7l3.2 3.2M12.1 12.1l3.2 3.2M15.3 4.7l-3.2 3.2M7.9 12.1l-3.2 3.2"/>' },
+  { k: 'sd', icon: '<path d="M5 2.5h7l3.5 3.5v10a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 16V4A1.5 1.5 0 0 1 5 2.5Z"/><path d="M7 5.5v2.5M9.5 5.5v2.5M12 6.2v1.8"/>' },
+  { k: 'web', icon: '<rect x="2" y="3.5" width="16" height="13" rx="2.5"/><path d="M2 7.5h16M5 5.5h.01M7.5 5.5h.01"/>' },
+] as const;
+const START = ['board', 'install', 'setup'] as const;
+const AGENT_TAGS = ['stick_hid_arm', 'stick_hid_send', 'stick_monitor', 'stick_snap'];
+const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
+---
+<Base locale={locale} path="/" title={T.meta.title} description={T.meta.description} bodyClass="page-index" fullTitle>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <div class="hero-chips"><span class="chip accent">{T.hero.chip}</span>{fw && <span class="chip">{fmt(T.hero.fwChip, { version: fw })}</span>}</div>
+      <h1 set:html={T.hero.titleHtml} />
+      <p class="lead">{T.hero.lead}</p>
+      <div class="btn-row">
+        <a class="btn primary lg" href={H('/install')}>{T.hero.install}</a>
+        <a class="btn lg" href={H('/docs/')}>{T.hero.docs}</a>
+        <a class="btn ghost lg" href={REPO_URL} rel="noopener"><svg width="18" height="18" aria-hidden="true"><use href="#i-github"/></svg>{T.hero.github}</a>
+      </div>
+      <p class="need">{T.hero.need}</p>
+    </div>
+
+    <figure class="device">
+      <svg viewBox="0 0 480 284" role="img" aria-labelledby="dev-title dev-desc">
+        <title id="dev-title">{T.device.title}</title>
+        <desc id="dev-desc">{T.device.desc}</desc>
+        <defs>
+          <linearGradient id="plug" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--metal)"/><stop offset="1" stop-color="var(--metal-2)"/></linearGradient>
+          <clipPath id="scr-clip"><rect x="116" y="56" width="320" height="172" rx="10"/></clipPath>
+        </defs>
+        <!-- USB-A 插头 -->
+        <rect x="22" y="84" width="78" height="116" rx="5" fill="url(#plug)" stroke="var(--metal-2)"/>
+        <rect x="42" y="104" width="18" height="18" rx="2" fill="var(--board)" stroke="var(--metal-2)"/>
+        <rect x="42" y="162" width="18" height="18" rx="2" fill="var(--board)" stroke="var(--metal-2)"/>
+        <!-- BOOT 键 -->
+        <rect x="108" y="28" width="28" height="12" rx="3" fill="var(--metal)" stroke="var(--metal-2)"/>
+        <!-- 板身 -->
+        <rect x="92" y="36" width="366" height="212" rx="20" fill="var(--board)" stroke="var(--board-2)" stroke-width="1.5"/>
+        <rect x="108" y="48" width="336" height="188" rx="14" fill="#05070B"/>
+        <!-- 屏幕 320×172：监视页，按真实像素画的界面（site/tools/gen_screens.py） -->
+        <image href="/assets/img/screens/monitor.png" x="116" y="56" width="320" height="172" clip-path="url(#scr-clip)" preserveAspectRatio="none"/>
+      </svg>
+      <figcaption>
+        <ul class="legend">
+          <li><i style="background:#FFB020"></i>{T.device.legendOutput}</li>
+          <li><i style="background:#4CC9FF"></i>{T.device.legendInput}</li>
+          <li><i style="background:#3EE08F"></i>{T.device.legendStatus}</li>
+        </ul>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section band" id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.how.eyebrow}</p>
+      <h2 id="how-h">{T.how.title}</h2>
+      <p>{T.how.sub}</p>
+    </div>
+    <div class="flow">
+      <div class="node">
+        <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="9" width="38" height="30" rx="5"/><path d="M13 19l6 5-6 5M24 29h10"/></svg>
+        <h3>{T.how.host.title}</h3>
+        <p>{T.how.host.text}</p>
+      </div>
+      <div class="link">
+        <svg class="arrow-h" viewBox="0 0 96 16" width="96" height="16" aria-hidden="true"><path d="M2 8h88M84 3l6 5-6 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="arrow-v" viewBox="0 0 16 40" width="16" height="40" aria-hidden="true"><path d="M8 2v34M3 30l5 6 5-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span><b>{T.how.wifi.name}</b><br>{T.how.wifi.text}</span>
+      </div>
+      <div class="node main">
+        <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="17" width="9" height="14" rx="1.5"/><rect x="12" y="12" width="33" height="24" rx="5"/><rect x="17" y="17" width="23" height="14" rx="2.5"/></svg>
+        <h3>{T.how.device.title}</h3>
+        <p>{T.how.device.text}</p>
+      </div>
+      <div class="link">
+        <svg class="arrow-h" viewBox="0 0 96 16" width="96" height="16" aria-hidden="true"><path d="M2 8h88M84 3l6 5-6 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="arrow-v" viewBox="0 0 16 40" width="16" height="40" aria-hidden="true"><path d="M8 2v34M3 30l5 6 5-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span><b>{T.how.usb.name}</b><br>{T.how.usb.text}</span>
+      </div>
+      <div class="node">
+        <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="22" rx="3"/><path d="M3 37h42l-3-6H6z"/></svg>
+        <h3>{T.how.pc.title}</h3>
+        <p>{T.how.pc.text}</p>
+      </div>
+    </div>
+    <ul class="how-points">
+      {T.how.points.map((p) => <li>{p}</li>)}
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="use" aria-labelledby="use-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.use.eyebrow}</p>
+      <h2 id="use-h">{T.use.title}</h2>
+    </div>
+    <div class="grid c3">
+      <article class="card use">
+        <h3>{T.use.macro.title}</h3>
+        <p>{T.use.macro.text}</p>
+        <ul class="tags" aria-label={T.use.macro.tagsLabel}>{T.use.macro.tags.map((x) => <li>{x}</li>)}</ul>
+        <div class="links"><a class="more" href={H('/docs/macros')}>{T.use.macro.macros}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      </article>
+      <article class="card use">
+        <h3>{T.use.agent.title}</h3>
+        <p set:html={T.use.agent.textHtml} />
+        <ul class="tags" aria-label={T.use.agent.tagsLabel}>{AGENT_TAGS.map((x) => <li>{x}</li>)}</ul>
+        <div class="links"><a class="more" href={H('/docs/agent')}>{T.use.agent.agent}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="more" href={H('/docs/sdk')}>{T.use.agent.sdk}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      </article>
+      <article class="card use">
+        <h3>{T.use.device.title}</h3>
+        <p set:html={T.use.device.textHtml} />
+        <ul class="tags" aria-label={T.use.device.tagsLabel}>{API_TAGS.map((x) => <li>{x}</li>)}</ul>
+        <div class="links">
+          <a class="more" href={H('/docs/lua-apps')}>{T.use.device.lua}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="more" href={H('/docs/http-api')}>{T.use.device.http}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="more" href={H('/docs/cli')}>{T.use.device.cli}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="web" aria-labelledby="web-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.web.eyebrow}</p>
+      <h2 id="web-h">{T.web.title}</h2>
+      <p>{T.web.sub}</p>
+    </div>
+    <div class="webshots" data-tabs>
+      <div class="tabs" role="tablist" aria-label={T.web.tabsLabel}>
+        {WEB_TABS.map((k, i) => (
+          <button type="button" role="tab" id={`wt-${k}`} aria-controls={`wp-${k}`} aria-selected={i === 0 ? 'true' : 'false'}>{T.web.pages[k].name}</button>
+        ))}
+      </div>
+      <div class="win">
+        <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>http://192.168.1.50</span></div>
+        {WEB_TABS.map((k) => (
+          <figure role="tabpanel" id={`wp-${k}`} aria-labelledby={`wt-${k}`}>
+            <a href={`/assets/img/web/${k}.png`} title={T.web.fullSize}><img src={`/assets/img/web/${k}.png`} width="1440" height="900" alt={T.web.pages[k].alt} loading="lazy" decoding="async"></a>
+            <figcaption><b>{T.web.pages[k].name}</b>{T.web.pages[k].text}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <p class="webshots-note">{T.web.note}</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="screens" aria-labelledby="scr-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.screens.eyebrow}</p>
+      <h2 id="scr-h">{T.screens.title}</h2>
+      <p>{T.screens.sub}</p>
+    </div>
+    <ul class="screens">
+      {SCREENS.map(([k, file]) => (
+        <li><figure><img src={`/assets/img/screens/${file}.png`} width="320" height="172" alt={T.screens.items[k].alt} loading="lazy" decoding="async"><figcaption><b>{T.screens.items[k].name}</b><span>{T.screens.items[k].text}</span></figcaption></figure></li>
+      ))}
+    </ul>
+    <p class="screens-note">{T.screens.note}</p>
+  </div>
+</section>
+
+<section class="section band" id="demo" aria-labelledby="demo-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.demo.eyebrow}</p>
+      <h2 id="demo-h">{T.demo.title}</h2>
+      <p>{T.demo.sub}</p>
+    </div>
+    <div class="demo">
+      <figure class="result">
+        <img src="/assets/img/demo-pelican.png" width="1152" height="648" alt={T.demo.resultAlt} loading="lazy" decoding="async">
+        <figcaption>{T.demo.resultCaption}</figcaption>
+      </figure>
+      <div class="side">
+        <h3>{T.demo.sideTitle}</h3>
+        <p>{T.demo.sideText}</p>
+        <figure class="screen-shot">
+          <img src="/assets/img/screens/real-macro-running.png" width="320" height="172" alt={T.demo.screenAlt} loading="lazy" decoding="async">
+          <figcaption>{T.demo.screenCaption}</figcaption>
+        </figure>
+        <a class="more" href={H('/docs/macros')}>{T.demo.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="features" aria-labelledby="feat-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.features.eyebrow}</p>
+      <h2 id="feat-h">{T.features.title}</h2>
+      <p>{T.features.sub}</p>
+    </div>
+    <div class="grid c4">
+      {FEATURES.map((f) => (
+        <div class="card">
+          <div class={'amber' in f ? 'ico amber' : 'ico'}><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap={'join' in f ? undefined : 'round'} stroke-linejoin="round" set:html={f.icon} /></div>
+          <h3>{T.features[f.k].title}</h3>
+          <p set:html={T.features[f.k].textHtml} />
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="start" aria-labelledby="start-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.start.eyebrow}</p>
+      <h2 id="start-h">{T.start.title}</h2>
+      <p>{T.start.sub}</p>
+    </div>
+    <ol class="steps start">
+      {START.map((k) => (
+        <li>
+          <h3>{T.start[k].title}</h3>
+          <p>{T.start[k].text}</p>
+        </li>
+      ))}
+    </ol>
+    <div class="btn-row start-cta">
+      <a class="btn primary" href={H('/install')}>{T.start.cta}</a>
+      <a class="more" href={H('/docs/quick-start')}>{T.start.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="agent" aria-labelledby="agent-h">
+  <div class="wrap agent">
+    <div>
+      <p class="eyebrow">{T.agent.eyebrow}</p>
+      <div class="section-head" style="margin-bottom:0">
+        <h2 id="agent-h">{T.agent.title}</h2>
+        <p set:html={T.agent.subHtml} />
+      </div>
+      <ul class="rules" aria-label={T.agent.rulesLabel}>
+        {T.agent.rules.map((r) => (
+          <li><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>{r}</span></li>
+        ))}
+      </ul>
+      <a class="more" href={H('/docs/agent')}>{T.agent.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+    </div>
+    <div>
+      <Fragment set:html={manualCode} />
+      <Fragment set:html={callsCode} />
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="specs" aria-labelledby="spec-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.specs.eyebrow}</p>
+      <h2 id="spec-h">{T.specs.title}</h2>
+      <p>{T.specs.sub}</p>
+    </div>
+    <div class="spec">
+      <table>
+        <tbody>
+          {SPEC_ROWS.map((k) => <tr><th scope="row">{T.specs.rows[k].th}</th><td set:html={T.specs.rows[k].tdHtml} /></tr>)}
+        </tbody>
+      </table>
+    </div>
+    <p style="margin:20px 0 0"><a class="more" href={H('/docs/hardware')}>{T.specs.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+  </div>
+</section>
+
+<section class="section" id="open" aria-labelledby="open-h">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">{T.open.eyebrow}</p>
+      <h2 id="open-h">{T.open.title}</h2>
+    </div>
+    <div class="grid c3">
+      <div class="card">
+        <h3>{T.open.mit.title}</h3>
+        <p set:html={T.open.mit.textHtml} />
+        <p><a class="more" href={REPO_URL} rel="noopener">{T.open.mit.repo}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+        <p><a class="more" href={`${REPO_URL}/blob/main/THIRD_PARTY.md`} rel="noopener">{T.open.mit.thirdParty}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+      </div>
+      <div class="card">
+        <h3>{T.open.unlocked.title}</h3>
+        <p set:html={T.open.unlocked.textHtml} />
+        <p><a class="more" href={H('/docs/update-recovery')}>{T.open.unlocked.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+      </div>
+      <div class="card">
+        <h3>{T.open.layer.title}</h3>
+        <p set:html={T.open.layer.textHtml} />
+        <p><a class="more" href={H('/docs/sdk')}>{T.open.layer.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+      </div>
+    </div>
+    <div class="callout callout-note" role="note" style="margin:16px 0 0">
+      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.6l8 14H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="14.4" r="1" fill="currentColor"/></svg>
+      <div class="callout-body"><p><strong class="callout-label">{T.open.safetyLabel}</strong><Fragment set:html={fmt(T.open.safetyHtml, { safety: H('/docs/safety') })} /></p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="cta">
+      <h2>{T.cta.title}</h2>
+      <p>{T.cta.text}</p>
+      <div class="btn-row">
+        <a class="btn primary lg" href={H('/install')}>{T.cta.install}</a>
+        <a class="btn lg" href={H('/docs/quick-start')}>{T.cta.quickStart}</a>
+      </div>
+    </div>
+  </div>
+</section>
+</Base>
+
+<script>
+// 设备网页截图的标签页：左右方向键切换。没有脚本时 .tabs 隐藏，各页截图依次排开。
+(function () {
+  var root = document.querySelector('[data-tabs]');
+  if (!root) return;
+  var tabs = [].slice.call(root.querySelectorAll('[role="tab"]')) as HTMLElement[];
+  function show(t: HTMLElement, focus?: boolean) {
+    tabs.forEach(function (x) {
+      var on = x === t;
+      x.setAttribute('aria-selected', on ? 'true' : 'false');
+      x.tabIndex = on ? 0 : -1;
+      document.getElementById(x.getAttribute('aria-controls')!)!.hidden = !on;
+    });
+    if (focus) t.focus();
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { show(t); });
+    t.addEventListener('keydown', function (e) {
+      var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (d) { e.preventDefault(); show(tabs[(i + d + tabs.length) % tabs.length], true); }
+    });
+  });
+  root.classList.add('js');
+  show(tabs[0]);
+})();
+</script>
+
+<style is:global>
+.hero { position: relative; overflow: clip; padding-block: 72px 80px; }
+.hero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(48% 60% at 82% 18%, var(--glow-b), transparent 70%),
+    radial-gradient(40% 50% at 60% 70%, var(--glow-a), transparent 70%);
+}
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 56px; align-items: center; }
+.hero-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.hero h1 { font-size: clamp(2.5rem, 1.6rem + 4vw, 4rem); line-height: 1.12; letter-spacing: -0.02em; font-weight: 700; }
+.hero h1 em { font-style: normal; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero .lead { margin: 20px 0 0; max-width: 34rem; color: var(--text-2); font-size: clamp(1.0625rem, 1rem + 0.4vw, 1.25rem); line-height: 1.65; }
+.hero .btn-row { margin-top: 32px; }
+.hero .need { margin: 20px 0 0; color: var(--text-3); font-size: 0.875rem; }
+.device { margin: 0; }
+.device svg { display: block; width: 100%; height: auto; filter: drop-shadow(0 24px 40px var(--shadow)); }
+.device figcaption { margin-top: 20px; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; margin: 0; padding: 0; color: var(--text-2); font-size: 0.875rem; }
+.legend li { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+
+.flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 0; }
+.node { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 20px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.node.main { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent); }
+.node svg { color: var(--text-2); margin-bottom: 14px; }
+.node.main svg { color: var(--accent); }
+.node h3 { font-size: 1.0625rem; }
+.node p { margin: 6px 0 0; color: var(--text-2); font-size: 0.875rem; }
+.link { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 132px; padding: 0 8px; color: var(--text-3); font-size: 0.8125rem; text-align: center; line-height: 1.4; }
+.link b { color: var(--text); font-size: 0.875rem; font-weight: 650; }
+.link svg { color: var(--line-2); }
+.link .arrow-v { display: none; }
+.how-points { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px 32px; list-style: none; margin: 40px 0 0; padding: 0; }
+.how-points li { position: relative; padding-left: 20px; color: var(--text-2); font-size: 0.9375rem; }
+.how-points li::before { content: ""; position: absolute; left: 0; top: 0.62em; width: 8px; height: 8px; border-radius: 50%; background: var(--grad); }
+
+.use { display: flex; flex-direction: column; }
+.use .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 20px; padding: 0; list-style: none; }
+.use .tags li { padding: 3px 9px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); font: 0.8125rem/1.5 var(--mono); }
+.use .links { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
+
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 32px 24px; margin: 0; padding: 0; list-style: none; }
+.screens figure { margin: 0; }
+.screens img { display: block; width: 100%; max-width: 320px; height: auto; border: 1px solid #232D3F; border-radius: 10px; background: #06080C; box-shadow: 0 12px 28px var(--shadow); }
+.screens figcaption { margin-top: 14px; max-width: 320px; }
+.screens figcaption b { display: block; font-size: 0.9375rem; font-weight: 650; }
+.screens figcaption span { display: block; margin-top: 2px; color: var(--text-2); font-size: 0.875rem; }
+.screens-note { margin: 32px 0 0; color: var(--text-3); font-size: 0.8125rem; }
+
+.webshots .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.webshots:not(.js) .tabs { display: none; }
+.webshots [role="tab"] { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font: 550 0.875rem/1.3 var(--sans); cursor: pointer; }
+.webshots [role="tab"]:hover { color: var(--text); }
+.webshots [role="tab"][aria-selected="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.win { overflow: hidden; border: 1px solid #232D3F; border-radius: 14px; background: #0A0E15; box-shadow: 0 24px 60px var(--shadow); }
+.win-bar { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-bottom: 1px solid #1C2433; background: #0E131C; }
+.win-bar i { width: 11px; height: 11px; border-radius: 50%; background: #2A3447; }
+.win-bar span { margin-left: 12px; padding: 3px 14px; border-radius: 999px; background: #151B27; color: #8A95A8; font: 0.75rem/1.5 var(--mono); }
+.win figure { margin: 0; }
+.win figure + figure { border-top: 1px solid #1C2433; }
+.win a { display: block; }
+.win img { display: block; width: 100%; height: auto; }
+.win figcaption { padding: 14px 18px; border-top: 1px solid #1C2433; background: #0E131C; color: #9AA5B8; font-size: 0.9375rem; }
+.win figcaption b { margin-right: 0.6em; color: #F2F5F9; font-weight: 650; }
+.webshots-note { margin: 20px 0 0; color: var(--text-3); font-size: 0.8125rem; }
+
+.demo { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr); gap: 48px; align-items: center; }
+.demo figure { margin: 0; }
+.demo .result img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-l); background: #fff; box-shadow: 0 16px 40px var(--shadow); }
+.demo figcaption { margin-top: 10px; color: var(--text-3); font-size: 0.8125rem; }
+.demo .side h3 { font-size: 1.1875rem; }
+.demo .side p { margin: 12px 0 0; color: var(--text-2); font-size: 0.9375rem; }
+.demo .side .screen-shot { margin-top: 24px; }
+.demo .side .screen-shot img { display: block; width: 100%; max-width: 320px; height: auto; border: 1px solid #232D3F; border-radius: 10px; background: #06080C; }
+.demo .side .more { display: inline-flex; margin-top: 20px; }
+
+.start { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.start > li { padding: 24px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.start h3 { display: flex; align-items: center; gap: 12px; font-size: 1.0625rem; margin-bottom: 10px; }
+.start p { margin: 0; color: var(--text-2); font-size: 0.9375rem; }
+.start-cta { margin-top: 28px; }
+
+.agent > * { min-width: 0; }
+.agent { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 48px; align-items: start; }
+.agent .code { margin: 0 0 16px; }
+.agent .code:last-child { margin-bottom: 0; }
+.rules { list-style: none; margin: 24px 0 28px; padding: 0; display: grid; gap: 10px; }
+.rules li { display: flex; gap: 10px; color: var(--text-2); font-size: 0.9375rem; }
+.rules svg { flex: none; margin-top: 4px; color: var(--ok); }
+
+.spec { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); overflow: hidden; }
+.spec table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.spec th, .spec td { padding: 13px 24px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.spec tr:last-child :is(th, td) { border-bottom: 0; }
+.spec th { width: 26%; min-width: 6.5em; color: var(--text-3); font-weight: 550; white-space: nowrap; }
+.spec td { color: var(--text); }
+.spec td small { display: block; color: var(--text-2); font-size: 0.875rem; }
+
+.cta { text-align: center; padding: 56px 24px; border: 1px solid var(--line); border-radius: 24px; background:
+  radial-gradient(60% 120% at 50% 0%, var(--glow-b), transparent 70%), var(--surface); }
+.cta h2 { font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem); }
+.cta p { margin: 12px auto 0; max-width: 34rem; color: var(--text-2); }
+.cta .btn-row { justify-content: center; margin-top: 28px; }
+
+@media (max-width: 940px) {
+  .hero { padding-block: 48px 56px; }
+  .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+  .agent { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .demo { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .start { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .link { flex-direction: row; min-height: 64px; gap: 14px; padding-block: 8px; }
+  .link .arrow-h { display: none; }
+  .link .arrow-v { display: block; }
+  .link span { text-align: left; min-width: 10em; }
+  .spec th, .spec td { padding: 12px 16px; }
+  .spec th { width: auto; }
+  .cta { padding: 40px 20px; }
+}
+@media (max-width: 480px) {
+  .hero .btn.lg { padding-inline: 18px; }
+  .hero .btn.ghost.lg { padding-inline: 10px; }
+  .hero .btn-row { gap: 10px; }
+}
+</style>

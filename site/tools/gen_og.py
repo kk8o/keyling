@@ -1,6 +1,6 @@
 # 生成分享卡片 og.png（1200×630）与 apple-touch-icon.png（180×180）。
 # 不属于日常构建：只在改了标志或标语时重跑，产物进 git。需要 Pillow 与 Noto Sans SC 可变字体。
-#   python site/tools/gen_og.py site/src/assets/img/og.png site/public/apple-touch-icon.png [字体.ttf]
+#   python site/tools/gen_og.py site/public/assets/img/og.png site/public/apple-touch-icon.png [字体.ttf]
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
