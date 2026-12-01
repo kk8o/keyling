@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_http_server.h"
+#include "esp_netif.h"
 #include "stick_net.h"
 
 typedef struct {
@@ -38,6 +39,13 @@ bool      net_wifi_provisioning(void);
 void      net_wifi_info(cJSON *wifi);
 esp_err_t net_mdns_start(void);
 void      net_prov_routes(void);
+
+// net_portal.c：配网的强制门户（DHCP 门户地址、DNS、302 跳转）
+void net_portal_init(esp_netif_t *ap);   // 热点网卡建好、DHCP 还没启动时调一次
+void net_portal_start(void);             // 进配网
+void net_portal_stop(void);              // 出配网
+// 配网期间从热点进来的 GET / HEAD 要跳到配网页时回 302 并返回 true。routed：路径有路由（只在 Host 是别的名字时跳）
+bool net_portal_redirect(httpd_req_t *req, bool routed);
 
 // net_api.c
 void net_api_routes(void);

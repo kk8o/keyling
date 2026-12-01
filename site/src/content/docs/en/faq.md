@@ -62,7 +62,11 @@ The device supports 2.4 GHz only. 5 GHz networks don't appear in the list and ca
 
 ### The setup page doesn't pop up
 
-The device hotspot has no captive portal that opens automatically. After joining the hotspot, open `http://192.168.4.1/` in your browser yourself.
+After you join the device's hotspot, your phone usually opens the setup page automatically (an iPhone shows a sign-in window; some Android phones first show a **Sign in to network** notification, which you tap). If nothing pops up:
+
+- Turn off mobile data and join the hotspot again. Some phones switch to mobile data when the hotspot has no internet, and then don't pop up the page.
+- Open `http://192.168.4.1/` in your browser yourself.
+- Devices with firmware older than 2026-12-02 never pop up the page; open it yourself.
 
 ### My phone dropped off the hotspot during setup
 

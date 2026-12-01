@@ -39,7 +39,7 @@ function Zh({ ip }) {
 
     <${Sec} icon="wifi" title="换网络">
       <ul><li>设备记住最近连过的 3 个网络，带到记住过的地方会自动连上。</li>
-        <li>新网络：<b>按住 BOOT 5 秒</b>，屏幕出现热点二维码，手机扫码连上后打开 <code>192.168.4.1</code> 选网络、填密码。页面会显示连接进度与结果。</li>
+        <li>新网络：<b>按住 BOOT 5 秒</b>，屏幕出现热点二维码，手机扫码连上后一般会自动弹出配网页（没弹出就打开 <code>192.168.4.1</code>），选网络、填密码。页面会显示连接进度与结果。</li>
         <li>也可以在「设置 → Wi-Fi」里添加（设备会断开现在的网络去连新的）。设备只支持 2.4 GHz。</li></ul><//>
 
     <${Sec} icon="globe" title="语言">
@@ -88,7 +88,7 @@ function En({ ip }) {
 
     <${Sec} icon="wifi" title="Changing networks">
       <ul><li>The device saves the last 3 networks it joined and reconnects automatically when one is in range.</li>
-        <li>New network: <b>hold BOOT for 5 seconds</b>. A hotspot QR code appears; scan it with your phone, then open <code>192.168.4.1</code>, pick a network and enter the password. The page shows connection progress and the result.</li>
+        <li>New network: <b>hold BOOT for 5 seconds</b>. A hotspot QR code appears; scan it with your phone, and the setup page usually opens by itself (if not, open <code>192.168.4.1</code>); pick a network and enter the password. The page shows connection progress and the result.</li>
         <li>You can also add one in Settings → Wi-Fi; the device leaves the current network to join it. 2.4 GHz only.</li></ul><//>
 
     <${Sec} icon="globe" title="Language">
@@ -96,7 +96,7 @@ function En({ ip }) {
         <li>The setup page has its own 中文 / English switch in the top right, which also switches the device screen.</li></ul><//>
 
     <${Sec} icon="bot" title="For agents">
-      <p>Send the sentence under “Connect an agent” on the Home page to Claude or another agent. It reads <a href="/llms.txt" target="_blank">http://${ip}/llms.txt</a>; when it requests pairing, click BOOT on the device to allow.</p><//>
+      <p>Send the sentence under “Connect an agent” on the Home page to Claude or another agent. It reads <a href="/llms.en.txt" target="_blank">http://${ip}/llms.en.txt</a>; when it requests pairing, click BOOT on the device to allow.</p><//>
 
     <${Sec} icon="set" title="Troubleshooting">
       <ul><li>Web app won’t open: check whether the IP on the device screen changed. No IP means no network; hold BOOT for 5 seconds to run Wi-Fi setup again.</li>

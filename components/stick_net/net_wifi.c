@@ -207,6 +207,7 @@ static void prov_start(void)
         return;
     }
     s_prov = true;
+    net_portal_start();
     char detail[STATUS_DETAIL_MAX];
     snprintf(detail, sizeof(detail), "%s\t%s", id, s_ap_pass);
     status_set(STATUS_PROVISIONING, -1, detail);
@@ -218,6 +219,7 @@ static void prov_stop(void)
     if (!s_prov) return;
     esp_wifi_set_mode(WIFI_MODE_STA);
     s_prov = false;
+    net_portal_stop();
     s_ap_clients = 0;
     memset(s_ap_pass, 0, sizeof(s_ap_pass));
     status_clear(STATUS_PROVISIONING);
@@ -619,6 +621,7 @@ esp_err_t net_wifi_start(uint32_t sta_timeout_s)
     if (!s_lk) return ESP_ERR_NO_MEM;
     s_sta = esp_netif_create_default_wifi_sta();
     s_ap = esp_netif_create_default_wifi_ap();
+    net_portal_init(s_ap);
     esp_netif_set_hostname(s_sta, net_device_id());
 
     wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT();
@@ -818,6 +821,7 @@ extern const uint8_t prov_gz_end[] asm("_binary_prov_html_gz_end");
 // 不在配网期间：交给静态网页（内核的 /fs/www）；没有就只回设备编号
 static esp_err_t h_root(httpd_req_t *req)
 {
+    if (net_portal_redirect(req, true)) return ESP_OK;   // 手机的联网探测打到别的域名的 /：跳配网页，不算配网页的动静
     s_prov_seen_ms = now_ms();
     const net_handler_t www = net_static_handler();
     if (!s_prov && www) return www(req);

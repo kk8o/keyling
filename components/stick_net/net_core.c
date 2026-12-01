@@ -163,6 +163,7 @@ static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
 {
     if (s_static && (req->method == HTTP_GET || req->method == HTTP_HEAD) && !api_path(req->uri) &&
         !net_wifi_provisioning()) return s_static(req);
+    if (!api_path(req->uri) && net_portal_redirect(req, false)) return ESP_OK;   // 配网期间手机的联网探测：跳配网页
     net_reply_error(req, 404, "not_found", req->uri);
     return ESP_OK;
 }

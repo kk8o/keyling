@@ -43,7 +43,7 @@ If, after you plug it back in, the screen shows **Rescue mode** and the home scr
 When the device has no remembered Wi-Fi networks, it opens its setup hotspot at startup. The screen shows the hotspot name, an 8-character password and a Wi-Fi QR code. The hotspot name is the device ID, in the form `stick-xxxxxx`.
 
 1. Scan the QR code with your phone, or join the hotspot manually.
-2. Open `http://192.168.4.1/` in your phone's browser. The page does not open automatically; you have to open it yourself.
+2. Your phone usually opens the setup page automatically. If it doesn't, open `http://192.168.4.1/` in your phone's browser.
 3. Choose your Wi-Fi network, enter the password and tap **Connect**.
 4. The page shows the connection progress. Once connected, the screen shows the IP address, and the device's hotspot closes after 10 seconds.
 

@@ -24,7 +24,7 @@ The device opens its setup hotspot in two cases:
 While the hotspot is open, the screen shows the hotspot name, an 8-digit password, and a Wi-Fi QR code, and the indicator light breathes blue. The hotspot name is the device ID, `stick-xxxxxx`; a new password is generated each time the hotspot opens.
 
 1. Scan the code with your phone, or join the hotspot manually.
-2. Open `http://192.168.4.1/` in the phone's browser. The page does not pop up automatically.
+2. Your phone usually opens the setup page automatically; if it doesn't, open `http://192.168.4.1/` in the phone's browser.
 3. Choose a network, enter the password, and tap **Connect**. For a network that isn't listed, choose **Other network…** and type its name.
 4. The page shows, in turn: **Saved**, **Join network**, **Get IP address**.
 5. Once connected, both the page and the device screen show the IP address. The device's hotspot closes after 10 seconds, and your phone can switch back to its usual Wi-Fi.

@@ -1,8 +1,8 @@
-idf_component_register(SRCS "net_core.c" "net_auth.c" "net_wifi.c" "net_api.c" "net_pair.c"
+idf_component_register(SRCS "net_core.c" "net_auth.c" "net_wifi.c" "net_api.c" "net_pair.c" "net_portal.c"
                        INCLUDE_DIRS "include"
                        REQUIRES esp_http_server esp_event
                        PRIV_REQUIRES stick_status esp_wifi esp_netif nvs_flash mbedtls esp_timer
-                                     esp_app_format esp_system esp_hw_support http_parser)
+                                     esp_app_format esp_system esp_hw_support http_parser lwip)
 
 # 配网页：prov.html 构建时去缩进、注释再 gzip（tools/gz_page.py，mtime=0，内容不变构建号就不变）后嵌进固件，
 # 回复带 Content-Encoding: gzip。恢复固件也嵌它，分区很紧，省下的几百字节有用
