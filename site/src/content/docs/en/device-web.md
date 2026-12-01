@@ -92,11 +92,11 @@ Firmware cannot be updated from the device web app; see [Updates and recovery](/
 
 ## Hand the device to an AI
 
-The **Connect an agent** card on the home page contains a prompt with the device address and the location of `llms.txt`.
+The **Connect an agent** card on the home page contains a prompt with the device address and the location of `llms.en.txt` (`llms.txt` when the web app is in Chinese).
 
 1. Click **Copy**.
 2. Send the text to an MCP-capable AI agent, such as Claude Code.
-3. The agent reads `http://<device address>/llms.txt` on the device, installs the tools as described there, and requests pairing.
+3. The agent reads `http://<device address>/llms.en.txt` on the device, installs the tools as described there, and requests pairing.
 4. When the pairing request appears on the device screen, check it and click BOOT.
 
 For installation details and available tools, see [Connect an AI agent](/en/docs/agent).

@@ -17,7 +17,7 @@ There are two ways to get `stick`.
 
 ### Install from the device
 
-The device ships its own install package, so you don't need to clone the repository. The exact file name of the package is listed in `http://<device-address>/llms.txt`.
+The device ships its own install package, so you don't need to clone the repository. The exact file name of the package is listed in `http://<device-address>/llms.en.txt`.
 
 ```powershell
 $dev = "http://192.168.1.50"

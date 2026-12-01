@@ -36,7 +36,8 @@ const html = readFileSync(join(WEB, 'src/index.html'), 'utf8')
 writeFileSync(join(TMP, 'index.html'), html);
 
 // 主机工具安装包（stick 命令行 + stick-mcp）：uv build 出 wheel，原样（不压缩）放 sdk/，给 Agent 用
-// uvx --from http://设备/sdk/<wheel> 装。llms.txt 里的 {{wheel}} 换成它的路径。
+// uvx --from http://设备/sdk/<wheel> 装。llms.txt（中文）与 llms.en.txt（英文）里的 {{wheel}} 换成它的路径，
+// 和其它文件一样 gzip、进清单、计入体积预算。
 const SDK_TMP = join(DIST, '.sdk');
 execFileSync('uv', ['build', '--wheel', '--project', join(WEB, '..', 'host'), '-o', SDK_TMP, '-q'], { stdio: 'inherit' });
 const wheel = readdirSync(SDK_TMP).find(f => f.endsWith('.whl'));
@@ -45,7 +46,11 @@ mkdirSync(join(DIST, 'sdk'), { recursive: true });
 const wheelData = readFileSync(join(SDK_TMP, wheel));
 writeFileSync(join(DIST, 'sdk', wheel), wheelData);
 rmSync(SDK_TMP, { recursive: true, force: true });
-writeFileSync(join(TMP, 'llms.txt'), readFileSync(join(WEB, 'src', 'llms.txt'), 'utf8').replaceAll('{{wheel}}', `sdk/${wheel}`));
+for (const name of ['llms.txt', 'llms.en.txt']) {
+  const text = readFileSync(join(WEB, 'src', name), 'utf8').replaceAll('{{wheel}}', `sdk/${wheel}`);
+  if (text.includes('{{')) throw new Error(`${name} 里还有没换掉的占位`);
+  writeFileSync(join(TMP, name), text);
+}
 
 // gzip + 清单
 const pkg = JSON.parse(readFileSync(join(WEB, 'package.json'), 'utf8'));

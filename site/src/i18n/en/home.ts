@@ -119,7 +119,7 @@ export default {
     update: { title: 'Signed updates, automatic rollback', textHtml: 'Kernel updates are signature-checked and written to the other slot. If the new kernel isn’t confirmed within 60 seconds of rebooting, or crashes in that time, the bootloader returns to the previous version.' },
     rescue: { title: 'Rescue firmware and unbricking', textHtml: 'The rescue firmware is always installed and takes over after 3 kernel crashes in a row. Hold BOOT while plugging in USB to enter the chip’s download mode and reinstall at any time.' },
     sd: { title: 'Large macros on microSD', textHtml: 'Put timeline files on the microSD card and the device plays them as it reads, without the network. Up to 16 MB per file.' },
-    web: { title: 'Built-in web app', textHtml: 'Open the device’s address in a browser to edit macros, try the API and change settings. It also serves the host tools package and an <code>llms.txt</code> for agents.' },
+    web: { title: 'Built-in web app', textHtml: 'Open the device’s address in a browser to edit macros, try the API and change settings. It also serves the host tools package and an <code>llms.en.txt</code> for agents.' },
   },
   start: {
     eyebrow: 'Get started in three steps',
@@ -134,7 +134,7 @@ export default {
   agent: {
     eyebrow: 'Hand it to an agent',
     title: 'One prompt, and the agent connects itself',
-    subHtml: 'Copy the connection prompt from the home page of the device web app and give it to an agent that supports MCP. The agent reads <code>llms.txt</code> on the device, installs the tools and requests pairing. You click BOOT on the device to allow it.',
+    subHtml: 'Copy the connection prompt from the home page of the device web app and give it to an agent that supports MCP. The agent reads <code>llms.en.txt</code> on the device, installs the tools and requests pairing. You click BOOT on the device to allow it.',
     rulesLabel: 'Rules for agents',
     rules: [
       'Confirm the foreground window with the user before sending any keys.',
@@ -143,7 +143,7 @@ export default {
     ],
     more: 'Connect an AI agent',
     manualTitle: 'Manual setup · PowerShell',
-    manualCode: `# The exact package file name is listed in http://192.168.1.50/llms.txt
+    manualCode: `# The exact package file name is listed in http://192.168.1.50/llms.en.txt
 $dev = "http://192.168.1.50"
 $whl = "$dev/sdk/stick-x.y.z-py3-none-any.whl"
 

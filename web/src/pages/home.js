@@ -67,7 +67,7 @@ export default function Home({ pair }) {
   if (!info) return html`<div class="empty">${s.online ? L('读取设备信息…', 'Reading device info…') : L('连不上设备', "Can't reach the device")}</div>`;
   const ip = info.wifi?.ip || location.host;
   const prompt = L(`我有一个键灵（Keyling）可编程键盘，地址 http://${ip} 。请先读 http://${ip}/llms.txt ，按里面的步骤接入它的 MCP；配对时我会按设备上的 BOOT 键。`,
-    `I have a Keyling programmable keyboard at http://${ip}. Read http://${ip}/llms.txt first and follow its steps to connect to its MCP. When it asks to pair, I'll press the BOOT button on the device.`);
+    `I have a Keyling programmable keyboard at http://${ip}. Read http://${ip}/llms.en.txt first and follow its steps to connect to its MCP. When it asks to pair, I'll press the BOOT button on the device.`);
   return html`
     ${!s.paired && html`<div class="note" style="margin-bottom:14px"><${Icon} n="key" cls="warn" /><span class="grow">${L('这个浏览器还没配对：能看状态，改宏、调接口要先配对。',
         "This browser isn't paired. You can view status; pair to edit macros or call the API.")}</span>

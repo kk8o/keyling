@@ -121,7 +121,7 @@ export default function Api({ pair }) {
   const pick = it => { setSel(it); history.replaceState(null, '', '#/api/' + encodeURIComponent(keyOf(it))); if (innerWidth <= 720) scrollTo(0, 0); };
   let lastG = null;
   return html`<div class="row" style="margin-bottom:16px"><h1>${L('接口', 'API')}</h1><span class="dim" style="font-size:13px">${L(html`${all.length} 个 · 签名规则见
-      <a href="/llms.txt" target="_blank">llms.txt</a>`, html`${all.length} endpoints · Signing rules in <a href="/llms.txt" target="_blank">llms.txt</a>`)}</span></div>
+      <a href="/llms.txt" target="_blank">llms.txt</a>`, html`${all.length} endpoints · Signing rules in <a href="/llms.en.txt" target="_blank">llms.en.txt</a>`)}</span></div>
     <div class="split">
       <div class="card flat side" style="padding:10px">
         <input placeholder=${L('搜索路径或说明', 'Search paths or descriptions')} value=${f} onInput=${e => setF(e.target.value)} />

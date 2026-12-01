@@ -1,0 +1,94 @@
+# Keyling
+
+> A Wi-Fi programmable keyboard (ESP32-S3; plugged into the user's computer over USB, it acts as a keyboard + mouse). Two ways to use it: run macros on the device (started with the BOOT button), or control it live from an agent. The device serves this file itself; <device-address> below is the address you fetched it from (e.g. 192.168.1.20).
+
+中文版：/llms.txt
+
+## Rules (read first)
+
+- Keys go to the **foreground window** on the user's computer. Before sending any keys, ask the user and confirm the right window is in front.
+- The BOOT button on the device: pressing it during output = emergency stop (releases all keys at once). Tell the user this.
+- Use only the standard 87-key set (up to F12). The device types like a physical keyboard, so it can't type Chinese or other non-ASCII text directly; that has to go through the computer's input method. If a Chinese input method (e.g. Pinyin) is in Chinese mode, it captures English typing too: ask the user to switch to English input before you type.
+- Don't clear Wi-Fi (`wifi-forget` without a name takes the device offline, and you can't bring it back yourself).
+
+## 1. Install the tools (recommended)
+
+The device serves its own host tools package: the `stick` CLI and the `stick-mcp` MCP server. It is updated together with the device web app, so its protocol matches this device. You need uv first (https://docs.astral.sh/uv/).
+
+1. Pair and remember the device. The command shows a 4-digit code; ask the user to **click BOOT** to allow when the same code appears on the device screen (within 30 seconds):
+
+       uvx --from http://<device-address>/{{wheel}} stick --url http://<device-address> pair --wifi --name "Claude Code"
+
+   The key is stored in `~/.esp-stick/secrets/devices.json`; you don't need to pass it again.
+2. Try it:
+
+       uvx --from http://<device-address>/{{wheel}} stick --url http://<device-address> info
+
+3. Add it as an MCP server (Claude Code):
+
+       claude mcp add stick -e STICK_URL=http://<device-address> -- uvx --from http://<device-address>/{{wheel}} stick-mcp
+
+   Then call `stick_info` first to confirm the connection. Common tools: `stick_hid_arm` / `stick_hid_send` (send keyboard and mouse actions), `stick_monitor` (tell the user on the device screen what you are doing), `stick_macro_ls` / `stick_macro_put` / `stick_macro_select` (macros), `stick_button` (wait for the user to press BOOT to confirm), `stick_snap` (capture the device screen).
+
+CLI help: `stick --help`; for each command, `stick <command> --help`.
+
+## 2. Macros
+
+A macro is a JSON file stored on the device. Clicking BOOT runs the current macro (double-click switches to the next one). Format:
+
+    {"v": 1, "name": "Example", "mode": "once", "steps": [
+      {"key": "ctrl+s", "label": "Save"}, {"type": "hello"}, {"wait": 500},
+      {"repeat": 3, "steps": [{"key": "tab"}]},
+      {"moveto": [50, 50]}, {"click": "left"},
+      {"moveto": [10, 10]}, {"press": "left"}, {"moveto": [30, 20]}, {"release": "left"}]}
+
+- `mode`: `once` runs once per click; `loop` starts on a click and stops on the next click.
+- Steps: `key` (key combo joined with `+`; modifiers ctrl / shift / alt / gui), `down` / `up` (hold / release one key), `type` (English letters and symbols only), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `scroll`, `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
+- Upload: `stick macro put file.json` (validates first), then `stick macro select <name>` to make it current. The user can also edit macros on the **Macros** page of the web app at http://<device-address>/.
+- Clicking BOOT only works while the macro player is running: check with `stick apps`. It can be set to start at boot under **Settings** in the web app.
+
+## 3. Without the tools: plain HTTP
+
+### Pairing
+
+1. `POST /v1/pair` with JSON `{"name":"Claude Code"}` (≤ 32 bytes, shown on the device screen) → `{"ok":true,"id":"..","code":"4821","expires_s":30}`.
+2. Tell the user: "4821 will appear on the device screen; click BOOT to allow."
+3. Poll `GET /v1/pair?id=<id>` once a second until `state` is `approved` (includes `key`, 64 hex digits, returned only this once), `denied` or `expired`.
+
+### Signing
+
+Everything except `GET /v1/info`, `GET /v1/nonce` and `/v1/pair` must be signed:
+
+- `GET /v1/nonce` → `{"nonce":"..","ttl_s":60}` (each nonce works once; authenticated responses carry the next one in the `X-Stick-Nonce` header).
+- Header `X-Stick-Sha256: <hex SHA-256 of the request body; required for an empty body too>`.
+- Header `Authorization: Stick <nonce>:<mac>`, where `mac` is the hex of `HMAC-SHA256(key, "stick-v1\n<method>\n<URI, with query string, exactly as sent>\n<nonce>\n<body hash>")`.
+
+Python:
+
+```python
+import hashlib, hmac, json, urllib.request
+def call(base, key_hex, method, uri, obj=None):
+    body = json.dumps(obj).encode() if obj is not None else b""
+    nonce = json.load(urllib.request.urlopen(base + "/v1/nonce"))["nonce"]
+    sha = hashlib.sha256(body).hexdigest()
+    mac = hmac.new(bytes.fromhex(key_hex), f"stick-v1\n{method}\n{uri}\n{nonce}\n{sha}".encode(), "sha256").hexdigest()
+    req = urllib.request.Request(base + uri, data=body if body else None, method=method, headers={
+        "X-Stick-Sha256": sha, "Authorization": f"Stick {nonce}:{mac}", "Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req))
+```
+
+### Common endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/info` | Device info (open) |
+| `POST /v1/hid/arm` `{"seconds":60}` | Arm HID output (a lease; when it expires, the device disarms and releases all keys) |
+| `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | Send keyboard and mouse actions |
+| `POST /v1/hid/disarm` | Emergency stop and disarm |
+| `GET /v1/monitor` / `POST /v1/monitor` | State of the monitor screen on the device |
+| `GET /v1/fs/list?path=/data/macro`, `GET` / `PUT` / `DELETE /v1/fs?path=..` | Files in storage; macros are `/data/macro/<macro-name>.json` |
+| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | Macro player: select / run / stop / reload |
+| `GET /v1/button` | BOOT button events (ask the user to press it to confirm) |
+| `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | Device screen language (`zh` / `en`) |
+
+All endpoints, with live requests: the web app at http://<device-address>/#/api .

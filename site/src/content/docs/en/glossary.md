@@ -75,4 +75,4 @@ order: 310
 | Software-layer SDK | `stick-sdk`: operating by screen coordinates, human style, post-run verification; see [Software-layer SDK](/en/docs/sdk) |
 | Plan | The SDK's input: a JSON document describing where to click, what to type, and what guards apply; see [Plan format](/en/docs/sdk-plan) |
 | MCP | Model Context Protocol. The protocol AI agents use to call external tools |
-| llms.txt | An instructions file served by the device itself, written for agents, at `http://<device address>/llms.txt` |
+| llms.txt | An instructions file served by the device itself, written for agents: `http://<device address>/llms.en.txt` in English, `/llms.txt` in Chinese |

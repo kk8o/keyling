@@ -169,3 +169,23 @@ def test_cli(fake, key, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["same"] is True
     assert main(base + ["www", "status", "--dir", str(tmp_path)]) == 0
     assert "一致" in capsys.readouterr().out
+
+
+def test_llms_zh_en_match():
+    """web/src/llms.txt 与英文版 llms.en.txt 逐节对应：命令、代码块、接口一致，开头互相指（docs/web.md 第 5 节）。"""
+    import re
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[2] / "web" / "src"
+    zh = (src / "llms.txt").read_text(encoding="utf-8")
+    en = (src / "llms.en.txt").read_text(encoding="utf-8")
+    assert "/llms.en.txt" in zh.split("##")[0] and "/llms.txt" in en.split("##")[0]
+    assert zh.count("{{wheel}}") == en.count("{{wheel}}") == 3
+    assert zh.count("\n## ") == en.count("\n## ") and zh.count("\n### ") == en.count("\n### ")
+    cmds = lambda t: [l.strip().replace("<设备地址>", "<device-address>") for l in t.splitlines() if re.match(r"^ {7}\S", l)]
+    assert cmds(zh) == cmds(en) and len(cmds(en)) == 3
+    fence = lambda t: re.findall(r"```python\n(.*?)```", t, re.S)
+    assert fence(zh) == fence(en) and fence(en)
+    eps = lambda t: sorted(set(re.findall(r"`(?:GET|POST|PUT|DELETE)? ?(/v1/[a-z/]+)", t)))
+    assert eps(zh) == eps(en)
+    tools = lambda t: sorted(set(re.findall(r"`(stick_[a-z_]+)`", t)))
+    assert tools(zh) == tools(en)

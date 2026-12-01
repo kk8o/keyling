@@ -20,10 +20,10 @@ The hardware layer only sends actions out on time. When an agent needs to "click
 
 1. Open the device web app's home page in a browser; see [Device web app](/en/docs/device-web).
 2. On the **Connect an agent** card, click **Copy** and send the prompt to your agent.
-3. The agent reads `http://<device-address>/llms.txt`, installs the tools itself and requests pairing.
+3. The agent reads `http://<device-address>/llms.en.txt`, installs the tools itself and requests pairing.
 4. When the pairing request appears on the device screen, check the number and click BOOT.
 
-`llms.txt` is served by the device itself, and its commands already contain the install package's file name. Below are the same steps done by hand.
+`llms.en.txt` is served by the device itself (the Chinese version is `llms.txt`), and its commands already contain the install package's file name. Below are the same steps done by hand.
 
 ## Install stick-mcp manually
 
@@ -37,7 +37,7 @@ The package address looks like this:
 http://192.168.1.50/sdk/stick-x.y.z-py3-none-any.whl
 ```
 
-The exact file name is listed in `http://192.168.1.50/llms.txt`. Below, `$whl` stands for it:
+The exact file name is listed in `http://192.168.1.50/llms.en.txt`. Below, `$whl` stands for it:
 
 ```powershell
 $dev = "http://192.168.1.50"
@@ -122,7 +122,7 @@ Key points:
 
 ## Rules for agents
 
-These rules are written in the device's `llms.txt`, and agents should follow them; you should know them too.
+These rules are written in the device's `llms.en.txt`, and agents should follow them; you should know them too.
 
 - Keystrokes go to **whichever window is in the foreground**. Before sending any keys, confirm the foreground window with the user.
 - Pressing BOOT during output is an emergency stop. Tell the user this.
@@ -133,7 +133,7 @@ These rules are written in the device's `llms.txt`, and agents should follow the
 
 ## Without installing tools
 
-An agent can also call the HTTP API directly: request pairing, sign requests, arm and send actions. The steps and sample code are in the device's `llms.txt`; for the protocol, see [HTTP API](/en/docs/http-api).
+An agent can also call the HTTP API directly: request pairing, sign requests, arm and send actions. The steps and sample code are in the device's `llms.en.txt`; for the protocol, see [HTTP API](/en/docs/http-api).
 
 ## Software-layer SDK
 

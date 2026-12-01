@@ -7,7 +7,7 @@
 | 层 | 在哪 | 内容 | 预算（gzip 后） |
 |---|---|---|---|
 | 固件内置 | 内核与恢复固件都编进去（stick_net） | 配网页 `/`（配网期间）；`/fs/www` 不在时的兜底页 | ≤ 8 KB |
-| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt` | 首屏 ≤ 30 KB，全部 ≤ 150 KB |
+| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt`（英文版 `/llms.en.txt`） | 首屏 ≤ 30 KB，全部 ≤ 150 KB |
 
 - 恢复固件分区余量很小（镜像按 64 KB 补齐，实际余量是末尾补齐段，12-01 约 23 KB，算法见 CLAUDE.md），固件内置层只放必须离开存储区也能用的东西。
 - 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。主机工具安装包随网页工具一起构建、一起推送（第 3 节），所以它的版本跟的是网页工具，不是固件。
@@ -46,7 +46,7 @@
 - 配网期间 `/` 仍是配网页（固件内置，恢复固件也有）。恢复固件没有静态托管与 `www` 字段。
 - `manifest.json`：`{"version":"1.0.0+<8 位>","api":1,"built":"..","files":{"index.html":{"sha256":"..","size":n,"gz":n}}}`，由 `node web/tools/build.mjs` 生成。`/v1/info` 加 `"www":{"version":"..","api":1}|null`。
 - 上传：`stick www push`（第 10 节）用 `PUT /v1/fs` 逐个写 `/www/...`，最后写 `manifest.json`，删掉清单里没有的旧文件。
-- **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 里的 `{{wheel}}` 换成它。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装；安装包是 `stick www build` 那一刻的主机工具，随 `stick www push` 更新，不随固件更新。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
+- **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 与英文版 `llms.en.txt`（源文件 `web/src/llms.en.txt`，与中文版逐节对应、开头互相指）里的 `{{wheel}}` 换成它；两份都按普通文件 gzip、进清单、计入预算。网页切到英文时，首页接入提示语、「接口」「说明」页都指 `llms.en.txt`。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装；安装包是 `stick www build` 那一刻的主机工具，随 `stick www push` 更新，不随固件更新。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
 - **HEAD**：静态文件回同样的头、不带体；接口与 404 等 JSON 回复对 HEAD 一律不带体。原来 HEAD 也带 JSON 体，留在连接里，uv 先 HEAD 再 GET 时报 `invalid HTTP version parsed`（12-01 实测）。
 - httpd 对这类请求会打「URI not found」警告，已把 `httpd_uri` 日志调到 ERROR（副作用：405 也不再打日志，回复照旧）。
 - `curl` 不加 `--compressed` 拿到的是 gzip 原文；以后要放 `.whl` 安装包时不压缩存（pip 不解 gzip），兜底规则已支持。

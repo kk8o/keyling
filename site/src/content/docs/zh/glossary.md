@@ -75,4 +75,4 @@ order: 310
 | 软件层 SDK | `stick-sdk`：按屏幕坐标操作、拟人风格、执行后核对，见 [软件层 SDK](/docs/sdk) |
 | 计划 | SDK 的输入：一份 JSON，描述要点哪里、打什么字、有什么前提，见 [计划格式](/docs/sdk-plan) |
 | MCP | Model Context Protocol。AI Agent 调用外部工具的协议 |
-| llms.txt | 设备自己提供的说明文件，写给 Agent 看，地址 `http://<设备地址>/llms.txt` |
+| llms.txt | 设备自己提供的说明文件，写给 Agent 看，地址 `http://<设备地址>/llms.txt`（英文版 `/llms.en.txt`） |
