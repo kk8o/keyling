@@ -1337,6 +1337,8 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "jsonschema", specifier = ">=4.26" },
+    { name = "littlefs-python", specifier = "==0.15.0" },
     { name = "lupa", specifier = ">=2.4" },
     { name = "pytest", specifier = ">=8" },
 ]
