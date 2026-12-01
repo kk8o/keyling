@@ -1,173 +1,480 @@
-// 积木编辑器（#/edit/fs/<宏名>、#/edit/sd/<宏名>、#/edit/new）：竖排积木，重复可嵌套；按键可录，也能整段录；
-// 校验同 host/stick/macro.py（core/macro-check.js），出错的积木标红；保存前核对 rev，被别人（Agent）改过就问。
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { html, Icon, Sheet, errText, download } from '../core/ui.js';
+// 积木编辑器（#/edit/fs/<宏名>、#/edit/sd/<宏名>、#/edit/new，不进导航）：Blockly 风格（自己写，不嵌 Blockly 库），宏格式 v2（core/macro-v2.js）。
+// 左边积木箱（分类配色）、中间工作区（开始帽子块 + 一串积木，重复是 C 形）、右边 JSON（实时、选中的积木高亮）。
+// 指针事件拖放（鼠标与触屏）：拖一块带着它下面的一串（按住 Alt 只拖这一块），松手吸附到最近的连接点（不散放），
+// 拖回积木箱或垃圾桶删除；Delete 只删选中的这一块（重复连同里面的），下面的补上。窄屏：分类条 + 弹层点选追加，积木靠左边把手拖动，长按出菜单。
+// 读设备上的宏：v1 在编辑器里升级成 v2；保存一律写 v2（author blocks、rev 加 1），先核对 rev，被别人（Agent）改过就问。
+// 校验：结构 web/spec/macro.schema.json（core/schema.js）+ 规则 core/macro-v2.js 的 ruleErrors，错误挂到积木下面。
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { html, Icon, Sheet, More, copyText, download, errText } from '../core/ui.js';
 import { useStore, toast } from '../core/store.js';
-import * as M from '../core/macros.js';
-import { validate, nameError, countSteps, expandCount, estimateMs } from '../core/macro-check.js';
-import * as api from '../core/api.js';
 import { L } from '../core/i18n.js';
+import * as V from '../core/macro-v2.js';
+import * as M from '../core/macros.js';
+import * as api from '../core/api.js';
+import { Countdown } from '../core/trial.js';
+import { explain, msg } from '../core/schema.js';
 
-const KB = 'var(--accent)', MS = 'var(--ok)', FLOW = 'var(--accent2)';
-// t 是积木标题，渲染时取（跟语言变）
-const KIND = {
-  key: { t: () => L('按键', 'Key'), ic: 'kbd', c: KB, make: () => ({ key: 'enter' }) },
-  type: { t: () => L('打字', 'Type'), ic: 'text', c: KB, make: () => ({ type: 'hello' }) },
-  down: { t: () => L('按住', 'Key down'), ic: 'kbd', c: KB, make: () => ({ down: 'shift' }) },
-  up: { t: () => L('松开', 'Key up'), ic: 'kbd', c: KB, make: () => ({ up: 'shift' }) },
-  wait: { t: () => L('等待', 'Wait'), ic: 'clock', c: FLOW, make: () => ({ wait: 500 }) },
-  repeat: { t: () => L('重复', 'Repeat'), ic: 'repeat', c: FLOW, make: () => ({ repeat: 3, steps: [{ key: 'tab' }] }) },
-  moveto: { t: () => L('移到', 'Move to'), ic: 'mouse', c: MS, make: () => ({ moveto: [50, 50] }) },
-  move: { t: () => L('移动', 'Move'), ic: 'mouse', c: MS, make: () => ({ move: [100, 0] }) },
-  click: { t: () => L('点击', 'Click'), ic: 'mouse', c: MS, make: () => ({ click: 'left' }) },
-  scroll: { t: () => L('滚轮', 'Scroll'), ic: 'mouse', c: MS, make: () => ({ scroll: -3 }) },
-  press: { t: () => L('按住鼠标', 'Mouse down'), ic: 'mouse', c: MS, make: () => ({ press: 'left' }) },
-  release: { t: () => L('松开鼠标', 'Mouse up'), ic: 'mouse', c: MS, make: () => ({ release: 'left' }) },
+const D = V.SCHEMA;
+const CSS = `@media (min-width:721px){body.bk-wide main{max-width:1500px;padding-bottom:24px}}
+body.bk-dragging{user-select:none;-webkit-user-select:none}
+.bk-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.bk-head .bk-name{width:auto;flex:1 1 200px;min-width:140px;max-width:360px;padding:6px 10px;font-size:17px;font-weight:600}
+.bk-on{color:var(--accent)!important;box-shadow:inset 0 0 0 1px var(--accent)!important}
+.bk-nerr{font-size:13px;margin:-4px 0 10px}
+.bk-head+.note,.bk-nerr+.note{margin-bottom:10px}
+.bk-rec{color:var(--red)}.bk-rec .icon{animation:bk-blink 1s infinite}@keyframes bk-blink{50%{opacity:.3}}
+.bk-grid{display:grid;grid-template-columns:248px minmax(0,1fr) 340px;gap:12px;grid-template-rows:minmax(0,1fr);height:calc(100dvh - 230px);min-height:440px}
+.bk-grid.nojson{grid-template-columns:248px minmax(0,1fr)}.bk-grid.nojson .bk-json{display:none}
+.bk-tb,.bk-json{position:relative;background:var(--surf);border:1px solid var(--line);border-radius:12px;overflow:auto;min-width:0}
+.bk-tb{padding:8px 10px 20px}
+.bk-tb h3{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--t2);margin:10px 0 8px}
+.bk-tb h3 i,.bk-cats i{width:10px;height:10px;border-radius:3px;background:var(--bc)}
+.bk-tb .bk-b,.bk-list .bk-b{margin-bottom:14px}.bk-tb .bk-row{cursor:grab;flex-wrap:nowrap}.bk-tb .bk-b{max-width:none;width:max-content}
+.bk-canvas>.bk-hat{width:max-content;min-width:180px}
+.bk-tb .bk-fld,.bk-list .bk-fld,.bk-float .bk-fld{pointer-events:none}
+.bk-tb.del::after{content:attr(data-del);position:absolute;inset:0;display:grid;place-items:center;font-weight:600;color:#fff;background:color-mix(in srgb,var(--red) 55%,transparent);border-radius:12px}
+.bk-wsw{position:relative;min-width:0}
+.bk-ws{height:100%;overflow:auto;border-radius:12px;border:1px solid var(--line);background:#0a0e15 radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.3px) 0 0/22px 22px}
+.bk-canvas{padding:18px 18px 150px;min-width:max-content}
+.bk-stack{display:flex;flex-direction:column;align-items:flex-start;min-height:10px}
+.bk-canvas>.bk-stack{min-height:60px}
+.bk-hint{font-size:12px;color:var(--t3);padding:6px 4px}
+.bk-b{display:flex;flex-direction:column;align-items:stretch;max-width:100%}
+.bk-kb{--bc:#3478d4}.bk-ms{--bc:#1f8a5b}.bk-tm{--bc:#a96a10}.bk-fl{--bc:#7a63e0}.bk-hat{--bc:#2a8fc4}
+.bk-row,.bk-foot{position:relative;z-index:0;--nx:14px;--tx:14px}
+.bk-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;min-height:40px;min-width:96px;padding:9px 12px 8px 10px;color:#fff;font-size:14px;font-weight:600;line-height:1.3;user-select:none;-webkit-user-select:none;cursor:grab}
+.bk-row::before,.bk-foot::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bc);border-radius:6px;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 7'%3E%3Cpath d='M0 0h30l-6 7H6z'/%3E%3C/svg%3E") var(--nx) 0/30px 7px no-repeat,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 7'%3E%3Cpath d='M0 0h30l-6 7H6z'/%3E%3C/svg%3E") var(--nx) 0/30px 7px no-repeat exclude,linear-gradient(#000 0 0)}
+.bk-row::after,.bk-foot::after{content:"";position:absolute;left:var(--tx);top:100%;width:30px;height:7px;z-index:-1;background:var(--bc);clip-path:polygon(0 0,100% 0,80% 100%,20% 100%)}
+.bk-c>.bk-row{--tx:32px}.bk-c>.bk-row::before{border-bottom-left-radius:0}
+.bk-c.fold>.bk-row{--tx:14px}.bk-c.fold>.bk-row::before{border-bottom-left-radius:6px}
+.bk-mouth{position:relative;padding-left:18px;min-height:30px}
+.bk-mouth::before{content:"";position:absolute;left:0;top:-1px;bottom:-1px;width:18px;background:var(--bc)}
+.bk-mouth>.bk-stack{min-height:30px}
+.bk-foot{height:18px;min-width:96px;--nx:32px;cursor:grab}.bk-foot::before{border-top-left-radius:0}
+.bk-hat>.bk-row{padding-top:13px;cursor:default}.bk-hat>.bk-row::before{-webkit-mask:none;mask:none;border-radius:20px 20px 6px 6px}
+.bk-mk>.bk-row{--bc:rgba(150,162,184,.55);min-height:0;padding:0}
+.bk-b.sel>.bk-row,.bk-b.sel>.bk-foot{filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 2px #ffe36e)}
+.bk-b.sel>.bk-mouth::before{box-shadow:-2px 0 0 #ffe36e}
+.bk-b.bad>.bk-row{filter:drop-shadow(0 0 1px #ff3b46) drop-shadow(0 0 1px #ff3b46) drop-shadow(0 0 1px #ff3b46)}
+.bk-b.bad.sel>.bk-row{filter:drop-shadow(0 0 1px #ff3b46) drop-shadow(0 0 1px #ff3b46) drop-shadow(0 0 3px #ffe36e)}
+.bk-w{white-space:nowrap}.bk-u{font-weight:500;opacity:.85;white-space:nowrap}
+.bk-fld{display:inline-flex;align-items:center;gap:3px;height:24px;width:auto;min-width:0;padding:0 7px;border:0;border-radius:6px;background:rgba(255,255,255,.95);color:#17202c;font:600 13px/24px ui-monospace,Consolas,monospace;cursor:pointer}
+input.bk-fld,textarea.bk-fld{cursor:text;field-sizing:content;min-width:3ch;max-width:260px;padding:0 6px;border:0}
+input.bk-fld:focus,textarea.bk-fld:focus{outline:2px solid #ffe36e;border:0}
+input.bk-num{text-align:center;min-width:2.5ch}
+textarea.bk-txt{resize:none;max-height:24px;white-space:pre;overflow:hidden}
+textarea.bk-txt:focus{max-height:none;min-height:70px;min-width:220px;white-space:pre-wrap;overflow:auto;line-height:1.45;padding:4px 6px}
+select.bk-fld{background:rgba(0,0,0,.24);color:#fff;border:1px solid rgba(255,255,255,.35);font:600 13px system-ui,sans-serif;padding:0 4px}
+select.bk-fld option{color:#17202c;background:#fff}
+.bk-keys{background:none;padding:0;gap:3px;color:#fff}
+.bk-k{display:inline-block;height:22px;padding:0 6px;border-radius:5px;background:#eef2f8;color:#17202c;line-height:21px;font-size:12.5px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
+.bk-pt{gap:5px}.bk-pt svg{width:15px;height:15px}
+.bk-chip{border:0;border-radius:6px;padding:2px 9px;font-size:12.5px;font-weight:600;color:#fff;background:rgba(0,0,0,.22)}
+.bk-chip.on{background:#fff;color:#17202c}
+.bk-tag{font:500 10px/15px ui-monospace,Consolas,monospace;font-style:normal;color:#fff;background:rgba(0,0,0,.34);border-radius:4px;padding:0 4px;white-space:nowrap}
+.bk-tag.x{background:none;outline:1px dashed rgba(255,255,255,.7);outline-offset:-1px}
+.bk-cap{flex-basis:100%;display:flex;align-items:center;gap:4px;margin-top:-3px}
+.bk-cap input.bk-fld{height:19px;font:500 11.5px/19px system-ui,sans-serif;background:rgba(0,0,0,.28);color:#fff}
+.bk-cap svg{width:13px;height:13px;opacity:.8}
+.bk-errs{width:0;min-width:100%;margin:9px 0 4px}
+.bk-msg{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;width:max-content;max-width:min(380px,calc(100vw - 64px));margin-bottom:3px;padding:4px 8px;border-radius:6px;
+  border:1px solid color-mix(in srgb,var(--red) 70%,transparent);background:color-mix(in srgb,var(--red) 16%,var(--surf));color:var(--t1);font:500 12px/1.45 system-ui,sans-serif;cursor:default}
+.bk-msg code{background:rgba(255,255,255,.12);border-radius:3px;padding:0 3px;font-size:11.5px}
+.bk-fix{border:0;border-radius:5px;background:#fff;color:#b0141f;font:600 12px system-ui,sans-serif;padding:1px 7px}
+.bk-grip{display:none;align-self:stretch;width:14px;margin:-6px 0 -6px -4px;touch-action:none;cursor:grab;background:radial-gradient(circle,rgba(255,255,255,.85) 1.3px,transparent 1.8px) 0 0/7px 7px}
+@media (pointer:coarse),(max-width:720px){.bk-grip{display:block}}
+.bk-trash{position:absolute;right:14px;bottom:14px;width:46px;height:46px;border-radius:12px;display:grid;place-items:center;color:var(--t3);background:var(--surf2);border:1px solid var(--line);transition:transform .12s}
+.bk-trash.on{color:#fff;background:var(--red);transform:scale(1.15)}
+.bk-float{position:fixed;left:0;top:0;z-index:50;pointer-events:none;filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}
+.bk-float.del{opacity:.45}
+body.bk-dragging,body.bk-dragging *{cursor:grabbing!important}
+.bk-json{display:flex;flex-direction:column;overflow:hidden}
+.bk-json .hd{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--t2)}
+.bk-json pre{margin:0;flex:1;overflow:auto;padding:8px 0 40px;font:12px/1.6 ui-monospace,Consolas,monospace}
+.bk-json .ln{padding:0 10px;white-space:pre;border-left:3px solid transparent;cursor:pointer}
+.bk-json .ln.on{background:color-mix(in srgb,var(--accent) 16%,transparent);border-left-color:var(--accent)}
+.bk-json .ln.bad{color:var(--red)}
+.bk-sum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-top:10px;font-size:13px;color:var(--t2)}
+.bk-sum b{color:var(--t1);font-weight:600}
+.bk-sum .bk-note{flex:1 1 220px;max-width:480px;padding:5px 10px;font-size:13px}
+.bk-cats{display:none;gap:8px;overflow-x:auto;margin-bottom:10px;padding:2px}
+.bk-cats button{flex:none;display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:6px 12px;background:var(--surf2);font-size:13px;font-weight:600}
+.bk-cats.del button{border-color:var(--red);color:var(--red)}
+.bk-pop{position:fixed;z-index:46;width:max-content;max-width:calc(100vw - 16px);padding:12px;border-radius:12px;background:var(--toast);border:1px solid var(--line);box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.bk-pop .t{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2);margin-bottom:8px}
+.bk-mods{display:flex;flex-wrap:wrap;gap:4px}
+.bk-mods button{border:1px solid var(--line);background:var(--surf2);color:var(--t2);border-radius:7px;padding:3px 9px;font:600 12px ui-monospace,Consolas,monospace}
+.bk-mods button.on{background:var(--accent);border-color:var(--accent);color:var(--ink)}
+.bk-kbd{--u:min(27px,calc((100vw - 52px)/18.5));display:flex;flex-direction:column;gap:3px;margin:10px 0}
+.bk-kbd .r{display:flex}.bk-kbd .r0{margin-bottom:calc(var(--u)*.22)}
+.bk-kbd .k{flex:none;height:calc(var(--u) - 3px);margin-right:3px;padding:0;border:0;border-radius:4px;background:var(--surf2);color:var(--t1);font:600 calc(var(--u)*.38)/1 system-ui,sans-serif;box-shadow:inset 0 -2px 0 rgba(0,0,0,.22);overflow:hidden;white-space:nowrap}
+.bk-kbd .k:hover{background:color-mix(in srgb,var(--accent) 30%,var(--surf2))}
+.bk-kbd .k.on{background:var(--accent);color:var(--ink)}
+.bk-kbd .k.md{color:var(--t2)}
+.bk-pad{position:relative;width:300px;max-width:100%;aspect-ratio:16/9;margin:4px 0 10px;border-radius:8px;background:#0b1018 linear-gradient(90deg,transparent 49.8%,rgba(255,255,255,.08) 50%,transparent 50.2%),linear-gradient(transparent 49.6%,rgba(255,255,255,.08) 50%,transparent 50.4%);border:1px solid var(--line);cursor:crosshair;touch-action:none}
+.bk-pad i{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.bk-pop .bk-num{background:var(--surf2);color:var(--t1);border:1px solid var(--line)}
+.bk-menu{position:fixed;right:auto;top:auto;z-index:47}
+.bk-imp{max-width:900px!important;max-height:calc(100dvh - 32px);overflow:auto}
+.bk-imp .g{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+.bk-imp textarea{min-height:300px;font:12.5px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+.bk-imp .code{min-height:300px;max-height:52vh;overflow:auto;white-space:pre;font-size:12.5px;margin:0}
+.bk-list{max-height:60vh;overflow:auto;padding-top:6px}
+@media (max-width:1100px){.bk-grid{grid-template-columns:220px minmax(0,1fr) 280px}.bk-grid.nojson{grid-template-columns:220px minmax(0,1fr)}}
+@media (max-width:720px){
+  .bk-grid,.bk-grid.nojson{display:block;height:auto;min-height:0}
+  .bk-tb{display:none}.bk-cats{display:flex}
+  .bk-ws{height:auto;min-height:52vh;overflow:visible}
+  .bk-canvas{min-width:0;padding:14px 12px 90px}
+  .bk-json{margin-top:12px;max-height:60vh}
+  .bk-trash{position:fixed;bottom:84px;right:16px;z-index:48;display:none}.bk-trash.drag{display:grid}
+  .bk-imp .g{grid-template-columns:1fr}.bk-imp textarea,.bk-imp .code{min-height:160px}
+  .bk-pop{left:0!important;right:0;bottom:0;top:auto!important;width:auto;max-width:none;border-radius:16px 16px 0 0;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+}`;
+if (!document.getElementById('bk-css')) {
+  const st = document.createElement('style');
+  st.id = 'bk-css'; st.textContent = CSS;
+  document.head.appendChild(st);
+}
+
+// ---- 积木的种类、分类、文字（术语照 site/i18n/glossary.md） ----
+const CAT = {
+  kb: [() => L('键盘', 'Keyboard'), ['tap', 'down', 'up', 'text', 'media']],
+  ms: [() => L('鼠标', 'Mouse'), ['moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel']],
+  tm: [() => L('时间', 'Timing'), ['wait', 'waitr']],
+  fl: [() => L('流程', 'Flow'), ['repeat']],
 };
-const ADD_ORDER = ['key', 'type', 'wait', 'click', 'moveto', 'move', 'scroll', 'repeat', 'down', 'up', 'press', 'release'];
+const CATOF = {};
+for (const [c, [, ks]] of Object.entries(CAT)) for (const k of ks) CATOF[k] = c;
+const WORD = {
+  tap: ['点按', 'Tap'], down: ['按住', 'Key down'], up: ['松开', 'Key up'], text: ['打字', 'Type'], media: ['多媒体', 'Media'],
+  moveto: ['移到', 'Move to'], move: ['移动', 'Move'], click: ['点击', 'Click'], press: ['按住鼠标', 'Mouse down'], release: ['松开鼠标', 'Mouse up'],
+  wheel: ['滚轮', 'Scroll'], hwheel: ['横向滚轮', 'H-scroll'], wait: ['等待', 'Wait'], waitr: ['随机等待', 'Random wait'], repeat: ['重复', 'Repeat'],
+};
+const word = k => L(...(WORD[k] || ['?', '?']));
 const BTN = () => ({ left: L('左键', 'Left'), right: L('右键', 'Right'), middle: L('中键', 'Middle'), back: L('后退键', 'Back'), forward: L('前进键', 'Forward') });
-const kindOf = s => Object.keys(KIND).find(k => k in s);
-const pstr = path => path.map(i => `steps[${i}]`).join('.');
+const MEDIA = () => ({ volume_up: L('音量加', 'Volume up'), volume_down: L('音量减', 'Volume down'), mute: L('静音', 'Mute'), play_pause: L('播放 / 暂停', 'Play / Pause'),
+  next: L('下一首', 'Next track'), prev: L('上一首', 'Previous track'), stop: L('停止播放', 'Stop'), brightness_up: L('亮度加', 'Brightness up'), brightness_down: L('亮度减', 'Brightness down') });
+// 组合里的修饰键写 Ctrl / Shift / Win（右边的带 R）；单按的左右修饰键写 LShift / RShift（capOf）
+const MODL = { ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', gui: 'Win', rctrl: 'RCtrl', rshift: 'RShift', ralt: 'RAlt', rgui: 'RWin' };
+// 键盘布局（标准 87 键）：名字[:宽度]，_宽度 是空隙
+const KBD = ['ESC _1 F1 F2 F3 F4 _.5 F5 F6 F7 F8 _.5 F9 F10 F11 F12 _.5 PRINTSCREEN SCROLLLOCK PAUSE',
+  'GRAVE 1 2 3 4 5 6 7 8 9 0 MINUS EQUAL BACKSPACE:2 _.5 INSERT HOME PGUP',
+  'TAB:1.5 Q W E R T Y U I O P LBRACKET RBRACKET BACKSLASH:1.5 _.5 DELETE END PGDN',
+  'CAPSLOCK:1.75 A S D F G H J K L SEMICOLON QUOTE ENTER:2.25',
+  'LSHIFT:2.25 Z X C V B N M COMMA PERIOD SLASH RSHIFT:2.75 _1.5 UP',
+  'LCTRL:1.25 LGUI:1.25 LALT:1.25 SPACE:6.25 RALT:1.25 RGUI:1.25 MENU:1.25 RCTRL:1.25 _.5 LEFT DOWN RIGHT'].map(r => r.split(' '));
+const KL = { ESC: 'Esc', PRINTSCREEN: 'PrtSc', SCROLLLOCK: 'ScrLk', PAUSE: 'Pause', GRAVE: '`', MINUS: '-', EQUAL: '=', BACKSPACE: '⌫', INSERT: 'Ins', HOME: 'Home',
+  PGUP: 'PgUp', TAB: 'Tab', LBRACKET: '[', RBRACKET: ']', BACKSLASH: '\\', DELETE: 'Del', END: 'End', PGDN: 'PgDn', CAPSLOCK: 'Caps', SEMICOLON: ';', QUOTE: "'",
+  ENTER: 'Enter', LSHIFT: 'Shift', RSHIFT: 'Shift', COMMA: ',', PERIOD: '.', SLASH: '/', UP: '↑', LCTRL: 'Ctrl', LGUI: 'Win', LALT: 'Alt', SPACE: 'Space', RALT: 'Alt',
+  RGUI: 'Win', MENU: 'Menu', RCTRL: 'Ctrl', LEFT: '←', DOWN: '↓', RIGHT: '→' };
+const capOf = k => typeof k === 'string' && k.toLowerCase() === 'all' ? L('全部', 'All')
+  : ({ BACKSPACE: 'Backspace', LSHIFT: 'LShift', RSHIFT: 'RShift', LCTRL: 'LCtrl', RCTRL: 'RCtrl', LALT: 'LAlt', RALT: 'RAlt', LGUI: 'LWin', RGUI: 'RWin' })[k] || KL[k] || k;
 
-// 浏览器 KeyboardEvent.code → 87 键名（小写写法同 SDK 计划）
-const CODE = { Enter: 'enter', Escape: 'esc', Backspace: 'backspace', Tab: 'tab', Space: 'space', Minus: 'minus', Equal: 'equal',
-  BracketLeft: 'lbracket', BracketRight: 'rbracket', Backslash: 'backslash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'grave',
-  Comma: 'comma', Period: 'period', Slash: 'slash', CapsLock: 'capslock', PrintScreen: 'printscreen', ScrollLock: 'scrolllock',
-  Pause: 'pause', Insert: 'insert', Home: 'home', PageUp: 'pgup', Delete: 'delete', End: 'end', PageDown: 'pgdn',
-  ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up', ContextMenu: 'menu' };
-const MODCODE = { ControlLeft: 'lctrl', ControlRight: 'rctrl', ShiftLeft: 'lshift', ShiftRight: 'rshift', AltLeft: 'lalt', AltRight: 'ralt', MetaLeft: 'lgui', MetaRight: 'rgui' };
-function keyName(code) {
+// 浏览器 KeyboardEvent.code → 87 键名（录键、整段录制用）
+const CODE = { Enter: 'ENTER', Escape: 'ESC', Backspace: 'BACKSPACE', Tab: 'TAB', Space: 'SPACE', Minus: 'MINUS', Equal: 'EQUAL', BracketLeft: 'LBRACKET',
+  BracketRight: 'RBRACKET', Backslash: 'BACKSLASH', Semicolon: 'SEMICOLON', Quote: 'QUOTE', Backquote: 'GRAVE', Comma: 'COMMA', Period: 'PERIOD', Slash: 'SLASH',
+  CapsLock: 'CAPSLOCK', PrintScreen: 'PRINTSCREEN', ScrollLock: 'SCROLLLOCK', Pause: 'PAUSE', Insert: 'INSERT', Home: 'HOME', PageUp: 'PGUP', Delete: 'DELETE',
+  End: 'END', PageDown: 'PGDN', ArrowRight: 'RIGHT', ArrowLeft: 'LEFT', ArrowDown: 'DOWN', ArrowUp: 'UP', ContextMenu: 'MENU' };
+const MODCODE = { ControlLeft: ['ctrl', 'LCTRL'], ControlRight: ['rctrl', 'RCTRL'], ShiftLeft: ['shift', 'LSHIFT'], ShiftRight: ['rshift', 'RSHIFT'],
+  AltLeft: ['alt', 'LALT'], AltRight: ['ralt', 'RALT'], MetaLeft: ['gui', 'LGUI'], MetaRight: ['rgui', 'RGUI'] };
+function keyOfCode(code) {
   if (CODE[code]) return CODE[code];
-  let m = code.match(/^Key([A-Z])$/) || code.match(/^Digit(\d)$/) || code.match(/^(F(?:[1-9]|1[0-2]))$/);
-  return m ? m[1].toLowerCase() : null;
+  const m = code.match(/^Key([A-Z])$/) || code.match(/^Digit(\d)$/) || code.match(/^(F(?:[1-9]|1[0-2]))$/);
+  return m ? m[1] : null;
 }
-function comboOf(e) {
-  const name = keyName(e.code);
-  if (!name) return null;
-  const mods = [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt', e.metaKey && 'gui'].filter(Boolean);
-  return [...mods, name].join('+');
+const evMods = e => [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt', e.metaKey && 'gui'].filter(Boolean);
+
+// ---- 编辑模型：节点 {id, s（步骤，不含 steps）, kids（重复的子节点）, fold} ----
+let seq = 0;
+const nid = () => 'b' + (++seq);
+const clone = o => structuredClone(o);
+function nodeOf(step) {
+  const { steps, ...s } = step && typeof step === 'object' ? step : { text: String(step) };
+  const n = { id: nid(), s };
+  if ('repeat' in s) n.kids = (Array.isArray(steps) ? steps : []).map(nodeOf);
+  return n;
 }
-const caps = combo => combo.split('+').map(p => p || '+');
+const META = ['v', 'name', 'mode', 'author', 'rev', 'note'];
+function stateOf(doc) {
+  const meta = { v: 2 };
+  for (const k of META.slice(1)) if (k in doc) meta[k] = doc[k];
+  for (const k of Object.keys(doc)) if (!META.includes(k) && k !== 'steps') meta[k] = doc[k];
+  return { meta, nodes: (Array.isArray(doc.steps) ? doc.steps : []).map(nodeOf) };
+}
+const stepsOf = ns => ns.map(n => n.kids ? (({ repeat, ...rest }) => ({ repeat, ...rest, steps: stepsOf(n.kids) }))(n.s) : n.s);
+const docOf = cur => ({ ...cur.meta, steps: stepsOf(cur.nodes) });
+function find(nodes, id, parent = null) {
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].id === id) return { list: nodes, i, node: nodes[i], parent };
+    if (nodes[i].kids) { const r = find(nodes[i].kids, id, nodes[i]); if (r) return r; }
+  }
+  return null;
+}
+const listOf = (cur, list) => list === 'root' ? cur.nodes : find(cur.nodes, list)?.node.kids;
+const reid = n => ({ ...n, id: nid(), kids: n.kids && n.kids.map(reid) });
+const ids = n => [n.id, ...(n.kids || []).flatMap(ids)];
 
-// ---- 文档操作（宏很小，整份深拷贝再改） ----
-const clone = d => JSON.parse(JSON.stringify(d));
-function listAt(doc, parent) { let l = doc.steps; for (const i of parent) l = l[i].steps; return l; }
+/** 校验路径 → 节点与步骤内的余下路径 */
+function locate(nodes, path) {
+  let list = nodes, node = null, i = 0;
+  if (path[0] !== 'steps') return { node: null, rest: path };
+  for (i = 1; i < path.length && typeof path[i] === 'number' && list && list[path[i]]; i += 2) {
+    node = list[path[i]];
+    if (path[i + 1] !== 'steps' || typeof path[i + 2] !== 'number') { i++; break; }
+    list = node.kids;
+  }
+  return { node, rest: path.slice(node ? i : 1) };
+}
 
-/** 整段录制：可打字符并进打字积木，其它是按键积木；两次按键隔 0.3 秒以上插等待（按 50 ms 取整） */
-function useRecorder(onStep) {
-  const [on, setOn] = useState(false);
-  const last = useRef(0);
+// ---- JSON：每个步骤一行，重复展开；行带节点 id，给高亮与点选 ----
+const fmt = v => Array.isArray(v) ? '[' + v.map(fmt).join(', ') + ']'
+  : v && typeof v === 'object' ? '{' + Object.entries(v).map(([k, x]) => JSON.stringify(k) + ': ' + fmt(x)).join(', ') + '}' : JSON.stringify(v);
+function lines(cur) {
+  const out = [{ t: '{' }];
+  for (const [k, v] of Object.entries(cur.meta)) out.push({ t: `  ${JSON.stringify(k)}: ${fmt(v)},` });
+  out.push({ t: '  "steps": [' });
+  const walk = (ns, ind) => ns.forEach((n, i) => {
+    const c = i < ns.length - 1 ? ',' : '';
+    if (!n.kids) return out.push({ t: ind + fmt(n.s) + c, id: n.id });
+    const { repeat, ...rest } = n.s, head = fmt({ repeat, ...rest }).slice(0, -1) + ', "steps": [';
+    if (!n.kids.length) return out.push({ t: ind + head + ']}' + c, id: n.id });
+    out.push({ t: ind + head, id: n.id });
+    walk(n.kids, ind + '  ');
+    out.push({ t: ind + ']}' + c, id: n.id });
+  });
+  walk(cur.nodes, '    ');
+  out.push({ t: '  ]' }, { t: '}' });
+  return out;
+}
+
+// 没保存的修改在本浏览器留一份（离开页面、刷新、断网时的保险），下次打开同一个宏且设备上的 rev 没变时问要不要恢复
+const DRAFT_LS = 'stick.edit.draft';
+const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { return null; } };
+const norm = d => JSON.stringify(docOf(stateOf(d)));   // 统一字段顺序后的文本，判断改没改
+
+// ---- 字段 ----
+const Tag = ({ c, n, x }) => c.names ? html`<i class=${'bk-tag' + (x ? ' x' : '')} title=${x ? L('宏扩展字段', 'Macro extension field') : L('与 HID 接口同名的字段', 'Same field as the HID API')}>${n}</i>` : null;
+const W = ({ t }) => html`<span class="bk-w">${t}</span>`;
+const U = ({ t }) => html`<span class="bk-u">${t}</span>`;
+
+/** 数字：输入时实时写（错了先标红），失焦或回车时按范围收拢 */
+function Num({ v, min, max, dec, on, ro }) {
+  const [txt, setTxt] = useState(null);
+  const nm = n => { n = dec ? Math.round(n * 10) / 10 : Math.round(n); return Math.min(max, Math.max(min, n)); };
+  const show = txt ?? String(v ?? '');
+  if (ro) return html`<span class="bk-fld bk-num">${show}</span>`;
+  return html`<input class="bk-fld bk-num" inputmode=${min < 0 ? 'text' : 'decimal'} value=${show} size=${Math.max(2, show.length)}
+    onInput=${e => { setTxt(e.target.value); const n = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(n)) on(n, true); }}
+    onBlur=${() => { const n = Number(txt); setTxt(null); if (txt != null) on(txt.trim() !== '' && Number.isFinite(n) ? nm(n) : nm(v ?? min), true); else if (typeof v === 'number' && nm(v) !== v) on(nm(v)); }}
+    onKeyDown=${e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { setTxt(null); e.target.blur(); } }} />`;
+}
+const Sel = ({ v, opts, on, ro }) => html`<select class="bk-fld" disabled=${ro} value=${v} onChange=${e => on(e.target.value)}>
+  ${!(v in opts) && html`<option value=${v}>${String(v)}</option>`}${Object.entries(opts).map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select>`;
+
+function Keys({ n, c, k, ro }) {
+  const mods = n.s.mods || [], key = n.s[k];
+  return html`<button class="bk-fld bk-keys" disabled=${ro} title=${L('选键', 'Choose key')} onClick=${e => c.pop('key', n.id, e.currentTarget)}>
+    ${mods.length > 0 && html`<${Tag} c=${c} n="mods" />`}${mods.map(m => html`<span class="bk-k">${MODL[String(m).toLowerCase()] || m}</span>`)}${mods.length > 0 && '+'}
+    <${Tag} c=${c} n=${k} /><span class="bk-k">${capOf(key) || '?'}</span></button>`;
+}
+
+function Sentence({ n, c, ro }) {
+  const s = n.s, k = V.kindOf(s);
+  const set = (p, co) => c.set(n.id, p, co);
+  const ck = f => (v, co) => set({ [f]: v }, co && f + n.id);
+  const T = (nm, x) => html`<${Tag} c=${c} n=${nm} x=${x} />`;
+  const w = html`<${W} t=${word(k)} />`;
+  switch (k) {
+    case 'tap': case 'down': case 'up': return html`${w}<${Keys} n=${n} c=${c} k=${k} ro=${ro} />`;
+    case 'text': return html`${w}${T('text', s.text && s.text.length > 256)}${ro ? html`<span class="bk-fld">"${s.text}"</span>`
+      : html`<textarea class="bk-fld bk-txt" rows="1" spellcheck="false" value=${s.text} onInput=${e => set({ text: e.target.value }, 'text' + n.id)} />`}`;
+    case 'media': return html`${w}${T('media')}<${Sel} v=${typeof s.media === 'string' ? s.media.toLowerCase() : s.media} opts=${MEDIA()} on=${ck('media')} ro=${ro} />`;
+    case 'moveto': return html`${w}${T('moveto', 1)}<button class="bk-fld bk-pt" disabled=${ro} title=${L('在小屏幕上取点', 'Pick on the mini screen')}
+      onClick=${e => c.pop('moveto', n.id, e.currentTarget)}><${Icon} n="mouse" />${s.moveto?.[0]}%, ${s.moveto?.[1]}%</button>`;
+    case 'move': return html`${w}${T('move')}<${U} t="X" /><${Num} v=${s.move?.[0]} min=${-2000} max=${2000} ro=${ro} on=${(v, co) => set({ move: [v, s.move[1]] }, co && 'mv' + n.id)} />
+      <${U} t="Y" /><${Num} v=${s.move?.[1]} min=${-2000} max=${2000} ro=${ro} on=${(v, co) => set({ move: [s.move[0], v] }, co && 'mv' + n.id)} />`;
+    case 'click': return html`${w}${T('click')}<${Sel} v=${s.click} opts=${BTN()} on=${ck('click')} ro=${ro} />${T('n', 1)}<${U} t="×" />
+      <${Num} v=${s.n || 1} min=${1} max=${10} ro=${ro} on=${(v, co) => set({ n: v === 1 ? undefined : v }, co && 'n' + n.id)} />`;
+    case 'press': case 'release': return html`${w}${T(k)}<${Sel} v=${s[k]} opts=${BTN()} on=${ck(k)} ro=${ro} />`;
+    case 'wheel': case 'hwheel': {   // 方向 + 格数
+      const v = s[k], dir = k === 'wheel' ? { up: L('向上', 'Up'), down: L('向下', 'Down') } : { right: L('向右', 'Right'), left: L('向左', 'Left') };
+      const pos = Object.keys(dir)[0], neg = Object.keys(dir)[1];
+      return html`${w}${T(k)}<${Sel} v=${v < 0 ? neg : pos} opts=${dir} ro=${ro} on=${d => set({ [k]: (d === neg ? -1 : 1) * Math.abs(v || 1) })} />
+        <${Num} v=${Math.abs(v)} min=${1} max=${127} ro=${ro} on=${(m, co) => set({ [k]: (v < 0 ? -1 : 1) * m }, co && k + n.id)} /><${U} t=${L('格', 'notches')} />`;
+    }
+    case 'wait': return html`${w}${T('wait', s.wait > 5000)}<${Num} v=${s.wait} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${ck('wait')} /><${U} t=${L('毫秒', 'ms')} />`;
+    case 'waitr': return html`${w}${T('wait', 1)}<${Num} v=${s.wait[0]} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${(v, co) => set({ wait: [v, s.wait[1]] }, co && 'w' + n.id)} />
+      <${U} t=${L('到', 'to')} /><${Num} v=${s.wait[1]} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${(v, co) => set({ wait: [s.wait[0], v] }, co && 'w' + n.id)} /><${U} t=${L('毫秒', 'ms')} />`;
+    case 'repeat': return html`${w}${T('repeat', 1)}<${Num} v=${s.repeat} min=${1} max=${1000} ro=${ro} on=${ck('repeat')} /><${U} t=${L('次', 'times')} />
+      ${n.fold && html`<${U} t=${L(`（已折叠 ${ids(n).length - 1} 块）`, `(${ids(n).length - 1} blocks folded)`)} />`}${!n.fold && T('steps', 1)}`;
+  }
+  return html`<${W} t=${L('不认识的步骤', 'Unknown step')} />${T(Object.keys(s).join(' '))}`;
+}
+
+function Caption({ n, c }) {
+  const ref = useRef(), born = useRef(0);
+  // 「添加名称」后立即聚焦（布局阶段，免得头几个键落空）；刚建出来的一小会儿失焦不删空名称
+  useLayoutEffect(() => { if (c.focus === n.id && ref.current) { born.current = Date.now(); ref.current.focus(); c.focused(); } }, [c.focus]);
+  return html`<label class="bk-cap"><${Icon} n="edit" /><${Tag} c=${c} n="label" x=${1} /><input ref=${ref} class="bk-fld" value=${n.s.label} placeholder=${L('名称', 'Label')} maxlength="24"
+    onInput=${e => c.set(n.id, { label: e.target.value }, 'lbl' + n.id)} onBlur=${e => { if (!e.target.value && Date.now() - born.current > 400) c.set(n.id, { label: undefined }); }} /></label>`;
+}
+
+/** 一条错误：位置里的字段名 + 说明；猜得出的给「改成」 */
+function Err({ e, n, c }) {
+  const rest = e.rest || [];
+  const field = e.kind === 'extra' ? e.key : rest.filter(x => typeof x === 'string').join('.');
+  const text = e.kind === 'rule' ? L(e.zh, e.en)
+    : e.kind === 'pattern' && rest[0] === 'text' ? L('只能打英文、数字、符号与换行、制表（键盘设备打不了中文）', 'Only ASCII letters, digits, symbols, newline and tab can be typed')
+    : e.kind === 'minItems' && rest[0] === 'steps' ? L('重复里面要有积木', 'Put at least one block inside the repeat')
+    : msg(e);
+  let fix = null;
+  if (e.near != null && (e.kind === 'enum' || e.kind === 'extra' || e.kind === 'form')) {
+    fix = e.kind === 'enum' ? [JSON.stringify(e.near), () => c.setPath(n.id, rest, e.near)]
+      : [e.near, () => c.rename(n.id, e.kind === 'extra' ? e.key : e.unknown[0], e.near)];
+  } else if (e.fix && ['form', 'extra', 'required', 'multi', 'type'].includes(e.kind)) fix = [fmt(e.fix.value), () => c.replace(n.id, e.fix.value)];
+  return html`<div class="bk-msg" onPointerDown=${ev => ev.stopPropagation()}><span>${field && html`<code>${field}</code> `}${text}</span>
+    ${fix && html`<button class="bk-fix" onClick=${fix[1]}>${L('改成 ', 'Use ')}${fix[0]}</button>`}</div>`;
+}
+
+function Block({ n, c, depth, ro }) {
+  const k = V.kindOf(n.s), errs = !ro && c.errs.get(n.id);
+  const cls = `bk-b bk-${CATOF[k] || 'kb'}${k === 'repeat' ? ' bk-c' : ''}${n.fold ? ' fold' : ''}${!ro && c.sel === n.id ? ' sel' : ''}${errs ? ' bad' : ''}`;
+  const h = ro ? {} : { onPointerDown: e => c.down(e, n.id), onContextMenu: e => c.menu(e, n.id) };
+  const row = html`<div class="bk-row" ...${h}>${!ro && html`<span class="bk-grip" title=${L('拖动', 'Drag')} />`}
+    ${'label' in n.s && html`<${Caption} n=${n} c=${c} />`}<${Sentence} n=${n} c=${c} ro=${ro} /></div>`;
+  // 错误写在积木下面（不撑宽积木）
+  const msgs = errs && html`<div class="bk-errs">${errs.map(e => html`<${Err} e=${e} n=${n} c=${c} />`)}</div>`;
+  if (k !== 'repeat' || n.fold) return html`<div class=${cls} data-id=${ro ? undefined : n.id}>${row}${msgs}</div>`;
+  return html`<div class=${cls} data-id=${ro ? undefined : n.id}>${row}
+    <div class="bk-mouth"><${Stack} nodes=${n.kids || []} list=${n.id} c=${c} depth=${depth + 1} ro=${ro} /></div><div class="bk-foot" ...${h} />${msgs}</div>`;
+}
+
+function Stack({ nodes, list, c, depth, ro }) {
+  const t = !ro && c.dv && c.dv.target, mk = t && t.list === list ? t.index : -1;
+  const marker = html`<div class="bk-b bk-mk" key="mk"><div class="bk-row" style=${`height:${c.dv?.mh}px;width:${c.dv?.mw}px`} /></div>`;
+  const out = [];
+  nodes.forEach((n, i) => { if (i === mk) out.push(marker); out.push(html`<${Block} key=${n.id} n=${n} c=${c} depth=${depth} ro=${ro} />`); });
+  if (mk >= nodes.length) out.push(marker);
+  return html`<div class="bk-stack" data-list=${ro ? undefined : list}>${out}
+    ${!ro && !nodes.length && mk < 0 && html`<div class="bk-hint">${list === 'root' ? L('从积木箱拖积木到这里', 'Drag blocks here from the toolbox') : L('拖积木到这里', 'Drop blocks here')}</div>`}</div>`;
+}
+
+// ---- 弹出编辑器 ----
+function Pop({ r, onClose, children }) {
+  const ref = useRef();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || innerWidth <= 720) return;
+    const w = el.offsetWidth, hgt = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    el.style.top = (r.bottom + 6 + hgt > innerHeight - 8 && r.top - 6 - hgt > 8 ? r.top - 6 - hgt : Math.min(r.bottom + 6, innerHeight - hgt - 8)) + 'px';
+  });
   useEffect(() => {
-    if (!on) return;
-    last.current = 0;
-    const kd = e => {
-      if (MODCODE[e.code]) return;
-      e.preventDefault();
-      const now = performance.now();
-      const gap = last.current ? now - last.current : 0;
-      last.current = now;
-      const ch = e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key >= ' ' && e.key <= '~' ? e.key : null;
-      const combo = ch ? null : comboOf(e);
-      if (!ch && !combo) { toast(L(`${e.code} 不在标准 87 键里，没录`, `${e.code} is not in the 87-key set; skipped`), 'err'); return; }
-      onStep(ch, combo, gap >= 300 ? Math.min(600000, Math.round(gap / 50) * 50) : 0);
-    };
-    addEventListener('keydown', kd, true);
-    return () => removeEventListener('keydown', kd, true);
-  }, [on]);
-  return [on, setOn];
+    const f = e => { if (ref.current && !ref.current.contains(e.target) && !e.target.closest('.bk-fld')) onClose(); };
+    document.addEventListener('pointerdown', f);
+    return () => document.removeEventListener('pointerdown', f);
+  }, []);
+  return html`<div class="bk-pop" ref=${ref} style=${`left:${r.left}px;top:${r.bottom + 6}px`}>${children}</div>`;
 }
 
-function KeyField({ value, onChange }) {
+function KeyPop({ n, c, onClose }) {
+  const k = V.kindOf(n.s), key = n.s[k], mods = n.s.mods || [];
   const [rec, setRec] = useState(false);
-  const [edit, setEdit] = useState(false);
-  const mod = useRef(null);
+  const set = p => c.set(n.id, p);
   useEffect(() => {
     if (!rec) return;
+    const held = new Set();
+    let alone = null;
     const kd = e => {
-      e.preventDefault(); e.stopPropagation();
-      if (MODCODE[e.code]) { mod.current = MODCODE[e.code]; return; }
-      mod.current = null;
-      const c = comboOf(e);
-      if (c) { onChange(c); setRec(false); } else toast(L(`${e.code} 不在标准 87 键里`, `${e.code} is not in the 87-key set`), 'err');
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (MODCODE[e.code]) { held.add(e.code); alone = e.code; return; }
+      alone = null;
+      const name = keyOfCode(e.code);
+      if (!name) return toast(L(`${e.code} 不在标准 87 键里`, `${e.code} is not in the 87-key set`), 'err');
+      const ms = held.size ? [...held].map(x => MODCODE[x][0]) : evMods(e);
+      set(k === 'up' ? { up: name } : { [k]: name, mods: ms.length ? ms : undefined });
+      setRec(false);
     };
-    const ku = e => { if (MODCODE[e.code] && mod.current === MODCODE[e.code]) { onChange(mod.current); setRec(false); } };
+    const ku = e => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (MODCODE[e.code] && alone === e.code) { set(k === 'up' ? { up: MODCODE[e.code][1] } : { [k]: MODCODE[e.code][1], mods: undefined }); setRec(false); }
+      held.delete(e.code);
+    };
     addEventListener('keydown', kd, true); addEventListener('keyup', ku, true);
     return () => { removeEventListener('keydown', kd, true); removeEventListener('keyup', ku, true); };
   }, [rec]);
-  if (edit) return html`<input class="w" value=${value} autofocus onBlur=${() => setEdit(false)} onKeyDown=${e => e.key === 'Enter' && setEdit(false)}
-    onInput=${e => onChange(e.target.value)} placeholder=${L('如 ctrl+shift+s', 'e.g. ctrl+shift+s')} />`;
-  return html`<span class="row" style="gap:4px;flex-wrap:wrap;cursor:text" title=${L('点一下手动改', 'Click to edit')} onClick=${() => setEdit(true)}>
-      ${rec ? html`<span class="rec row" style="font-size:13px"><${Icon} n="rec" />${L('按下要录的键…', 'Press a key…')}</span>`
-        : caps(value || '').map((p, i) => html`${i ? html`<span class="plus">+</span>` : ''}<span class="cap">${p.toUpperCase()}</span>`)}</span>
-    <button class="btn sm ghost" onClick=${() => setRec(!rec)}>${rec ? L('取消', 'Cancel') : L('录键', 'Record key')}</button>`;
+  const tog = m => { const has = mods.includes(m), nx = has ? mods.filter(x => x !== m) : [...mods, m]; set({ mods: nx.length ? nx : undefined }); };
+  return html`<${Pop} r=${c.popR} onClose=${onClose}>
+    <div class="t"><span class="grow">${word(k)} · ${L('选键', 'Choose key')}</span>
+      <button class=${'btn sm ' + (rec ? 'danger' : 'ghost')} onClick=${() => setRec(!rec)}><${Icon} n="rec" />${rec ? L('按下要录的键…', 'Press a key…') : L('录键', 'Record key')}</button>
+      ${k === 'up' && html`<button class=${'btn sm ghost' + (String(key).toLowerCase() === 'all' ? ' bk-on' : '')} onClick=${() => set({ up: 'all' })}>${L('全部松开', 'Release all')}</button>`}
+      <button class="btn sm ghost icon-only" title=${L('关闭', 'Close')} onClick=${onClose}>✕</button></div>
+    ${k !== 'up' && html`<div class="bk-mods">${V.MODS.map(m => html`<button class=${mods.includes(m) ? 'on' : ''} onClick=${() => tog(m)}>${MODL[m]}</button>`)}</div>`}
+    <div class="bk-kbd">${KBD.map((r, i) => html`<div class=${'r r' + i}>${r.map(x => {
+      if (x[0] === '_') return html`<i style=${`width:calc(var(--u) * ${x.slice(1)})`} />`;
+      const [name, wd = 1] = x.split(':');
+      return html`<button class=${'k' + (name === String(key).toUpperCase() ? ' on' : '') + (KL[name] && name.length > 3 ? ' md' : '')} title=${name}
+        style=${`width:calc(var(--u) * ${wd} - 3px)`} onClick=${() => set({ [k]: name })}>${KL[name] || name}</button>`;
+    })}</div>`)}</div>
+    <div class="faint" style="font-size:12px">${L('字段', 'Fields')}: <code>${fmt(Object.fromEntries(Object.entries(n.s).filter(([f]) => f === k || f === 'mods')))}</code></div><//>`;
 }
 
-function Pad({ v, onChange }) {
-  const set = e => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const k = x => Math.round(Math.min(100, Math.max(0, x)) * 10) / 10;
-    onChange([k((e.clientX - r.left) / r.width * 100), k((e.clientY - r.top) / r.height * 100)]);
+function PointPop({ n, c, onClose }) {
+  const v = n.s.moveto || [50, 50];
+  const pick = e => {
+    const r = e.currentTarget.getBoundingClientRect(), q = x => Math.round(Math.min(100, Math.max(0, x)) * 10) / 10;
+    c.set(n.id, { moveto: [q((e.clientX - r.left) / r.width * 100), q((e.clientY - r.top) / r.height * 100)] }, 'pt' + n.id);
   };
-  return html`<div class="pad" title=${L('点一下设位置（主屏百分比）', 'Click to set the position (% of primary display)')} onClick=${set}><i style=${`left:${v[0]}%;top:${v[1]}%`} /></div>`;
+  return html`<${Pop} r=${c.popR} onClose=${onClose}>
+    <div class="t"><span class="grow">${L('移到 · 主屏位置（百分比）', 'Move to · position on the primary display (%)')}</span><button class="btn sm ghost icon-only" onClick=${onClose}>✕</button></div>
+    <div class="bk-pad" onPointerDown=${e => { e.currentTarget.setPointerCapture(e.pointerId); pick(e); }} onPointerMove=${e => e.buttons && pick(e)}><i style=${`left:${v[0]}%;top:${v[1]}%`} /></div>
+    <div class="row" style="gap:6px;font-size:13px">X <${Num} v=${v[0]} min=${0} max=${100} dec=${1} on=${(x, co) => c.set(n.id, { moveto: [x, v[1]] }, co && 'pt' + n.id)} /> %
+      <span style="width:8px" />Y <${Num} v=${v[1]} min=${0} max=${100} dec=${1} on=${(y, co) => c.set(n.id, { moveto: [v[0], y] }, co && 'pt' + n.id)} /> %
+      <span class="grow" /><button class="btn sm ghost" onClick=${() => c.set(n.id, { moveto: [50, 50] })}>${L('居中', 'Center')}</button></div><//>`;
 }
 
-const num = (v, f) => e => { const n = e.target.value === '' ? '' : Number(e.target.value); f(Number.isFinite(n) ? n : v); };
+/** 积木菜单：右键在光标处；长按放在积木下面（放不下放上面），不盖住积木 */
+function BlockMenu({ menu, items, onClose }) {
+  const ref = useRef();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight, r = menu.r;
+    let x = menu.x, y = menu.y;
+    if (r) { x = r.left; y = r.bottom + 8 + h <= innerHeight - 8 ? r.bottom + 8 : r.top - 8 - h >= 8 ? r.top - 8 - h : innerHeight - h - 8; }
+    el.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+    el.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  }, [menu]);
+  return html`<div style="position:fixed;inset:0;z-index:46" onPointerDown=${onClose} onContextMenu=${e => { e.preventDefault(); onClose(); }} />
+    <div class="menu bk-menu" ref=${ref} style=${`left:${menu.x}px;top:${menu.y}px`} onPointerDown=${e => e.stopPropagation()}>
+    ${items.filter(Boolean).map(it => it === 'hr' ? html`<hr />`
+      : html`<button class=${it[3] ? 'err' : ''} onClick=${() => { onClose(); it[2](); }}><${Icon} n=${it[0]} />${it[1]}</button>`)}</div>`;
+}
 
-function Fields({ s, set }) {
-  const k = kindOf(s);
-  if (k === 'key') return html`<${KeyField} value=${s.key} onChange=${v => set({ ...s, key: v })} />`;
-  if (k === 'down' || k === 'up') return html`<input class="w" list="keynames" value=${s[k]} onInput=${e => set({ ...s, [k]: e.target.value })} placeholder=${L('如 shift、a', 'e.g. shift, a')} />`;
-  if (k === 'type') return html`<input class="w" value=${s.type} maxlength="1000" onInput=${e => set({ ...s, type: e.target.value })} placeholder=${L('只能英文和符号', 'English letters and symbols only')} />`;
-  if (k === 'wait') {
-    const range = Array.isArray(s.wait);
-    return html`${range ? html`<input class="n" type="number" min="0" value=${s.wait[0]} onInput=${num(0, n => set({ ...s, wait: [n, s.wait[1]] }))} />
-        <span class="dim">${L('到', 'to')}</span><input class="n" type="number" min="0" value=${s.wait[1]} onInput=${num(0, n => set({ ...s, wait: [s.wait[0], n] }))} />`
-      : html`<input class="n" type="number" min="0" value=${s.wait} onInput=${num(0, n => set({ ...s, wait: n }))} />`}
-      <span class="dim">${L('毫秒', 'ms')}</span><label class="row dim" style="font-size:13px;gap:4px"><input type="checkbox" checked=${range}
-        onChange=${() => set({ ...s, wait: range ? s.wait[0] : [s.wait, Math.max(s.wait, s.wait * 2 || 500)] })} />${L('随机', 'Random')}</label>`;
+function Modal({ onClose, children, cls = '' }) {
+  return html`<div class="scrim" onClick=${e => e.target === e.currentTarget && onClose()}><div class=${'card sheet ' + cls}>${children}</div></div>`;
+}
+
+/** 贴入 v1（或 v2）宏 JSON，看升级后的 v2，载入后替换积木、模式与备注（宏名不变） */
+function Import({ onLoad, onClose }) {
+  const [txt, setTxt] = useState('');
+  let out = null, err = null;
+  if (txt.trim()) {
+    try { const d = JSON.parse(txt); out = V.upgrade(d); if (!out || typeof out !== 'object' || !Array.isArray(out.steps)) { err = L('要是宏 JSON：{"v":1, "steps":[…]}', 'Expected a macro: {"v":1, "steps":[…]}'); out = null; } }
+    catch (e) { err = L('JSON 格式不对：', 'Invalid JSON: ') + e.message; }
   }
-  if (k === 'move') return html`<span class="dim">${L('横', 'X')}</span><input class="n" type="number" value=${s.move[0]} onInput=${num(0, n => set({ ...s, move: [n, s.move[1]] }))} />
-    <span class="dim">${L('竖', 'Y')}</span><input class="n" type="number" value=${s.move[1]} onInput=${num(0, n => set({ ...s, move: [s.move[0], n] }))} /><span class="faint" style="font-size:12px">${L('像素，右 / 下为正', 'px, right / down positive')}</span>`;
-  if (k === 'moveto') return html`<span class="dim">${L('主屏', 'Screen')}</span><input class="n" type="number" step="0.1" value=${s.moveto[0]} onInput=${num(0, n => set({ ...s, moveto: [n, s.moveto[1]] }))} />
-    <span class="dim">${L('%，', '%,')}</span><input class="n" type="number" step="0.1" value=${s.moveto[1]} onInput=${num(0, n => set({ ...s, moveto: [s.moveto[0], n] }))} /><span class="dim">%</span>`;
-  if (k === 'click') return html`<select value=${s.click} onChange=${e => set({ ...s, click: e.target.value })}>${Object.entries(BTN()).map(([v, t]) => html`<option value=${v}>${t}</option>`)}</select>
-    <select value=${s.n || 1} onChange=${e => { const n = +e.target.value; const o = { ...s }; if (n > 1) o.n = n; else delete o.n; set(o); }}>
-      ${[1, 2, 3].map(n => html`<option value=${n}>${n === 1 ? L('单击', 'Single') : n === 2 ? L('双击', 'Double') : L('三击', 'Triple')}</option>`)}</select>`;
-  if (k === 'press' || k === 'release') return html`<select value=${s[k]} onChange=${e => set({ ...s, [k]: e.target.value })}>${Object.entries(BTN()).map(([v, t]) => html`<option value=${v}>${t}</option>`)}</select>
-    <span class="faint" style="font-size:12px">${k === 'press' ? L('之后的移动带着按键走（拖动、画线）', 'Later moves drag with the button held') : ''}</span>`;
-  if (k === 'scroll') return html`<input class="n" type="number" value=${s.scroll} onInput=${num(0, n => set({ ...s, scroll: n }))} /><span class="faint" style="font-size:12px">${L('格，正数向上', 'notches, positive is up')}</span>`;
-  if (k === 'repeat') return html`<input class="n" type="number" min="1" max="1000" value=${s.repeat} onInput=${num(1, n => set({ ...s, repeat: n }))} /><span class="dim">${L('次', 'times')}</span>`;
-  return html`<span class="err">${L('不认识的步骤', 'Unknown step')}</span>`;
-}
-
-function Block({ s, path, errs, ops, depth }) {
-  const k = kindOf(s), K = KIND[k] || { t: () => '?', ic: 'guide', c: 'var(--red)' };
-  const key = pstr(path);
-  const mine = errs.filter(e => e.path === key || e.path === key + '.steps');
-  const [lbl, setLbl] = useState('label' in s);
-  const set = v => ops.set(path, v);
-  return html`<div class=${'blk' + (mine.length ? ' bad' : '')} style=${`--c:${K.c}`}>
-    <div class="hd"><span class="kind"><${Icon} n=${K.ic} />${K.t()}</span><${Fields} s=${s} set=${set} />
-      <span class="ctl">
-        <button title=${L('上移', 'Move up')} onClick=${() => ops.move(path, -1)}><${Icon} n="up" /></button>
-        <button title=${L('下移', 'Move down')} onClick=${() => ops.move(path, 1)}><${Icon} n="down" /></button>
-        <button title=${L('复制', 'Duplicate')} onClick=${() => ops.dup(path)}><${Icon} n="copy" /></button>
-        ${k !== 'repeat' && depth < 3 && html`<button title=${L('放进重复', 'Wrap in repeat')} onClick=${() => ops.wrap(path)}><${Icon} n="repeat" /></button>`}
-        ${path.length > 1 && html`<button title=${L('移出重复', 'Move out of repeat')} onClick=${() => ops.unwrapOne(path)}><${Icon} n="back" /></button>`}
-        <button title=${L('删除', 'Delete')} onClick=${() => ops.del(path)}><${Icon} n="trash" /></button></span></div>
-    ${k === 'moveto' && html`<${Pad} v=${s.moveto} onChange=${v => set({ ...s, moveto: v })} />`}
-    ${lbl ? html`<input class="lbl" placeholder=${L('名称（显示在设备屏幕上，最长 8 个汉字）', 'Label on the device screen, up to 24 characters')} value=${s.label || ''}
-        onInput=${e => { const o = { ...s }; if (e.target.value) o.label = e.target.value; else delete o.label; set(o); }} />`
-      : html`<button class="link" style="font-size:12px;padding:2px 0" onClick=${() => setLbl(true)}>${L('+ 名称', '+ Label')}</button>`}
-    ${mine.map(e => html`<div class="msg">${e.msg}</div>`)}
-    ${k === 'repeat' && html`<div class="inner"><${List} steps=${s.steps || []} parent=${path} errs=${errs} ops=${ops} depth=${depth + 1} /></div>`}
-  </div>`;
-}
-
-function List({ steps, parent, errs, ops, depth }) {
-  return html`<div class="blocks">${steps.map((s, i) => html`<${Block} s=${s} path=${[...parent, i]} errs=${errs} ops=${ops} depth=${depth} />`)}
-    <div class="add">${ADD_ORDER.filter(k => k !== 'repeat' || depth < 3).map(k => html`<button onClick=${() => ops.add(parent, KIND[k].make())}>
-      <${Icon} n=${KIND[k].ic} />${KIND[k].t()}</button>`)}</div></div>`;
+  const n = out ? V.check(out).length : 0;
+  return html`<${Modal} onClose=${onClose} cls="bk-imp"><div class="row"><${Icon} n="import" /><h2 class="grow" style="margin:0">${L('导入 v1 JSON', 'Import v1 JSON')}</h2>
+      <button class="btn sm ghost icon-only" onClick=${onClose}>✕</button></div>
+    <p class="dim" style="font-size:13px;margin:8px 0 0">${L('贴入 v1 宏，右边是自动升级的 v2：', 'Paste a v1 macro; the upgraded v2 is on the right: ')}
+      <code>key</code> → <code>tap</code> + <code>mods</code> · <code>type</code> → <code>text</code> · <code>scroll</code> → <code>wheel</code> · <code>shift</code> → <code>LSHIFT</code></p>
+    <div class="g"><textarea class="json" spellcheck="false" value=${txt} placeholder='{"v": 1, "steps": [{"key": "ctrl+s"}]}' onInput=${e => setTxt(e.target.value)} />
+      <pre class="code">${out ? lines(stateOf(out)).map(l => l.t).join('\n') : err && html`<span class="err">${err}</span>`}</pre></div>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><span class=${'grow ' + (n ? 'err' : 'dim')} style="font-size:13px">${out && (n ? L(`升级后有 ${n} 处错误，载入后标红`, `${n} errors after upgrade; marked in red after loading`) : L('升级后校验通过', 'Valid after upgrade'))}</span>
+      <button class="btn" disabled=${!out} onClick=${() => onLoad(out)}>${L('载入编辑器', 'Load into editor')}</button></div><//>`;
 }
 
 function Conflict({ name, theirs, mine, onLoad, onCopy, onForce, onClose }) {
@@ -183,76 +490,302 @@ function parseHash() {
   return m ? { where: m[1], name: decodeURIComponent(m[2]) } : { where: 'fs', name: null };
 }
 
+// ---- 页面 ----
 export default function Edit({ pair }) {
-  const s = useStore();
-  const [src] = useState(parseHash);
-  const [doc, setDoc] = useState(null);
-  const [base, setBase] = useState(null);       // 打开时的 rev 与文本（判断改没改、冲突）
+  const st = useStore();
+  const [src, setSrc] = useState(parseHash);
+  const [H, setH] = useState(null);           // {cur, past, future, ck, t}
+  const [base, setBase] = useState(null);     // 打开时：{rev, text（统一顺序的 v2 文本）, v1}
+  const [restore, setRestore] = useState(null);   // 本浏览器里留着的没保存的修改
   const [busy, setBusy] = useState(false);
-  const [dlg, setDlg] = useState(null);
-  const [showJson, setShowJson] = useState(false);
+  const [dlg, setDlg] = useState(null);       // 冲突 {theirs, cur} | {trial:true}
+  const [rec, setRec] = useState(false);      // 整段录制
+  const [sel, setSel] = useState(null);
+  const [names, setNames] = useState(false);
+  const [json, setJson] = useState(() => innerWidth > 900);
+  const [dv, setDv] = useState(null);         // 拖动中：{items, rest, x, y, ox, oy, target, del, mh, mw}
+  const [pop, setPop] = useState(null);       // {type, id, r}
+  const [menu, setMenu] = useState(null);     // {id, x, y, r?}
+  const [sheet, setSheet] = useState(null);   // 'import' | 分类键（窄屏积木箱）
+  const [focus, setFocus] = useState(null);
+  const Hr = useRef(H); Hr.current = H;
+  const P = useRef(null), recLast = useRef(0), recAt = useRef(null);
+  const root = useRef(), ws = useRef(), tb = useRef(), trash = useRef(), cats = useRef();
+  const dkey = `${src.where}/${src.name || ''}`;
 
   useEffect(() => {
-    if (!s.paired) return;
-    if (!src.name) { const d = { v: 1, name: '', mode: 'once', author: 'blocks', rev: 0, steps: [] }; setDoc(d); setBase({ rev: 0, text: JSON.stringify(d) }); return; }
-    M.readMacro(src.where, src.name).then(d => { setDoc(d); setBase({ rev: d.rev || 0, text: JSON.stringify(d) }); },
-      e => { toast(errText(e), 'err'); location.hash = '#/macros'; });
-  }, [s.paired]);
-  const dirty = doc && base && JSON.stringify(doc) !== base.text;
+    document.body.classList.add('bk-wide');
+    return () => document.body.classList.remove('bk-wide');
+  }, []);
+
+  /** 换成一份文档（打开、载入设备上的版本）：v1 先升级；撤销历史清空 */
+  function open(raw, keepRestore) {
+    const doc = V.upgrade(raw);
+    if (!('name' in doc)) doc.name = src.name || '';
+    const text = norm(doc);
+    setH({ cur: stateOf(doc), past: [], future: [], ck: null, t: 0 });
+    setBase({ rev: raw.rev || 0, text, v1: raw.v === 1 });
+    setSel(null);
+    if (keepRestore) {
+      try { const d = JSON.parse(ls(DRAFT_LS)); if (d && d.k === dkey && d.rev === (raw.rev || 0) && norm(d.doc) !== text) setRestore(d.doc); } catch {}
+    }
+  }
+  useEffect(() => {
+    if (!st.paired) return;
+    if (!src.name) return open({ v: 2, name: '', mode: 'once', author: 'blocks', rev: 0, steps: [] }, true);
+    M.readMacro(src.where, src.name).then(d => {
+      if (!d || typeof d !== 'object' || !Array.isArray(d.steps)) throw new Error(L('文件不是宏 JSON', 'The file is not macro JSON'));
+      open(d, true);
+    }).catch(e => { toast(errText(e), 'err'); location.hash = '#/macros'; });
+  }, [st.paired, dkey]);
+  useEffect(() => {   // 同一页里换了地址（另一个宏、新建、改名后的新地址）：照新地址重新打开
+    const f = () => { const h = parseHash(); if (location.hash.startsWith('#/edit/') && `${h.where}/${h.name || ''}` !== dkey) { setH(null); setBase(null); setRestore(null); setSrc(h); } };
+    addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
+  }, [dkey]);
+
+  const cur = H && H.cur, doc = cur && docOf(cur);
+  const dirty = !!(doc && base && JSON.stringify(doc) !== base.text);
   useEffect(() => {
     const f = e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
     addEventListener('beforeunload', f); return () => removeEventListener('beforeunload', f);
   }, [dirty]);
+  useEffect(() => {   // 没保存的修改留一份；保存了（或改回原样）就删掉
+    if (!base) return;
+    if (dirty) ls(DRAFT_LS, JSON.stringify({ k: dkey, rev: base.rev, doc }));
+    else if (!restore) { try { if (JSON.parse(ls(DRAFT_LS))?.k === dkey) ls(DRAFT_LS, null); } catch {} }
+  }, [H && H.cur, base]);
 
-  const upd = fn => setDoc(d => { const n = clone(d); fn(n); return n; });
-  const ops = {
-    set: (path, v) => upd(d => { listAt(d, path.slice(0, -1))[path.at(-1)] = v; }),
-    add: (parent, step) => upd(d => { listAt(d, parent).push(step); }),
-    del: path => upd(d => { listAt(d, path.slice(0, -1)).splice(path.at(-1), 1); }),
-    dup: path => upd(d => { const l = listAt(d, path.slice(0, -1)); l.splice(path.at(-1) + 1, 0, clone(l[path.at(-1)])); }),
-    move: (path, dir) => upd(d => {
-      const l = listAt(d, path.slice(0, -1)), i = path.at(-1), j = i + dir;
-      if (j < 0 || j >= l.length) return;
-      [l[i], l[j]] = [l[j], l[i]];
-    }),
-    wrap: path => upd(d => { const l = listAt(d, path.slice(0, -1)), i = path.at(-1); l[i] = { repeat: 2, steps: [l[i]] }; }),
-    unwrapOne: path => upd(d => {   // 把这一步从所在的重复里挪到重复的下面
-      const parent = path.slice(0, -1), l = listAt(d, parent), [st] = l.splice(path.at(-1), 1);
-      const outer = listAt(d, parent.slice(0, -1));
-      outer.splice(parent.at(-1) + 1, 0, st);
-      if (!l.length) outer.splice(parent.at(-1), 1);   // 重复空了就去掉
-    }),
+  /** 改一次（可撤销）。fn 改传进来的副本，返回 false 放弃；ck 相同且 1.5 秒内的连续修改并成一步 */
+  const commit = (fn, ck) => setH(h => {
+    const c = clone(h.cur);
+    if (fn(c) === false) return h;
+    const co = ck && h.ck === ck && Date.now() - h.t < 1500;
+    return { cur: c, past: co ? h.past : [...h.past.slice(-99), h.cur], future: [], ck, t: Date.now() };
+  });
+  const undo = () => setH(h => h.past.length ? { cur: h.past.at(-1), past: h.past.slice(0, -1), future: [h.cur, ...h.future], ck: null } : h);
+  const redo = () => setH(h => h.future.length ? { cur: h.future[0], past: [...h.past, h.cur], future: h.future.slice(1), ck: null } : h);
+  const at = (c, id) => find(c.nodes, id);
+  const setStep = (id, p, ck) => commit(c => {
+    const f = at(c, id); if (!f) return false;
+    const s = { ...f.node.s, ...p };
+    for (const k of Object.keys(p)) if (p[k] === undefined) delete s[k];
+    f.node.s = s;
+  }, ck);
+  const remove = id => { commit(c => { const f = at(c, id); if (!f) return false; f.list.splice(f.i, 1); }); if (sel === id) setSel(null); };
+  const dup = id => {
+    const f = find(Hr.current.cur.nodes, id);
+    if (!f) return;
+    const n = reid(clone(f.node));
+    commit(c => { const g = at(c, id); g.list.splice(g.i + 1, 0, n); });
+    setSel(n.id);
   };
-  const [rec, setRec] = useRecorder((ch, combo, gap) => upd(d => {
-    if (gap) d.steps.push({ wait: gap });
-    const last = d.steps.at(-1);
-    if (ch && last && 'type' in last && !gap) last.type += ch;
-    else d.steps.push(ch ? { type: ch } : { key: combo });
-  }));
+  const shift = (id, d) => commit(c => {
+    const f = at(c, id); if (!f) return false;
+    const j = f.i + d;
+    if (j >= 0 && j < f.list.length) { [f.list[f.i], f.list[j]] = [f.list[j], f.list[f.i]]; return; }
+    if (!f.parent) return false;   // 到头了：移出所在的重复
+    const g = at(c, f.parent.id);
+    f.list.splice(f.i, 1);
+    g.list.splice(g.i + (d > 0 ? 1 : 0), 0, f.node);
+  });
+  const append = kind => {
+    const n = nodeOf(V.make(kind));
+    commit(c => { const f = sel && at(c, sel); if (f) f.list.splice(f.i + 1, 0, n); else c.nodes.push(n); });
+    setSel(n.id);
+    setTimeout(() => document.querySelector(`[data-id="${n.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30);
+  };
 
-  if (!s.paired) return html`<div class="note"><${Icon} n="key" cls="warn" /><span class="grow">${L('配对后才能编辑宏。', 'Pair this browser to edit macros.')}</span><button class="btn sm" onClick=${pair}>${L('配对', 'Pair')}</button></div>`;
-  if (!doc) return html`<div class="empty">${L('读取中…', 'Loading…')}</div>`;
+  // ---- 整段录制：可打字符并进打字，其它变成点按（带修饰键），两次按键隔 0.3 秒以上插等待（按 50 ms 取整）；
+  // 加在选中的积木后面（没选中加在最后），之后接着往下加 ----
+  useEffect(() => {
+    if (!rec) return;
+    recLast.current = 0; recAt.current = sel;
+    document.activeElement?.blur?.();
+    const kd = e => {
+      if (MODCODE[e.code]) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.repeat) return;
+      const now = performance.now(), gap = recLast.current ? now - recLast.current : 0;
+      recLast.current = now;
+      const ch = e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key >= ' ' && e.key <= '~' ? e.key : null;
+      const name = ch ? null : keyOfCode(e.code);
+      if (!ch && !name) return toast(L(`${e.code} 不在标准 87 键里，没录`, `${e.code} is not in the 87-key set; skipped`), 'err');
+      const ms = evMods(e), wait = gap >= 300 ? Math.min(V.WAIT_MAX, Math.round(gap / 50) * 50) : 0;
+      commit(c => {
+        let f = recAt.current && at(c, recAt.current);
+        const put = step => { const n = nodeOf(step); if (f) f.list.splice(f.i + 1, 0, n); else c.nodes.push(n); f = at(c, n.id); recAt.current = n.id; };
+        if (wait) put({ wait });
+        const last = f ? f.node : c.nodes.at(-1);
+        if (ch && last && typeof last.s.text === 'string' && !wait) last.s = { ...last.s, text: last.s.text + ch };
+        else put(ch ? { text: ch } : ms.length ? { tap: name, mods: ms } : { tap: name });
+      }, 'rec');
+    };
+    addEventListener('keydown', kd, true);
+    return () => removeEventListener('keydown', kd, true);
+  }, [rec]);
+  useEffect(() => { if (rec && recAt.current) setSel(recAt.current); }, [H && H.cur]);   // 选中跟着录到的最后一块
 
-  const errs = validate({ ...doc, name: doc.name || undefined });
-  const nameErr = nameError(doc.name);
-  const ok = !errs.length && !nameErr;
-  const secs = Math.round(estimateMs(doc.steps) / 100) / 10;
+  // ---- 拖放 ----
+  const inR = (el, x, y) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+  /** 松手的去处：积木箱 / 垃圾桶 = 删除；工作区里 = 最近的连接点（不散放）；别处 = 放回原处 */
+  function aim(p) {
+    if (inR(tb.current, p.x, p.y) || inR(trash.current, p.x, p.y) || inR(cats.current, p.x, p.y)) return { del: true, target: null };
+    if (!inR(ws.current, p.x, p.y)) return { del: false, target: null };
+    const bx = p.x - p.ox, by = p.y - p.oy;
+    let best = null, bd = Infinity;
+    for (const el of ws.current.querySelectorAll('.bk-stack[data-list]')) {
+      const list = el.dataset.list, r = el.getBoundingClientRect(), cs = [[0, r.left, r.top]];
+      let i = 0;
+      for (const ch of el.children) if (ch.dataset.id) { const q = (ch.querySelector(':scope>.bk-foot') || ch.querySelector(':scope>.bk-row')).getBoundingClientRect(); cs.push([++i, q.left, q.bottom]); }
+      for (const [idx, x, y] of cs) {
+        let dd = Math.hypot(x - bx, y - by);
+        if (p.target && p.target.list === list && p.target.index === idx) dd -= 24;   // 粘一点，免得占位来回跳
+        if (dd < bd) { bd = dd; best = { list, index: idx }; }
+      }
+    }
+    return { del: false, target: best };
+  }
+  const paint = p => { Object.assign(p, aim(p)); setDv({ items: p.items, rest: p.rest, x: p.x, y: p.y, ox: p.ox, oy: p.oy, target: p.target, del: p.del, mh: p.mh, mw: p.mw }); };
+  function tick() {
+    const p = P.current;
+    if (!p || !p.drag) return;
+    let moved = false;
+    const w = ws.current, r = w.getBoundingClientRect(), E = 48;
+    if (w.scrollHeight > w.clientHeight + 2 && p.x >= r.left && p.x <= r.right) {
+      const d = p.y < r.top + E ? -(r.top + E - p.y) : p.y > r.bottom - E ? p.y - (r.bottom - E) : 0;
+      if (d) { const b = w.scrollTop; w.scrollTop += Math.max(-18, Math.min(18, d / 3)); moved = w.scrollTop !== b; }
+    } else {
+      const d = p.y < 70 ? p.y - 70 : p.y > innerHeight - 70 ? p.y - (innerHeight - 70) : 0;
+      if (d) { const b = scrollY; scrollBy(0, Math.max(-18, Math.min(18, d / 3))); moved = scrollY !== b; }
+    }
+    if (moved) paint(p);
+    p.raf = requestAnimationFrame(tick);
+  }
+  function start(p) {
+    const r = p.el.getBoundingClientRect(), row = p.el.querySelector('.bk-row');
+    p.ox = p.sx - r.left; p.oy = p.sy - r.top;
+    p.mh = Math.min(row ? row.offsetHeight : 40, 96); p.mw = Math.min(row ? row.offsetWidth : 120, 320);
+    const c = clone(Hr.current.cur);
+    if (p.from === 'ws') {
+      const f = find(c.nodes, p.id);
+      if (!f) return false;
+      p.items = f.list.splice(f.i, p.alt ? 1 : f.list.length - f.i);   // 带着下面整串走（Alt 只拖这一块）
+    } else p.items = [nodeOf(V.make(p.kind))];
+    p.rest = c.nodes;
+    p.drag = true;
+    try { root.current.setPointerCapture(p.pid); } catch {}
+    document.body.classList.add('bk-dragging');
+    setMenu(null); setPop(null);
+    p.raf = requestAnimationFrame(tick);
+    return true;
+  }
+  function finish(p, ok) {
+    cancelAnimationFrame(p.raf);
+    document.body.classList.remove('bk-dragging');
+    setDv(null);
+    if (!ok) return;
+    if (p.del) { if (p.from === 'ws') { commit(c => { c.nodes = p.rest; }); toast(L(`已删除 ${p.items.flatMap(ids).length} 块，可撤销`, `Deleted ${p.items.flatMap(ids).length} blocks. Undo is available`)); } return; }
+    if (!p.target) return;
+    commit(c => { c.nodes = p.rest; const l = listOf(c, p.target.list); if (!l) return false; l.splice(p.target.index, 0, ...p.items); });
+    setSel(p.items[0].id);
+  }
+  useEffect(() => {
+    const mv = e => {
+      const p = P.current;
+      if (!p || e.pointerId !== p.pid) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (!p.drag) {
+        const far = Math.hypot(p.x - p.sx, p.y - p.sy);
+        if (p.touch && !p.grip) { if (far > 8) { clearTimeout(p.lp); P.current = null; } return; }
+        if (far < 5 || !start(p)) return;
+      }
+      e.preventDefault();
+      paint(p);
+    };
+    const up = e => {
+      const p = P.current;
+      if (!p || e.pointerId !== p.pid) return;
+      clearTimeout(p.lp); P.current = null;
+      if (p.drag) return finish(p, e.type === 'pointerup');
+      if (e.type === 'pointerup' && p.from === 'tb') append(p.kind);
+    };
+    addEventListener('pointermove', mv, { passive: false });
+    addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    return () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+  });
+  const down = (e, id) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const grip = !!e.target.closest('.bk-grip');
+    setSel(id); setMenu(null);
+    if (!grip && e.target.closest('.bk-fld,.bk-msg,button,input,select,textarea')) return;
+    const touch = e.pointerType !== 'mouse';
+    const el = e.currentTarget.closest('.bk-b'), rowEl = e.currentTarget;
+    const p = { from: 'ws', id, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, alt: e.altKey, touch, grip, el };
+    if (touch && !grip) p.lp = setTimeout(() => { if (P.current === p) { P.current = null; setMenu({ id, x: p.sx, y: p.sy, r: rowEl.getBoundingClientRect() }); } }, 520);
+    P.current = p;
+  };
+  const tbDown = (e, kind) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // 触屏上积木箱只点选（让列表能滚）；鼠标可拖可点
+    P.current = { from: 'tb', kind, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse', grip: false, el: e.currentTarget };
+  };
+
+  // ---- 键盘：撤销 / 重做 / 删除 / 保存 ----
+  useEffect(() => {
+    const k = e => {
+      if (rec || dlg || sheet || !H || !base) return;
+      const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      const m = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+      if (m && key === 's') { e.preventDefault(); if (canSave) save(); }
+      else if (m && key === 'z' && !inField) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      else if (m && key === 'y' && !inField) { e.preventDefault(); redo(); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && sel && !pop) { e.preventDefault(); remove(sel); }
+      else if (e.key === 'Escape') { setMenu(null); setPop(null); }
+    };
+    addEventListener('keydown', k);
+    return () => removeEventListener('keydown', k);
+  });
+  // JSON 里选中的行滚进视野
+  useEffect(() => {
+    const pre = document.querySelector('.bk-json pre'), ln = pre && pre.querySelector('.ln.on');
+    if (!ln) return;
+    const y = ln.offsetTop - pre.offsetTop;
+    if (y < pre.scrollTop || y > pre.scrollTop + pre.clientHeight - 20) pre.scrollTop = y - pre.clientHeight / 3;
+  }, [sel, json]);
+
+  if (!st.paired) return html`<div class="note"><${Icon} n="key" cls="warn" /><span class="grow">${L('配对后才能编辑宏。', 'Pair this browser to edit macros.')}</span><button class="btn sm" onClick=${pair}>${L('配对', 'Pair')}</button></div>`;
+  if (!H || !base) return html`<div class="empty">${L('读取中…', 'Loading…')}</div>`;
+
+  // ---- 校验：结构 + 规则，错误挂到积木上；宏名单独说 ----
+  const errs = new Map(), top = [];
+  for (const e of [...explain(D, D, doc, D.examples.map(v => ({ name: v.name, value: v }))), ...V.ruleErrors(doc)]) {
+    if (e.path[0] === 'name') continue;
+    const { node, rest } = locate(cur.nodes, e.path);
+    if (!node) { top.push(e); continue; }
+    if (!errs.has(node.id)) errs.set(node.id, []);
+    errs.get(node.id).push({ ...e, rest });
+  }
+  const nameErr = V.nameError(cur.meta.name);
+  const nErr = top.length + [...errs.values()].reduce((a, l) => a + l.length, 0);
+  const canSave = !nErr && !nameErr && !busy && (dirty || base.v1);
 
   async function save(force = false, asName = null, baseRev = base.rev) {
     setBusy(true);
     try {
-      const where = src.where;
+      const where = src.where, d = docOf(Hr.current.cur);
       const list = await (where === 'sd' ? api.sdList(M.SD_DIR) : api.fsList(M.FS_DIR)).catch(e => (e.code === 'not_found' ? { entries: [] } : Promise.reject(e)));
       const taken = list.entries.map(e => e.name.replace(/\.json$/, ''));
       // 另存为副本：新名字（重名自动加编号），原来的文件不动；改名：写新的再删旧的
-      const name = asName ? M.freeName(asName, taken) : doc.name;
+      const name = asName ? M.freeName(asName, taken) : d.name;
       const renamed = !asName && src.name && name !== src.name;
       if (!asName && taken.includes(name) && (!src.name || renamed)) { toast(L(`已有叫「${name}」的宏，换个名字`, `A macro named “${name}” already exists. Choose another name.`), 'err'); return; }
       if (src.name && !asName && !force) {   // 同名保存与改名都先核对：设备上的版本还是不是打开时那一版
-        const cur = await M.readMacro(where, src.name).catch(() => null);
-        if (cur && (cur.rev || 0) !== baseRev) { setDlg({ theirs: cur.rev || 0, cur }); return; }
+        const now = await M.readMacro(where, src.name).catch(() => null);
+        if (now && (now.rev || 0) !== baseRev) { setDlg({ theirs: now.rev || 0, cur: now }); return; }
       }
-      const out = { ...doc, name, author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
+      const out = { v: 2, name, mode: d.mode === 'loop' ? 'loop' : 'once', author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
+      if (d.note) out.note = d.note;
+      out.steps = d.steps;
       await M.writeMacro(where, name, out);
       if (renamed) {
         await M.removeMacro(where, src.name);
@@ -261,54 +794,106 @@ export default function Edit({ pair }) {
       }
       await M.player({ cmd: 'reload' }).catch(() => {});
       toast(L(`已保存「${name}」（第 ${out.rev} 版）`, `Saved “${name}” (version ${out.rev})`));
-      setDoc(out); setBase({ rev: out.rev, text: JSON.stringify(out) });
-      if (!src.name || renamed || asName) location.replace(`#/edit/${where}/${encodeURIComponent(name)}`), location.reload();
+      ls(DRAFT_LS, null); setRestore(null);
+      if (!src.name || renamed || asName) { setH(null); setBase(null); location.replace(`#/edit/${where}/${encodeURIComponent(name)}`); setSrc({ where, name }); return; }   // 按新地址重新打开
+      commit(c => { c.meta = stateOf(out).meta; });
+      setBase({ rev: out.rev, text: norm(out), v1: false });
     } catch (e) { toast(errText(e), 'err'); } finally { setBusy(false); }
   }
   const back = () => { if (!dirty || confirm(L('还没保存，确定离开？', 'You have unsaved changes. Leave anyway?'))) location.hash = '#/macros'; };
   const trial = () => {
-    if (dirty) return toast(L('先保存再试运行', 'Save before a test run'), 'err');
-    if (confirm(L('3 秒后开始按键，会打进当前前台窗口。确定？', 'Keys start in 3 seconds and go to the current foreground window. Continue?'))) setTimeout(() => M.player({ cmd: 'run', name: doc.name, where: src.where }).catch(e => toast(errText(e), 'err')), 3000);
+    if (dirty || base.v1) return toast(L('先保存再试运行', 'Save before a test run'), 'err');
+    setDlg({ trial: true });
   };
 
-  return html`<datalist id="keynames">${['shift', 'ctrl', 'alt', 'gui', 'rshift', 'rctrl', 'ralt', 'rgui', 'a', 'tab', 'enter', 'space'].map(k => html`<option value=${k} />`)}</datalist>
-    <div class="row" style="margin-bottom:14px;flex-wrap:wrap">
+  const c = {
+    sel, errs, names, dv, focus, popR: pop?.r,
+    focused: () => setFocus(null),
+    set: setStep, down,
+    menu: (e, id) => { e.preventDefault(); setSel(id); P.current = null; setMenu({ id, x: e.clientX, y: e.clientY }); },
+    pop: (type, id, el) => { setSel(id); setMenu(null); setPop({ type, id, r: el.getBoundingClientRect() }); },
+    setPath: (id, rest, v) => setStep(id, (() => { const f = find(cur.nodes, id); if (!rest.length) return {}; const s = clone(f.node.s); let o = s; for (const k of rest.slice(0, -1)) o = o[k]; o[rest.at(-1)] = v; return s; })()),
+    rename: (id, from, to) => commit(cc => { const f = at(cc, id); if (!f) return false; const s = {}; for (const [k, v] of Object.entries(f.node.s)) s[k === from ? to : k] = v; f.node.s = s; if ('repeat' in s && !f.node.kids) f.node.kids = []; }),
+    replace: (id, step) => commit(cc => { const f = at(cc, id); if (!f) return false; const n = nodeOf(step); n.id = id; f.list[f.i] = n; }),
+  };
+
+  const selIds = new Set(sel ? (find(cur.nodes, sel) ? ids(find(cur.nodes, sel).node) : []) : []);
+  const badIds = new Set(errs.keys());
+  const LN = lines(cur);
+  const mNode = menu && find(cur.nodes, menu.id)?.node;
+  const pNode = pop && find(cur.nodes, pop.id)?.node;
+  const tbBlock = k => html`<div onPointerDown=${e => tbDown(e, k)}><${Block} n=${{ id: 'tb-' + k, s: V.make(k), kids: k === 'repeat' ? [] : undefined }} c=${c} depth=${0} ro=${1} /></div>`;
+  const secs = Math.round(V.estimateMs(doc.steps) / 100) / 10;
+  const mode = cur.meta.mode === 'loop' ? 'loop' : 'once';
+
+  return html`<div class="bk" ref=${root}>
+    <div class="bk-head">
       <button class="btn sm ghost icon-only" title=${L('回到宏列表', 'Back to macros')} onClick=${back}><${Icon} n="back" /></button>
-      <input style="width:auto;flex:1;min-width:160px;font-size:18px;font-weight:600" placeholder=${L('宏名', 'Macro name')} value=${doc.name} maxlength="48"
-        onInput=${e => setDoc({ ...doc, name: e.target.value })} />
-      <span class="seg"><button class=${doc.mode !== 'loop' ? 'on' : ''} onClick=${() => setDoc({ ...doc, mode: 'once' })}>${L('单次', 'Once')}</button>
-        <button class=${doc.mode === 'loop' ? 'on loop' : ''} onClick=${() => setDoc({ ...doc, mode: 'loop' })}>LOOP</button></span>
-      <button class="btn sm" disabled=${!ok || busy || !dirty} onClick=${() => save()}>${busy ? L('保存中…', 'Saving…') : dirty ? L('保存', 'Save') : L('已保存', 'Saved')}</button>
+      <input class="bk-name" value=${cur.meta.name || ''} placeholder=${L('宏名', 'Macro name')} onInput=${e => commit(cc => { cc.meta.name = e.target.value; }, 'name')} />
+      <span class="grow" />
+      <button class="btn sm ghost icon-only" title=${L('撤销（Ctrl+Z）', 'Undo (Ctrl+Z)')} disabled=${!H.past.length} onClick=${undo}><${Icon} n="back" /></button>
+      <button class="btn sm ghost icon-only" title=${L('重做（Ctrl+Shift+Z）', 'Redo (Ctrl+Shift+Z)')} disabled=${!H.future.length} onClick=${redo}><svg class="icon" style="transform:scaleX(-1)"><use href="#i-back" /></svg></button>
+      <button class=${'btn sm ghost' + (names ? ' bk-on' : '')} onClick=${() => setNames(!names)}>${L('显示字段名', 'Field names')}</button>
+      <button class=${'btn sm ghost' + (json ? ' bk-on' : '')} onClick=${() => setJson(!json)}>JSON</button>
+      <button class=${'btn sm ' + (rec ? 'danger' : 'ghost')} title=${L('在这个页面里按键，加在选中的积木后面', 'Press keys on this page to add them after the selected block')} onClick=${() => setRec(!rec)}><${Icon} n="rec" />${rec ? L('停止录制', 'Stop recording') : L('录制', 'Record')}</button>
+      <${More} items=${[
+        { icon: 'play', text: L('试运行', 'Test run'), onClick: trial, disabled: !src.name && L('先保存', 'Save first') },
+        { icon: 'export', text: L('导出 JSON', 'Export JSON'), onClick: () => download(`${cur.meta.name || L('宏', 'macro')}.json`, JSON.stringify(doc, null, 2)) },
+        { icon: 'import', text: L('导入 v1 JSON', 'Import v1 JSON'), onClick: () => setSheet('import') },
+      ]} />
+      <button class="btn sm" disabled=${!canSave} title="Ctrl+S" onClick=${() => save()}>${busy ? L('保存中…', 'Saving…') : dirty || base.v1 ? L('保存', 'Save') : L('已保存', 'Saved')}</button>
     </div>
-    ${nameErr && doc.name !== '' && html`<div class="err" style="font-size:13px;margin:-6px 0 10px">${nameErr}</div>`}
-    <div class="ed">
-      <div>
-        ${doc.steps.length === 0 && html`<div class="list" style="margin-bottom:10px"><div class="empty">${L('从下面加积木，或者点右边的「录制」直接按键。', 'Add blocks below, or use Record to capture keys.')}</div></div>`}
-        <${List} steps=${doc.steps} parent=${[]} errs=${errs} ops=${ops} depth=${0} />
-      </div>
-      <div class="aside stack">
-        <div class="card"><div class="kv" style="border-top:0"><span>${L('模式', 'Mode')}</span><span>${doc.mode === 'loop' ? L('LOOP：单击开始，再单击停止', 'LOOP: click BOOT to start, again to stop') : L('单次：单击跑一遍', 'Once: click BOOT to run once')}</span></div>
-          <div class="kv"><span>${L('步数', 'Steps')}</span><span>${L(`${countSteps(doc.steps)}（展开 ${expandCount(doc.steps)}）`, `${countSteps(doc.steps)} (${expandCount(doc.steps)} expanded)`)}</span></div>
-          <div class="kv"><span>${L('一轮约', 'Run time')}</span><span>${L(`${secs} 秒`, `~${secs} s`)}</span></div>
-          <div class="kv"><span>${L('位置', 'Location')}</span><span>${src.where === 'sd' ? L('TF 卡', 'microSD card') : L('设备', 'Device')}${src.name ? '' : L('（新建）', ' (new)')}</span></div>
-          ${errs.filter(e => !e.path.startsWith('steps[')).map(e => html`<div class="err" style="font-size:13px;margin-top:6px">${e.msg}</div>`)}
-          ${errs.some(e => e.path.startsWith('steps[')) && html`<div class="err" style="font-size:13px;margin-top:6px">${(n => L(`有 ${n} 处要改（标红的积木）`, `${n} ${n === 1 ? 'block needs' : 'blocks need'} fixing (in red)`))(errs.filter(e => e.path.startsWith('steps[')).length)}</div>`}
+    ${nameErr && (cur.meta.name !== '' || dirty) && html`<div class="err bk-nerr">${nameErr}</div>`}
+    ${base.v1 && html`<div class="note"><${Icon} n="macro" cls="warn" /><span class="grow">${L('这个宏是旧格式（v1），已在编辑器里升级为 v2，保存时写成 v2。', 'This macro uses the old v1 format. It is upgraded to v2 here and saved as v2.')}</span></div>`}
+    ${restore && html`<div class="note"><${Icon} n="edit" cls="warn" /><span class="grow">${L('这个浏览器里有上次没保存的修改。', 'This browser has unsaved changes from last time.')}</span>
+      <button class="btn sm" onClick=${() => { const d = restore; setRestore(null); commit(cc => { const s = stateOf(d); cc.meta = s.meta; cc.nodes = s.nodes; }); }}>${L('恢复', 'Restore')}</button>
+      <button class="btn sm ghost" onClick=${() => { setRestore(null); ls(DRAFT_LS, null); }}>${L('丢弃', 'Discard')}</button></div>`}
+    ${rec && html`<div class="note"><span class="bk-rec"><${Icon} n="rec" /></span><span class="grow">${L('正在录：在这个页面里按键。字母、数字与符号并进打字，其它键成点按，停顿超过 0.3 秒插等待。浏览器自己占用的组合键（如 Ctrl+W）录不到。',
+      'Recording: press keys on this page. Letters, digits and symbols go into Type, other keys become Tap, pauses over 0.3 s add a Wait. Shortcuts the browser keeps, such as Ctrl+W, can’t be recorded.')}</span></div>`}
+    <div class=${'bk-cats' + (dv?.del ? ' del' : '')} ref=${cats}>${Object.entries(CAT).map(([k, [t]]) => html`<button class=${'bk-' + k} onClick=${() => setSheet(k)}><i />${t()}</button>`)}</div>
+    <div class=${'bk-grid' + (json ? '' : ' nojson')}>
+      <aside class=${'bk-tb' + (dv?.del ? ' del' : '')} ref=${tb} data-del=${L('松开删除', 'Release to delete')}>
+        ${Object.entries(CAT).map(([k, [t, ks]]) => html`<h3 class=${'bk-' + k}><i />${t()}</h3>${ks.map(tbBlock)}`)}</aside>
+      <div class="bk-wsw">
+        <div class="bk-ws" ref=${ws} onScroll=${() => { if (!dv) { setPop(null); setMenu(null); } }} onPointerDown=${e => { if (e.target === e.currentTarget || e.target.matches('.bk-canvas,.bk-stack')) setSel(null); }}>
+          <div class="bk-canvas">
+            <div class="bk-b bk-hat"><div class="bk-row"><span class="bk-w">${L('开始', 'Start')}</span><${Tag} c=${c} n="mode" />
+              ${[['once', L('单次', 'Once')], ['loop', L('循环', 'Loop')]].map(([m, t]) => html`<button class=${'bk-chip' + (mode === m ? ' on' : '')} onClick=${() => commit(cc => { cc.meta.mode = m; })}>${t}</button>`)}</div></div>
+            <${Stack} nodes=${dv ? dv.rest : cur.nodes} list="root" c=${c} depth=${0} />
+          </div>
         </div>
-        <div class="card"><div class="row"><h2 class="grow">${L('录制', 'Record')}</h2>
-            <button class=${'btn sm' + (rec ? ' danger' : '')} onClick=${() => setRec(!rec)}><${Icon} n="rec" />${rec ? L('停止', 'Stop') : L('开始', 'Start')}</button></div>
-          <p class="dim" style="font-size:13px;margin:6px 0 0">${rec ? L(html`<span class="rec">正在录：在这个页面里按键，</span>字母并进打字，其它变成按键，停顿超过 0.3 秒插等待。`,
-              html`<span class="rec">Recording: press keys on this page. </span>Letters go into Type, other keys become Key, pauses over 0.3 s add a Wait.`)
-            : L('在这个页面里按键，自动加到最后。浏览器自己占用的组合键（如 Ctrl+W）录不到，可以手动加。',
-              'Press keys on this page to add them at the end. Shortcuts the browser keeps, such as Ctrl+W, can\'t be recorded; add them by hand.')}</p></div>
-        <div class="card"><div class="row" style="flex-wrap:wrap">
-            <button class="btn sm ghost" disabled=${!src.name} onClick=${trial}><${Icon} n="play" />${L('试运行', 'Test run')}</button>
-            <button class="btn sm ghost" onClick=${() => download(`${doc.name || L('宏', 'macro')}.json`, JSON.stringify(doc, null, 2))}><${Icon} n="export" />${L('导出', 'Export')}</button>
-            <button class="btn sm ghost" onClick=${() => setShowJson(!showJson)}>${showJson ? L('收起 JSON', 'Hide JSON') : L('看 JSON', 'View JSON')}</button></div>
-          ${showJson && html`<div class="code" style="margin-top:10px;max-height:40vh;overflow:auto">${JSON.stringify(doc, null, 2)}</div>`}</div>
+        <div class=${'bk-trash' + (dv ? ' drag' : '') + (dv?.del ? ' on' : '')} ref=${trash} title=${L('拖到这里删除', 'Drop here to delete')}><${Icon} n="trash" /></div>
       </div>
+      <aside class="bk-json"><div class="hd"><span class="grow">JSON · v2</span>
+          <button class="btn sm ghost" onClick=${async () => toast(await copyText(LN.map(l => l.t).join('\n')) ? L('已复制', 'Copied') : L('复制失败', 'Copy failed'), '')}><${Icon} n="copy" />${L('复制', 'Copy')}</button></div>
+        <pre>${LN.map(l => html`<div class=${'ln' + (l.id && selIds.has(l.id) ? ' on' : '') + (l.id && badIds.has(l.id) ? ' bad' : '')} onClick=${() => l.id && setSel(l.id)}>${l.t}</div>`)}</pre></aside>
     </div>
-    ${dlg && html`<${Conflict} name=${doc.name} theirs=${dlg.theirs} mine=${base.rev} onClose=${() => setDlg(null)}
-      onLoad=${() => { setDoc(dlg.cur); setBase({ rev: dlg.cur.rev || 0, text: JSON.stringify(dlg.cur) }); setDlg(null); toast(L('已载入设备上的版本', 'Loaded the device version')); }}
-      onCopy=${() => { setDlg(null); save(true, src.name || doc.name); }}
-      onForce=${() => { const r = dlg.theirs; setDlg(null); save(true, null, r); }} />`}`;
+    <div class="bk-sum"><span>${L('步数', 'Steps')} <b>${V.countSteps(doc.steps)}</b>${L(`（展开 ${V.expandCount(doc.steps)}）`, ` (${V.expandCount(doc.steps)} expanded)`)}</span>
+      <span>${L('一轮约', 'Run time')} <b>${L(`${secs} 秒`, `${secs} s`)}</b></span>
+      <span>${src.where === 'sd' ? L('TF 卡', 'microSD card') : L('设备', 'Device')}${src.name ? L(` · 第 ${base.rev} 版`, ` · rev ${base.rev}`) : L('（新建）', ' (new)')}</span>
+      <span class=${nErr ? 'err' : 'ok'}>${nErr ? L(`${nErr} 处错误`, `${nErr} ${nErr === 1 ? 'error' : 'errors'}`) : L('校验通过', 'Valid')}</span>
+      ${top.map(e => html`<span class="err">${e.kind === 'rule' ? L(e.zh, e.en) : e.kind === 'minItems' && e.path.join() === 'steps' ? L('至少要有一块积木', 'Add at least one block') : (e.path.length ? e.path.join('.') + L('：', ': ') : '') + msg(e)}</span>`)}
+      <input class="bk-note" value=${cur.meta.note || ''} placeholder=${L('备注（可选）', 'Note (optional)')} onInput=${e => commit(cc => { if (e.target.value) cc.meta.note = e.target.value; else delete cc.meta.note; }, 'note')} /></div>
+    ${dv && html`<div class=${'bk-float' + (dv.del ? ' del' : '')} style=${`transform:translate(${dv.x - dv.ox}px,${dv.y - dv.oy}px)`}>
+      <${Stack} nodes=${dv.items} list="float" c=${c} depth=${0} ro=${1} /></div>`}
+    ${mNode && html`<${BlockMenu} menu=${menu} onClose=${() => setMenu(null)} items=${[['copy', L('复制', 'Duplicate'), () => dup(menu.id)],
+        ['edit', 'label' in mNode.s ? L('删除名称', 'Remove label') : L('添加名称', 'Add label'), () => { if ('label' in mNode.s) setStep(menu.id, { label: undefined }); else { setStep(menu.id, { label: '' }); setFocus(menu.id); } }],
+        mNode.kids && ['repeat', mNode.fold ? L('展开', 'Expand') : L('折叠', 'Collapse'), () => commit(cc => { const f = at(cc, menu.id); f.node.fold = !f.node.fold; })],
+        ['up', L('上移', 'Move up'), () => shift(menu.id, -1)], ['down', L('下移', 'Move down'), () => shift(menu.id, 1)],
+        'hr', ['trash', L('删除', 'Delete'), () => remove(menu.id), 1]]} />`}
+    ${pNode && (pop.type === 'key' ? html`<${KeyPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />` : html`<${PointPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />`)}
+    ${sheet === 'import' && html`<${Import} onClose=${() => setSheet(null)} onLoad=${d => {
+      commit(cc => { const s = stateOf(d); cc.meta.mode = s.meta.mode; if (s.meta.note) cc.meta.note = s.meta.note; else delete cc.meta.note; cc.nodes = s.nodes; });
+      setSel(null); setSheet(null); toast(L('已载入，可撤销', 'Loaded. Undo is available')); }} />`}
+    ${CAT[sheet] && html`<${Modal} onClose=${() => setSheet(null)}><div class="row"><h2 class="grow" style="margin:0">${CAT[sheet][0]()}</h2>
+        <button class="btn sm ghost icon-only" onClick=${() => setSheet(null)}>✕</button></div>
+      <p class="dim" style="font-size:13px;margin:6px 0 0">${sel ? L('点一块，加在选中的积木后面', 'Tap a block to add it after the selected one') : L('点一块，加到最后', 'Tap a block to add it at the end')}</p>
+      <div class="bk-list">${CAT[sheet][1].map(k => html`<div onClick=${() => { append(k); setSheet(null); }}><${Block} n=${{ id: 'tb-' + k, s: V.make(k), kids: k === 'repeat' ? [] : undefined }} c=${c} depth=${0} ro=${1} /></div>`)}</div><//>`}
+    ${dlg && dlg.cur && html`<${Conflict} name=${cur.meta.name} theirs=${dlg.theirs} mine=${base.rev} onClose=${() => setDlg(null)}
+      onLoad=${() => { open(dlg.cur); setDlg(null); toast(L('已载入设备上的版本', 'Loaded the device version')); }}
+      onCopy=${() => { setDlg(null); save(true, src.name || cur.meta.name); }}
+      onForce=${() => { const r = dlg.theirs; setDlg(null); save(true, null, r); }} />`}
+    ${dlg && dlg.trial && html`<${Countdown} name=${src.name} onClose=${() => setDlg(null)}
+      onDone=${() => { setDlg(null); M.player({ cmd: 'run', name: src.name, where: src.where }).catch(e => toast(errText(e), 'err')); }} />`}
+  </div>`;
 }

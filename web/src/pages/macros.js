@@ -1,4 +1,5 @@
 // 宏列表：设备 / TF 卡两组，当前宏，运行状态；设为当前、试运行、复制、移动、导入导出、删除（样张 web/mock 「宏」）。
+// 导入的 v1 宏升级成 v2 再写；复制、移动原样搬（播放器两种都认）。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Mode, AUTHOR, More, Sheet, download, errText } from '../core/ui.js';
 import { useStore, toast, set } from '../core/store.js';
@@ -8,20 +9,7 @@ import * as M from '../core/macros.js';
 import { PlayerNote, bootPill } from '../core/player.js';
 import { playerState } from '../core/store.js';
 import { L } from '../core/i18n.js';
-
-function Countdown({ m, onDone, onClose }) {
-  const [n, setN] = useState(3);
-  useEffect(() => {
-    if (n === 0) { onDone(); return; }
-    const t = setTimeout(() => setN(n - 1), 1000);
-    return () => clearTimeout(t);
-  }, [n]);
-  return html`<${Sheet} center onClose=${onClose}><div class="dim">${L(`试运行「${m.name}」`, `Test run “${m.name}”`)}</div>
-    <div class="count" style="margin:14px 0">${n}</div><b>${L('现在切到要操作的窗口', 'Switch to the target window now')}</b>
-    <p class="dim" style="font-size:13px">${L(html`倒数结束后开始按键；按 BOOT 立即停止。<br />按键会打进当前在前台的窗口，包括这个浏览器。`,
-      html`Keys start when the countdown ends; press BOOT to stop at once.<br />Keys go to the foreground window, including this browser.`)}</p>
-    <button class="btn ghost" style="width:100%;margin-top:8px" onClick=${onClose}>${L('取消', 'Cancel')}</button><//>`;
-}
+import { Countdown } from '../core/trial.js';
 
 function Confirm({ title, text, ok, onOk, onClose }) {
   return html`<${Sheet} onClose=${onClose}><h2>${title}</h2><p class="dim" style="font-size:14px">${text}</p>
@@ -116,8 +104,10 @@ export default function Macros({ pair }) {
     ev.target.value = '';
     if (!f) return;
     guard((async () => {
-      const d = JSON.parse(await f.text());
-      if (!d || d.v !== 1 || !Array.isArray(d.steps)) throw new Error(L('不是宏 JSON（要有 "v":1 与 steps）', 'Not macro JSON: needs "v": 1 and steps'));
+      const raw = JSON.parse(await f.text());
+      if (!raw || (raw.v !== 1 && raw.v !== 2) || !Array.isArray(raw.steps)) throw new Error(L('不是宏 JSON（要有 "v":2 或 1 与 steps）', 'Not macro JSON: needs "v": 2 (or 1) and steps'));
+      const { upgrade } = await import('../core/macro-v2.js');   // 按需载入（带着宏结构定义）
+      const d = upgrade(raw);   // v1 升级成 v2 再写
       let base = String(d.name || f.name.replace(/\.json$/i, '')).replace(/^[._\s]+/, '').slice(0, 40) || L('导入的宏', 'Imported macro');
       if (base === 'kv') base = L('kv 宏', 'kv macro');   // "_" 开头与 kv 留给播放器
       const n = M.freeName(base, names);
@@ -145,6 +135,6 @@ export default function Macros({ pair }) {
       <div class="faint" style="font-size:12px;margin-top:14px">${L('当前宏必须在设备上，卡被拔掉 BOOT 照样能用', 'The current macro must be on the device, so BOOT still works with the card removed.')}</div>`}
     ${dlg?.kind === 'rm' && html`<${Confirm} title=${L(`删除「${dlg.m.name}」？`, `Delete “${dlg.m.name}”?`)} text=${L('删除后不能恢复。可以先导出 JSON 备份。', "This can't be undone. Export JSON first to keep a backup.")} ok=${L('删除', 'Delete')}
       onOk=${() => guard(M.removeMacro(dlg.m.where, dlg.m.name).then(() => toast(L('已删除', 'Deleted'))))} onClose=${() => setDlg(null)} />`}
-    ${dlg?.kind === 'trial' && html`<${Countdown} m=${dlg.m} onClose=${() => setDlg(null)}
+    ${dlg?.kind === 'trial' && html`<${Countdown} name=${dlg.m.name} onClose=${() => setDlg(null)}
       onDone=${() => { const m = dlg.m; setDlg(null); M.player({ cmd: 'run', name: m.name, where: m.where }).catch(e => toast(errText(e), 'err')); }} />`}`;
 }

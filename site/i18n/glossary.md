@@ -70,6 +70,10 @@
 | 宏播放器 | macro player |
 | 当前宏 | current macro |
 | 积木编辑器 | block editor |
+| 积木箱 | toolbox |
+| 宏 v2 / v1（格式版本） | macro v2 / v1 |
+| 字段名（JSON） | field name |
+| 扩展字段（宏独有，接口没有） | extension field |
 | 主机 | host |
 | 主机工具 | host tools |
 | 硬件层 | hardware layer |
@@ -195,7 +199,7 @@
 
 ### 设备网页（2026-12-01 起有英文版）
 
-顶栏右边 English / 中文 切换；配对后连设备屏幕一起换。窄屏放不下时可用更短的词（如宏列表的「设为当前」窄屏写 **Select**）。
+顶栏右边 English / 中文 切换；配对后连设备屏幕一起换。窄屏放不下时可用更短的词（如宏列表的「设为当前」窄屏写 **Select**）。积木上的键帽：单按左右修饰键写 LShift / RShift，组合里写 Ctrl / Shift / Win；两种语言相同。
 
 | 中文 | 英文 |
 |---|---|
@@ -208,12 +212,28 @@
 | 新建 / 编辑 / 设为当前 / 试运行 / 复制一份 / 导入 / 导出 / 删除 | New / Edit / Set as current / Test run / Duplicate / Import / Export / Delete |
 | 移到 TF 卡 / 移回设备 / 没插 TF 卡 | Move to microSD / Move to device / No microSD card |
 | 积木 / 手写 / 看 JSON / 收起 JSON | Blocks / Handwritten / View JSON / Hide JSON |
-| 按键 / 打字 / 按住 / 松开 / 等待 / 重复 / 移到 / 移动 / 点击 / 滚轮 | Key / Type / Key down / Key up / Wait / Repeat / Move to / Move / Click / Scroll |
+| 开始（帽子积木） / 单次 / 循环 | Start / Once / Loop |
+| 积木箱 / 键盘 / 鼠标 / 时间 / 流程（分类） | Toolbox / Keyboard / Mouse / Timing / Flow |
+| 点按 / 打字 / 按住 / 松开 / 多媒体 | Tap / Type / Key down / Key up / Media |
+| 等待 / 随机等待 / 重复 | Wait / Random wait / Repeat |
+| 移到 / 移动 / 点击 / 滚轮 / 横向滚轮 | Move to / Move / Click / Scroll / H-scroll |
 | 按住鼠标 / 松开鼠标 / 左键 / 右键 / 中键 / 后退键 / 前进键 | Mouse down / Mouse up / Left / Right / Middle / Back / Forward |
-| 单击 / 双击 / 三击 / 录键 / 放进重复 / 移出重复 | Single / Double / Triple / Record key / Wrap in repeat / Move out of repeat |
+| 向上 / 向下 / 向左 / 向右 / 格 / 次 | Up / Down / Left / Right / notches / times |
+| 全部松开 / 全部（键帽） | Release all / All |
+| 音量加 / 音量减 / 静音 / 播放 / 暂停 / 下一首 / 上一首 / 停止播放 / 亮度加 / 亮度减 | Volume up / Volume down / Mute / Play / Pause / Next track / Previous track / Stop / Brightness up / Brightness down |
+| 录键 / 选键 / 在小屏幕上取点 / 居中 | Record key / Choose key / Pick on the mini screen / Center |
+| 显示字段名 / 宏扩展字段 / 与 HID 接口同名的字段 | Field names / Macro extension field / Same field as the HID API |
+| 名称 / 添加名称 / 删除名称 | Label / Add label / Remove label |
+| 撤销 / 重做 / 折叠 / 展开 / 上移 / 下移 | Undo / Redo / Collapse / Expand / Move up / Move down |
+| 拖到这里删除 / 松开删除 | Drop here to delete / Release to delete |
 | 一轮约 / 步数 / 毫秒 | Run time / Steps / ms |
 | 添加网络 / 忘记 / 网络名称 / 上次连上 | Add network / Forget / Network name / Last connected |
 | 时间与时区 / 设备时间 / 设备时区 / 还没校时 | Time and time zone / Device time / Time zone / Not synced yet |
 | 设备与固件 / 内核 / 恢复固件 / 内存 / 找设备 / 重启 | Device and firmware / Kernel / Rescue firmware / Memory / Find device / Restart |
 | 请求体 / 发送 / 我知道 | Request body / Send / I understand |
+| 文档 / 调试 / 调试台 / 全部接口 | Docs / Try / Console / All endpoints |
+| 显示子字段 / 隐藏子字段 / N 种写法 / 可选值 | Show child fields / Hide child fields / One of N forms / allowed values |
+| 格式化 / 重置 / 符合结构 / N 处问题 / 改成这样 / 仍然发送 | Format / Reset / Matches the schema / N problems / Use this / Send anyway |
+| 复制为 / HTTP 原文 / 示例回复 / 正文 / 头 / 填入调试台 | Copy as / Raw HTTP / Example reply / Body / Headers / Try in console |
+| 无需签名 / HMAC 签名 / 未配对 / 无法连接 | No signature / HMAC signature / Not paired / No connection |
 | 复制（到剪贴板） / 已复制 / 已保存 / 已删除 / 已忘记 | Copy / Copied / Saved / Deleted / Forgotten |

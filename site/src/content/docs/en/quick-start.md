@@ -62,7 +62,7 @@ An unpaired browser can only view status; editing macros and calling the API bot
 ## 4. Your first macro
 
 1. Go to the **Macros** page and click **New**.
-2. Enter a macro name, for example `hello`. Add a **Type** block and set its text to `hello`.
+2. Enter a macro name, for example `hello`. Drag a **Type** block from the toolbox under **Start** and set its text to `hello`.
 3. Click **Save**, go back to the macro list, and click **Set as current** on this macro.
 4. On your computer, open Notepad, bring it to the foreground, and switch your input method to English.
 5. **Click the BOOT button on the device**. `hello` appears in Notepad.

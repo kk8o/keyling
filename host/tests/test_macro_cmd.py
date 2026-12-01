@@ -8,9 +8,11 @@ from stick.cli import main
 from stick.client import StickError
 from stick.paths import ROOT
 
-FILL = {"v": 1, "name": "填单", "mode": "once", "author": "hand", "rev": 2,
+FILL = {"v": 1, "name": "填单", "mode": "once", "author": "hand", "rev": 2,          # v1：put 时升级成 v2
         "steps": [{"key": "ctrl+a"}, {"repeat": 3, "steps": [{"key": "tab"}]}, {"type": "hi"}]}
-LOOP = {"v": 1, "mode": "loop", "steps": [{"key": "F5"}, {"wait": [300, 800]}]}
+FILL2 = {"v": 2, "name": "填单", "mode": "once", "author": "hand", "rev": 2,
+         "steps": [{"tap": "A", "mods": ["ctrl"]}, {"repeat": 3, "steps": [{"tap": "TAB"}]}, {"text": "hi"}]}
+LOOP = {"v": 2, "mode": "loop", "steps": [{"tap": "F5"}, {"wait": [300, 800]}]}
 
 
 def write(p, doc, pretty=True):
@@ -29,11 +31,15 @@ def test_put_get_ls(player, client, tmp_path):
     r = webops.macro_put(client, file=f)
     assert r["ok"] and r["rev"] == 3 and r["where"] == "fs" and r["path"] == "/data/macro/填单.json"
     assert r["steps"] == 4 and r["expanded"] == 5 and not r["replaced"] and r["local_rev"] == 3
-    assert '"rev": 3' in (tmp_path / "填单.json").read_text(encoding="utf-8")      # 本地 rev 跟着改，格式不动
+    assert r["upgraded"] is True
     on_dev = json.loads(player.dev.files["/data/macro/填单.json"])
-    assert on_dev["rev"] == 3 and b"\n" not in player.dev.files["/data/macro/填单.json"]
-    # 再 put 一次（本地已是 rev 3）：照常，rev 4
-    assert webops.macro_put(client, file=f)["rev"] == 4
+    assert on_dev == {**FILL2, "rev": 3} and b"\n" not in player.dev.files["/data/macro/填单.json"]
+    local = (tmp_path / "填单.json").read_text(encoding="utf-8")
+    assert json.loads(local) == {**FILL2, "rev": 3} and '"rev": 3' in local     # 本地 v1 文件整个改写成 v2
+    # 再 put 一次（本地已是 v2、rev 3）：照常，rev 4，只改 rev 那一处
+    r = webops.macro_put(client, file=f)
+    assert r["rev"] == 4 and "upgraded" not in r
+    assert (tmp_path / "填单.json").read_text(encoding="utf-8") == local.replace('"rev": 3', '"rev": 4')
     # 卡上一个，名字取文件名
     r = webops.macro_put(client, file=write(tmp_path / "刷新.json", LOOP), sd=True)
     assert r["where"] == "sd" and r["rev"] == 1 and player.dev.sd_files["/stick/data/macro/刷新.json"]
@@ -48,9 +54,17 @@ def test_put_get_ls(player, client, tmp_path):
     g = webops.macro_get(client, "刷新", sd=True, out=str(tmp_path))
     assert g["doc"]["rev"] == 1 and g["saved"].endswith("刷新.json")
     assert json.loads((tmp_path / "刷新.json").read_text(encoding="utf-8"))["name"] == "刷新"
+    assert ls["sd"][0]["v"] == 2 and "note" not in g
     with pytest.raises(StickError) as e:
         webops.macro_get(client, "没有")
     assert e.value.code == "not_found"
+    # 设备上留着 v1 的（老版本传的）：原样取回，带 note；ls 照列
+    raw = json.dumps(FILL, ensure_ascii=False).encode()
+    player.dev.files["/data/macro/旧.json"] = raw
+    g = webops.macro_get(client, "旧")
+    assert g["doc"] == FILL and "v1" in g["note"] and "errors" not in g
+    it = next(x for x in webops.macro_ls(client)["fs"] if x["name"] == "旧")
+    assert it["v"] == 1 and it["expanded"] == 5 and "error" not in it
 
 
 def test_sd_missing_card(player, client):
@@ -163,7 +177,8 @@ def test_cli(player, key, tmp_path, capsys):
     base = ["--url", player.url, "--key", key.hex()]
     f = write(tmp_path / "填单.json", FILL)
     assert main(base + ["macro", "put", f]) == 0
-    assert "已上传 填单" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith("v1 宏已升级成 v2 再上传，本地文件也改写成了 v2\n") and "已上传 填单" in out
     assert main(base + ["macro", "put", f, "--sd", "--name", "卡上"]) == 0
     capsys.readouterr()
     assert main(base + ["macro", "select", "填单"]) == 0
@@ -187,12 +202,16 @@ def test_mcp(player, key, tmp_path):
 
     dev = {"url": player.url, "key": key.hex()}
     res = _run(lambda c: c.call_tool("stick_macro_put", {"doc": FILL, **dev}))
-    assert not res.is_error and _json(res)["rev"] == 3
+    assert not res.is_error and _json(res)["rev"] == 3 and _json(res)["upgraded"] is True
+    assert json.loads(player.dev.files["/data/macro/填单.json"])["v"] == 2
     res = _run(lambda c: c.call_tool("stick_macro_put", {"doc": {"v": 1, "steps": [{"key": "F25"}]}, "name": "x",
                                                          **dev}))
     assert res.is_error and _json(res)["error"] == "bad_macro" and _json(res)["errors"]
+    res = _run(lambda c: c.call_tool("stick_macro_put", {"doc": {"v": 2, "steps": [{"media": "mute"}]}, "name": "y",
+                                                         **dev}))
+    assert not res.is_error and "upgraded" not in _json(res)
     res = _run(lambda c: c.call_tool("stick_macro_ls", dev))
-    assert _json(res)["fs"][0]["name"] == "填单"
+    assert "填单" in [x["name"] for x in _json(res)["fs"]]
     res = _run(lambda c: c.call_tool("stick_macro_select", {"name": "填单", **dev}))
     assert _json(res)["confirmed"]
     res = _run(lambda c: c.call_tool("stick_macro_run", {"name": "填单", **dev}))

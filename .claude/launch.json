@@ -12,6 +12,18 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["site/tools/astro.mjs", "preview", "--port", "8794"],
       "port": 8794
+    },
+    {
+      "name": "fake-device",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--no-sync", "--project", "host", "stick", "fake", "--port", "8790", "--pair-auto", "approve"],
+      "port": 8790
+    },
+    {
+      "name": "web-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["web/tools/dev.mjs", "--target", "http://127.0.0.1:8790", "--port", "8781"],
+      "port": 8781
     }
   ]
 }

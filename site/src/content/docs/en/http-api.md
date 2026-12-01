@@ -122,7 +122,7 @@ The basic flow:
 - Every action form and field is in [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); key, modifier, mouse button and media names are in the [name tables](/en/docs/api/hid#names).
 - If the lease expires without renewal, the device clears its queue, releases everything, and disarms on its own. For long tasks, call `arm` again periodically to renew.
 
-The JSON action format is frozen and will not get new actions. New features are added only to timelines.
+The JSON action format is frozen and will not get new actions. New features are added only to timelines. Macro steps use the same format, plus a few macro-only extensions; see [Macro JSON](/en/docs/macros#macro-json).
 
 ## Timelines
 

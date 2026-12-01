@@ -386,7 +386,8 @@ def h_macro_ls(r: dict) -> str:
             info = (f"{'LOOP' if it.get('mode') == 'loop' else '单次'}  {it.get('steps')} 步"
                     + (f"（展开 {it['expanded']}）" if it.get("expanded") not in (None, it.get("steps")) else "")
                     + f"  rev {it.get('rev') if it.get('rev') is not None else '-'}"
-                    + (f"  {it['author']}" if it.get("author") else ""))
+                    + (f"  {it['author']}" if it.get("author") else "")
+                    + ("  v1" if it.get("v") == 1 else ""))
             lines.append(f"{mark}{_pad(it['name'], 24)}  {info}")
 
     group("设备", r.get("fs"))
@@ -416,14 +417,17 @@ def cmd_macro_get(a, out):
     r = webops.macro_get(make_connect(a)(), a.name, sd=a.sd, out=a.out)
     return out.emit(r, lambda r: (f"已存 {r['saved']}" if r.get("saved")
                                   else json.dumps(r["doc"], ensure_ascii=False, indent=2))
-                    + ("\n有错：" + "；".join(r["errors"]) if r.get("errors") else ""))
+                    + ("\n有错：" + "；".join(r["errors"]) if r.get("errors") else "")
+                    + (f"\n{r['note']}" if r.get("note") else ""))
 
 
 def cmd_macro_put(a, out):
     from . import webops
 
     r = webops.macro_put(make_connect(a)(), file=a.file, sd=a.sd, name=a.name, force=a.force)
-    return out.emit(r, lambda r: f"{'已更新' if r['replaced'] else '已上传'} {r['name']} → "
+    return out.emit(r, lambda r: ("v1 宏已升级成 v2 再上传" + ("，本地文件也改写成了 v2" if r.get("local_rev") else "") + "\n"
+                                  if r.get("upgraded") else "")
+                    + f"{'已更新' if r['replaced'] else '已上传'} {r['name']} → "
                                  f"{'TF 卡' if r['where'] == 'sd' else '设备'} {r['path']}，rev {r['rev']}，"
                                  f"{r['steps']} 步（展开 {r['expanded']}），{r['size']} 字节"
                                  + ("；本地文件 rev 已改" if r.get("local_rev") else "")
@@ -1239,7 +1243,7 @@ def build_parser() -> argparse.ArgumentParser:
     f = ww.add_parser("status", help="本地构建与设备上网页工具的版本对比")
     f.add_argument("--dir", default=None, help="构建输出目录，默认 web/dist")
     f.set_defaults(fn=cmd_www_status)
-    s = add("macro", None, "宏（宏 JSON v1，设备上的宏播放器 apps/macro 播；docs/web.md 第 7 节）")
+    s = add("macro", None, "宏（宏 JSON v2，v1 读到自动升级；设备上的宏播放器 apps/macro 播；docs/web.md 第 7 节）")
     mc = s.add_subparsers(dest="macro_cmd", required=True, metavar="操作")
     f = mc.add_parser("ls", help="列设备与 TF 卡上的宏、当前宏、播放器状态")
     f.set_defaults(fn=cmd_macro_ls)
@@ -1248,7 +1252,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--sd", action="store_true", help="取 TF 卡上的")
     f.add_argument("-o", "--out", help="存到这个文件（或目录）")
     f.set_defaults(fn=cmd_macro_get)
-    f = mc.add_parser("put", help="校验后上传；设备上已有且 rev 不同就拒绝（--force 覆盖）；成功后 rev 加 1 并写回本地文件")
+    f = mc.add_parser("put", help="校验后上传（v1 先升级成 v2）；设备上已有且 rev 不同就拒绝（--force 覆盖）；"
+                                  "成功后 rev 加 1 并写回本地文件（v1 的整个改写成 v2）")
     f.add_argument("file", help="本地宏 JSON 文件")
     f.add_argument("--sd", action="store_true", help="放 TF 卡上（/stick/data/macro/）")
     f.add_argument("--name", help="宏名；默认用 JSON 的 name，再没有用文件名")

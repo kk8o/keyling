@@ -315,6 +315,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 认不出的写法、键名或超范围：400 `bad_action`，`message` 写明第几个动作哪里不对，整批不入队。
 
+宏 JSON v2（2026-12-02，`web/spec/macro.schema.json`，见 docs/web.md 第 7 节）的步骤沿用这套写法：不带宏扩展（`repeat`、随机 `wait`、`moveto`、`click` 的 `n`、`label`、超出上面范围的 `wait` / `text`）的步骤就是一个合法动作。改这里的写法或名字表要同步宏格式。
+
 <!-- 由 web/spec/openapi.json 生成，勿手改（names） -->
 - 标准 87 键（`KeyName87`，不分大小写）：`A` `B` `C` `D` `E` `F` `G` `H` `I` `J` `K` `L` `M` `N` `O` `P` `Q` `R` `S` `T` `U` `V` `W` `X` `Y` `Z` `1` `2` `3` `4` `5` `6` `7` `8` `9` `0` `ENTER` `ESC` `BACKSPACE` `TAB` `SPACE` `MINUS` `EQUAL` `LBRACKET` `RBRACKET` `BACKSLASH` `SEMICOLON` `QUOTE` `GRAVE` `COMMA` `PERIOD` `SLASH` `CAPSLOCK` `F1` `F2` `F3` `F4` `F5` `F6` `F7` `F8` `F9` `F10` `F11` `F12` `PRINTSCREEN` `SCROLLLOCK` `PAUSE` `INSERT` `HOME` `PGUP` `DELETE` `END` `PGDN` `RIGHT` `LEFT` `DOWN` `UP` `MENU` `LCTRL` `LSHIFT` `LALT` `LGUI` `RCTRL` `RSHIFT` `RALT` `RGUI`
 - 扩展键（`KeyNameExtended`，不分大小写）：`NUMLOCK` `F13` `F14` `F15` `F16` `F17` `F18` `F19` `F20` `F21` `F22` `F23` `F24`
@@ -495,7 +497,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 | POST /v1/apps/stop | HMAC | 只在内核 | 停当前应用，回主页。停掉在跑的应用（先调 app.on_stop，限 200 毫秒），关闭应用来源，回主页。没有应用在跑也回成功。不用带请求体。错误：400 `bad_json`。 |
 | POST /v1/apps/auto | HMAC | 只在内核 | 设 / 取消开机自启动（id 为 null 取消）。开机 3 秒后自动启动这个应用；id 为 null 取消。连续 3 次在启动后 10 秒内出错会自动取消。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、400 `bad_manifest`、500 `nvs`。 |
 | POST /v1/apps/delete | HMAC | 只在内核 | 删应用目录（不删它的数据目录）。删掉 /apps/<id> 整个目录：在跑就先停，是自启动的就取消。数据目录 /data/<id> 不删。风险：改删数据。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、500 `io_error`。 |
-| POST /v1/apps/msg | HMAC | 只在内核 | 发消息给在跑的应用；宏播放器：select / run / stop / reload。把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到。风险：会按键。错误：400 `bad_json`、409 `no_app_running`、500 `msg_failed`。 |
+| POST /v1/apps/msg | HMAC | 只在内核 | 发消息给在跑的应用；宏播放器：select / run / stop / reload / plan。把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到。风险：会按键。错误：400 `bad_json`、409 `no_app_running`、500 `msg_failed`。 |
 | GET /v1/apps/events?since=..&max=.. | HMAC | 只在内核 | 应用发的事件（app.emit）。app.emit 的事件环，留最近 64 条，重启清空。增量读：since 传上次回复的 next。since 省略为 0，即从环里最早的一条起。 |
 | POST /v1/eval | HMAC | 只在内核 | 在应用的 Lua 状态里跑一段代码（能调 hid，小心）。先把 code 当表达式试（前面加 return），不行再当语句。在正在跑的应用的 Lua 状态里执行，能读写它的变量、调 hid；没有应用就用临时状态（只有 sys log json 与标准库）。出错、超时也回 HTTP 200，ok 为 false。请求体最多 64 KB。风险：会按键。错误：400 `bad_json`、500 `eval_failed`。 |
 | GET /v1/fs/list?path=.. | HMAC | 只在内核 | 列存储区的目录（最多 256 项）。列出一层的文件与子目录，附存储区总量与已用量。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_storage`、500 `io_error`。 |

@@ -81,6 +81,11 @@ async function cdp(wsUrl) {
   const waiting = new Map();
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (m.method === 'Page.javascriptDialogOpening') {   // 编辑器离开前会问「还没保存」：截图时一律确定
+      console.log(`  （页面弹了 ${m.params.type} 对话框，已确定）`);
+      ws.send(JSON.stringify({ id: ++id, method: 'Page.handleJavaScriptDialog', params: { accept: true } }));
+      return;
+    }
     if (m.id && waiting.has(m.id)) {
       const { ok, bad } = waiting.get(m.id);
       waiting.delete(m.id);
@@ -141,10 +146,15 @@ async function shoot(lang) {
     const scale = s.scale || SCALE;
     const metrics = (height) => page.send('Emulation.setDeviceMetricsOverride', { width: s.w, height, deviceScaleFactor: scale, mobile: !!s.mobile });
     await metrics(s.h);
-    await page.send('Page.navigate', { url: `${WEB}/${s.hash}` });
-    await page.send('Page.reload');                 // 只换 # 后面不会重新加载，这里要一个干净的页面
+    // 先回空白页再整页打开：只换 # 后面再 reload，离开宏编辑器时会停在原页
+    await page.send('Page.navigate', { url: 'about:blank' });
+    await sleep(300);
+    const nav = await page.send('Page.navigate', { url: `${WEB}/${s.hash}` });
+    if (nav.errorText) console.log(`  （导航出错：${nav.errorText}）`);
     await sleep(2500);                              // 等页面按需加载并轮询到设备状态
     if (s.js) { await page.evaluate(s.js); await sleep(1200); }
+    const at = await page.evaluate("location.hash");
+    if (at !== s.hash) console.log(`  （要 ${s.hash}，页面停在 ${at}）`);
     // 页面比视口长就把视口拉到内容那么高再截（背景按视口铺，直接截视口外面会有断层）；手机图只截一屏
     const full = await page.evaluate('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)');
     const h = s.mobile ? s.h : Math.min(Math.max(full, s.h), s.maxH || s.h);

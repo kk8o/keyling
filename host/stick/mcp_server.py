@@ -25,7 +25,7 @@ INSTRUCTIONS = """esp-stick（ESP32-S3 小屏设备）的开发工具：构建�
 改固件：stick_deploy（构建 → 上传 → 等重启 → 健康检查 → 确认；失败自动回滚并带回日志），失败再 stick_crash decode=true；上线后 stick_selftest 体检硬件层（会按 F13–F24、动光标）。
 HID：先 stick_hid_arm（租约，到期设备停下松手）再 stick_hid_send，收尾用 stick_hid_release（只松开）或 stick_hid_disarm（急停上锁）；会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
 精确节奏的长序列用 stick_hid_play 下发时间线；大宏先 stick_sd_put 放上 TF 卡，再 stick_sd_play 让设备边读边发；拟人模型不在这里（esp-stick-sdk）。
-宏 JSON（web/spec/macro.schema.json）给设备上的宏播放器（应用 macro）播：stick_macro_put 上传、stick_macro_select 设为当前（人单击 BOOT 就跑）、stick_macro_run 跑（会按键）；网页工具 stick_www_build → stick_www_push；新电脑经 Wi-Fi 配对 stick_pair wifi=true（人按 BOOT 允许）。
+宏 JSON v2（web/spec/macro.schema.json；步骤与 HID 动作同名：tap+mods、text、wheel…；v1 照收、自动升级）给设备上的宏播放器（应用 macro）播：stick_macro_put 上传、stick_macro_select 设为当前（人单击 BOOT 就跑）、stick_macro_run 跑（会按键）；网页工具 stick_www_build → stick_www_push；新电脑经 Wi-Fi 配对 stick_pair wifi=true（人按 BOOT 允许）。
 协议见 docs/interfaces.md，Lua API 见 docs/lua.md。"""
 
 mcp = MCPServer("stick", instructions=INSTRUCTIONS)
@@ -736,9 +736,13 @@ def stick_macro_ls(device: Device = None, url: Url = None, key: Key = None) -> C
 def stick_macro_get(name: MacroName, sd: Sd = False,
                     out: Annotated[Optional[str], Field(description="存到本地这个文件（缩进的 JSON）；省略只返回")] = None,
                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """取宏 JSON（doc）。格式见 web/spec/macro.schema.json：{"v":1,"name","mode":"once|loop","author","rev",
-    "steps":[{"key":"ctrl+a"},{"type":"hello"},{"wait":500},{"wait":[300,800]},{"move":[dx,dy]},{"moveto":[x%,y%]},
-    {"click":"left","n":2},{"scroll":-3},{"down":"shift"},{"up":"shift"},{"repeat":3,"steps":[..]}]}，每步可带 label。"""
+    """取宏 JSON（doc，设备上存的原样）。格式 v2 见 web/spec/macro.schema.json，步骤与 POST /v1/hid 的动作同名同义：
+    {"v":2,"name","mode":"once|loop","author","rev","note","steps":[{"tap":"S","mods":["ctrl","shift"]},{"tap":"ENTER"},
+    {"down":"LSHIFT"},{"up":"LSHIFT"},{"up":"all"},{"text":"hello"},{"media":"volume_up"},{"wait":500},{"wait":[300,800]},
+    {"move":[dx,dy]},{"moveto":[x%,y%]},{"click":"left","n":2},{"press":"left"},{"release":"left"},{"wheel":-3},
+    {"hwheel":2},{"repeat":3,"steps":[..]}]}，每步可带 label。键名是标准 87 键（大写规范写法，不分大小写），mods 是
+    ctrl shift alt gui rctrl rshift ralt rgui。存的是 v1（{"key":"ctrl+a"}、{"type":..}、{"scroll":..}）时带 note，
+    errors 按升级后的 v2 查。"""
     from . import webops
 
     return _do(lambda: webops.macro_get(_client(device, url, key), name, sd=sd, out=out))
@@ -752,7 +756,10 @@ def stick_macro_put(file: Annotated[Optional[str], Field(description="本地宏 
                     name: Annotated[Optional[str], Field(description="宏名；默认用 JSON 的 name，再没有用文件名")] = None,
                     force: Annotated[bool, Field(description="设备上的 rev 与本地不同也覆盖")] = False,
                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """校验后上传宏（键名只认标准 87 键，type 只限 ASCII，展开前 ≤ 500 步，≤ 16 KB，repeat 1–1000 最多嵌套 4 层）。
+    """校验后上传宏，一律存成 v2（格式见 stick_macro_get：tap+mods、text、media、wheel、hwheel、wait、move、moveto、
+    click、press、release、repeat、label）。v1 文档（"v":1，key / type / scroll）照收，先自动升级成 v2，结果带
+    upgraded=true（file 给的本地文件也改写成 v2）。规则：键名只认标准 87 键，text 只限 ASCII（≤ 1000 字），
+    wait 0–600000 或 [小, 大]，wheel / hwheel ±127 不为 0，展开前 ≤ 500 个步骤对象，≤ 16 KB，repeat 1–1000 最多嵌套 4 层。
     不合法 error=bad_macro（errors 列出每处，带步骤路径如 steps[3].steps[0]）。设备上已有同名宏且 rev 与本地不同
     error=conflict（remote_rev、local_rev）：先 stick_macro_get 合并，或 force=true。成功返回新 rev（= 原 rev + 1）。
     更新的是当前宏且播放器空闲时让它 reload。只上传，不按键。"""

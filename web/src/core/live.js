@@ -10,7 +10,7 @@ export function running(mon) {
 
 export function modePill(mode) {
   if (!mode) return null;
-  return /loop/i.test(mode) ? html`<span class="pill loop">LOOP</span>` : html`<span class="pill once">${mode === 'once' ? L('单次', 'Once') : mode}</span>`;
+  return /loop|循环/i.test(mode) ? html`<span class="pill loop">${L('循环', 'Loop')}</span>` : html`<span class="pill once">${mode === 'once' ? L('单次', 'Once') : mode}</span>`;
 }
 
 export function Live() {

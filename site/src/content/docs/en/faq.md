@@ -137,7 +137,11 @@ The device remembers which keys the computer sees as held. After it reconnects t
 
 ### The macro won't save
 
-A macro can't be saved while any block is marked red. Common causes: a key name outside the 87-key set, Chinese characters in typed text, more than 500 steps, or a file larger than 16 KB.
+A macro can't be saved while any block is marked red. Common causes: a key name outside the 87-key set, Chinese characters in typed text, a random wait with min above max, a scroll of 0 notches, more than 500 steps, or a file larger than 16 KB.
+
+### Do older macros still work
+
+Yes. Macros in the v1 format are upgraded to v2 when read, and saved as v2. For the mapping, see [Macros](/en/docs/macros#v1-macros).
 
 ### The macro runs slower than expected
 

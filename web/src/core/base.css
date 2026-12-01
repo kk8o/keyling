@@ -139,40 +139,6 @@ textarea.json{min-height:120px;font:13px/1.5 ui-monospace,Consolas,monospace;res
 .gest td{padding:9px 6px;border-top:1px solid rgba(255,255,255,.06);vertical-align:top}.gest td:first-child{white-space:nowrap;color:var(--t1);width:9em}
 .gest td:last-child{color:var(--t2)}
 
-/* ---- 积木编辑器 ---- */
-.ed{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;align-items:start}
-.ed>.aside{position:sticky;top:72px}
-@media (max-width:860px){.ed{grid-template-columns:1fr}.ed>.aside{position:static}}
-.blocks{display:flex;flex-direction:column;gap:8px}
-.blk{position:relative;border-radius:12px;padding:10px 10px 10px 14px;background:linear-gradient(180deg,#222b3c,var(--surf2));
-  border:1px solid rgba(255,255,255,.07);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 2px 6px rgba(0,0,0,.3)}
-.blk::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:4px;border-radius:0 4px 4px 0;background:var(--c,var(--accent))}
-.blk.bad{border-color:color-mix(in srgb,var(--red) 60%,transparent)}
-.blk .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:32px}
-.blk .kind{display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:var(--c,var(--accent));min-width:64px}
-.blk .ctl{margin-left:auto;display:flex;gap:2px}
-.blk .ctl button{background:none;border:0;color:var(--t3);padding:4px;border-radius:6px;display:grid;place-items:center}
-.blk .ctl button:hover{color:var(--t1);background:rgba(255,255,255,.06)}
-.blk .msg{font-size:12px;color:var(--red);margin:6px 0 0 2px}
-.blk input,.blk select{width:auto;padding:5px 8px;border-radius:8px;font-size:14px}
-.blk input.n{width:84px}.blk input.w{flex:1;min-width:120px}
-.blk .lbl{width:100%;margin-top:6px;font-size:12px}
-.inner{margin:8px 0 2px 6px;padding-left:10px;border-left:2px dashed color-mix(in srgb,var(--accent2) 45%,transparent)}
-.cap{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:7px;font:600 13px ui-monospace,Consolas,monospace;
-  color:var(--ink);background:linear-gradient(180deg,#f4f7fb,#b9c3d2);box-shadow:inset 0 -2px 0 rgba(0,0,0,.25),0 1px 2px rgba(0,0,0,.4)}
-.plus{color:var(--t3);font-size:12px}
-.rec{color:var(--red)}.rec .icon{animation:blink 1s infinite}
-@keyframes blink{50%{opacity:.3}}
-.add{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.add button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:8px;border:1px dashed var(--line);background:none;color:var(--t2);font-size:13px}
-.add button:hover{color:var(--t1);border-color:var(--accent)}
-.pad{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;background:#0b1018;border:1px solid var(--line);cursor:crosshair;margin-top:8px;max-width:260px}
-.pad i{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
-.seg{display:inline-flex;border-radius:9px;background:var(--surf2);padding:2px}
-.seg button{border:0;background:none;color:var(--t2);font-size:13px;padding:4px 12px;border-radius:7px}
-.seg button.on{background:linear-gradient(180deg,#a8e6ff,var(--accent));color:var(--ink);font-weight:600}
-.seg button.on.loop{background:linear-gradient(180deg,#8ff0b8,var(--ok))}
-
 /* ---- 提示条 ---- */
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:30;padding:10px 16px;border-radius:12px;font-size:14px;
   background:var(--toast);border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.5);

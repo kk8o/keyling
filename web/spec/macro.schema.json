@@ -1,94 +1,930 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://esp-stick.local/spec/macro.schema.json",
-  "title": "键灵宏 JSON v1",
-  "description": "设备宏播放器（apps/macro）、网页积木编辑器、主机 stick macro 与 Agent 共用的宏格式，见 docs/web.md 第 7 节。schema 管不到的规则由 host/stick/macro.py 的 validate 补查：展开前最多 500 个步骤对象（含 repeat 本身）、文件（紧凑 JSON）≤ 16 KB、各字符串的 UTF-8 字节上限、key / down / up 的键名只认标准 87 键（host/stick/hidtl.py 的 KEYS_87）。",
-  "type": "object",
-  "required": ["v", "steps"],
-  "additionalProperties": false,
-  "properties": {
-    "v": {"const": 1, "description": "格式版本"},
-    "name": {
-      "type": "string", "minLength": 1, "maxLength": 48,
-      "pattern": "^[^._\\s/\\\\:*?\"<>|\\u0000-\\u001f\\u007f][^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]*$",
-      "description": "宏名 = 设备上的文件名去掉 .json；≤ 48 字节（UTF-8），不以 .、_ 或空白开头（_ 开头留给播放器自己的文件，如 _current.json），不能叫 kv。主机上传时用文件名覆盖它"
-    },
-    "mode": {"enum": ["once", "loop"], "default": "once", "description": "once 单次跑一遍；loop 循环直到停"},
-    "author": {"enum": ["blocks", "agent", "hand"], "description": "谁写的：积木编辑器 / Agent / 手写"},
-    "rev": {"type": "integer", "minimum": 0, "description": "每次保存加 1；保存前与设备上的核对，不同就是冲突"},
-    "note": {"type": "string", "description": "备注，≤ 1000 字节"},
-    "steps": {"$ref": "#/$defs/steps"}
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://keyling.dev/spec/macro.schema.json",
+ "title": "键灵宏 JSON v2",
+ "x-en": {
+  "title": "Keyling macro JSON v2",
+  "description": "Keyling macro JSON v2, shared by the on-device macro player (apps/macro), the block editor, the host tool stick macro and agents; see docs/web.md section 7. Each step uses the same field names as the HID API action (POST /v1/hid, HidAction); fields marked x-macro-only are macro extensions. Byte limits use x-max-bytes; rules a schema cannot express (wait range min ≤ max, wheel not 0, no duplicate modifiers, repeat nesting at most 4 levels, at most 500 step objects before expansion, compact JSON at most 16384 bytes) are checked by the editor, the host and the player. v1 documents (\"v\":1) are still accepted by every tool and upgraded to v2 on read (mapping in x-v1); tools always write v2."
+ },
+ "description": "键灵宏 JSON v2：设备上的宏播放器（apps/macro）、积木编辑器、主机 stick macro 与 Agent 共用，见 docs/web.md 第 7 节。步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；标了 x-macro-only 的是宏独有的扩展。字节上限用 x-max-bytes；结构管不到的规则（等待区间先小后大、滚轮不为 0、修饰键不重复、repeat 最多嵌套 4 层、展开前最多 500 个步骤对象、紧凑 JSON 最多 16384 字节）由编辑器、主机与播放器另查。v1 文档（\"v\":1）各工具照收，读到时自动升级成 v2（对照见 x-v1）；写出一律 v2。",
+ "x-generated": "生成文件，别手改：node web/tools/gen_macro_v2.mjs",
+ "x-v1": {
+  "description": "v1 → v2 升级（web/src/core/macro-v2.js 与 host/stick/macro.py 的 upgrade，播放器同义）：v 改成 2；{\"key\":\"ctrl+shift+s\"} → {\"tap\":\"S\",\"mods\":[\"ctrl\",\"shift\"]}（修饰名转小写、去重；键名转大写；单个符号按美式布局换成键名，要 Shift 的补上 shift：\"?\" → {\"tap\":\"SLASH\",\"mods\":[\"shift\"]}）；{\"down\":\"shift\"} / {\"up\":\"rctrl\"} → {\"down\":\"LSHIFT\"} / {\"up\":\"RCTRL\"}（修饰名换成左右修饰键，\"/\" → SLASH）；{\"type\":…} → {\"text\":…}；{\"scroll\":n} → {\"wheel\":n}；wait、move、moveto、click（含 n）、press、release、repeat、label 与顶层其余字段不变。v 不是 1 的文档不升级。",
+  "x-en": {
+   "description": "v1 → v2 upgrade (upgrade in web/src/core/macro-v2.js and host/stick/macro.py; the player does the same): v becomes 2; {\"key\":\"ctrl+shift+s\"} → {\"tap\":\"S\",\"mods\":[\"ctrl\",\"shift\"]} (modifier names lowercased and deduplicated; key names uppercased; a single symbol becomes its US-layout key name, adding shift when needed: \"?\" → {\"tap\":\"SLASH\",\"mods\":[\"shift\"]}); {\"down\":\"shift\"} / {\"up\":\"rctrl\"} → {\"down\":\"LSHIFT\"} / {\"up\":\"RCTRL\"} (modifier names become left / right modifier keys, \"/\" → SLASH); {\"type\":…} → {\"text\":…}; {\"scroll\":n} → {\"wheel\":n}; wait, move, moveto, click (with n), press, release, repeat, label and other top-level fields are unchanged. Documents whose v is not 1 are not upgraded."
+  }
+ },
+ "x-limits": {
+  "steps": 500,
+  "file": 16384,
+  "depth": 4
+ },
+ "type": "object",
+ "required": [
+  "v",
+  "steps"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "v": {
+   "description": "格式版本",
+   "x-en": {
+    "description": "Format version"
+   },
+   "const": 2
   },
-  "$defs": {
-    "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}},
-    "label": {"type": "string", "description": "监视页显示的说明，≤ 24 字节（UTF-8）"},
-    "combo": {
-      "type": "string", "minLength": 1,
-      "description": "组合键，写法同 esp-stick-sdk 计划 JSON 的按键：\"ctrl+shift+s\"，最后一段是键名（标准 87 键，不分大小写），前面是修饰名 ctrl shift alt gui rctrl rshift ralt rgui；单个可打印符号按美式布局映射（\"?\" = shift+SLASH）；\"+\" 本身写 \"+\" 或 \"ctrl++\""
+  "name": {
+   "description": "宏名：最多 48 字节，不以 . _ 或空格开头、不以空格结尾，不含 / \\ : * ? \" < > | 与控制字符，不能叫 kv",
+   "x-en": {
+    "description": "Macro name: at most 48 bytes; must not start with . _ or a space or end with a space; no / \\ : * ? \" < > | or control characters; not kv"
+   },
+   "type": "string",
+   "minLength": 1,
+   "x-max-bytes": 48,
+   "pattern": "^(?![._ ])(?!.* $)(?![kK][vV]$)[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+$"
+  },
+  "mode": {
+   "description": "once 单次 / loop 循环，省略为 once",
+   "x-en": {
+    "description": "once or loop; once when omitted"
+   },
+   "enum": [
+    "once",
+    "loop"
+   ]
+  },
+  "author": {
+   "description": "谁写的：blocks 积木编辑器 / agent / hand 手写",
+   "x-en": {
+    "description": "Written by: blocks (block editor), agent or hand"
+   },
+   "enum": [
+    "blocks",
+    "agent",
+    "hand"
+   ]
+  },
+  "rev": {
+   "description": "版本号，每次保存加 1",
+   "x-en": {
+    "description": "Revision, incremented on every save"
+   },
+   "type": "integer",
+   "minimum": 0
+  },
+  "note": {
+   "description": "备注，最多 1000 字节",
+   "x-en": {
+    "description": "Note, at most 1000 bytes"
+   },
+   "type": "string",
+   "x-max-bytes": 1000
+  },
+  "steps": {
+   "$ref": "#/$defs/Steps"
+  }
+ },
+ "$defs": {
+  "Steps": {
+   "description": "步骤，按顺序执行，至少 1 个",
+   "x-en": {
+    "description": "Steps, executed in order, at least 1"
+   },
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/Step"
+   }
+  },
+  "Step": {
+   "title": "步骤",
+   "description": "一个步骤是一个对象，只写下面一种写法。不带扩展字段、数值在接口范围内的步骤就是一个合法的 POST /v1/hid 动作（HidAction）",
+   "x-en": {
+    "title": "step",
+    "description": "A step is an object with exactly one of the forms below. A step without extension fields and with values in the API ranges is a valid POST /v1/hid action (HidAction)"
+   },
+   "oneOf": [
+    {
+     "title": "点按",
+     "description": "按下再松开一个键；组合键写 {\"tap\":\"S\",\"mods\":[\"ctrl\"]}",
+     "x-en": {
+      "title": "Tap",
+      "description": "Press and release a key; write a shortcut as {\"tap\":\"S\",\"mods\":[\"ctrl\"]}"
+     },
+     "type": "object",
+     "required": [
+      "tap"
+     ],
+     "properties": {
+      "tap": {
+       "$ref": "#/$defs/Key",
+       "description": "键名",
+       "x-en": {
+        "description": "Key name"
+       }
+      },
+      "mods": {
+       "$ref": "#/$defs/Mods"
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
     },
-    "single": {
-      "type": "string", "minLength": 1,
-      "description": "一个键：87 键名、修饰名（ctrl = LCTRL、rshift = RSHIFT…）或不用 Shift 的单个符号；不写组合"
+    {
+     "title": "按住",
+     "description": "按下不松开，之后用 up 松开；可带 mods",
+     "x-en": {
+      "title": "Hold",
+      "description": "Press without releasing; release later with up. May add mods"
+     },
+     "type": "object",
+     "required": [
+      "down"
+     ],
+     "properties": {
+      "down": {
+       "$ref": "#/$defs/Key",
+       "description": "键名",
+       "x-en": {
+        "description": "Key name"
+       }
+      },
+      "mods": {
+       "$ref": "#/$defs/Mods"
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
     },
-    "ms": {"type": "integer", "minimum": 0, "maximum": 600000},
-    "step": {
-      "oneOf": [
-        {"type": "object", "required": ["key"], "additionalProperties": false,
-         "properties": {"key": {"$ref": "#/$defs/combo"}, "label": {"$ref": "#/$defs/label"}},
-         "description": "点按组合键"},
-        {"type": "object", "required": ["down"], "additionalProperties": false,
-         "properties": {"down": {"$ref": "#/$defs/single"}, "label": {"$ref": "#/$defs/label"}},
-         "description": "按住"},
-        {"type": "object", "required": ["up"], "additionalProperties": false,
-         "properties": {"up": {"$ref": "#/$defs/single"}, "label": {"$ref": "#/$defs/label"}},
-         "description": "松开"},
-        {"type": "object", "required": ["type"], "additionalProperties": false,
-         "properties": {"type": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "^[\\u0020-\\u007e\\n\\t]+$"},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "打字，只限 ASCII 可打字符与 \\n \\t（美式布局；键盘设备打不了中文）"},
-        {"type": "object", "required": ["wait"], "additionalProperties": false,
-         "properties": {"wait": {"oneOf": [{"$ref": "#/$defs/ms"},
-                                           {"type": "array", "prefixItems": [{"$ref": "#/$defs/ms"}, {"$ref": "#/$defs/ms"}],
-                                            "minItems": 2, "maxItems": 2}]},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "等毫秒数；[最小, 最大] = 区间内均匀随机（最小 ≤ 最大）"},
-        {"type": "object", "required": ["move"], "additionalProperties": false,
-         "properties": {"move": {"type": "array", "minItems": 2, "maxItems": 2,
-                                 "items": {"type": "integer", "minimum": -2000, "maximum": 2000}},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "鼠标相对移动 [dx, dy]"},
-        {"type": "object", "required": ["moveto"], "additionalProperties": false,
-         "properties": {"moveto": {"type": "array", "minItems": 2, "maxItems": 2,
-                                   "items": {"type": "number", "minimum": 0, "maximum": 100}},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "鼠标移到主屏的 [x%, y%]（0–100，可带小数）"},
-        {"type": "object", "required": ["click"], "additionalProperties": false,
-         "properties": {"click": {"enum": ["left", "right", "middle", "back", "forward"]},
-                        "n": {"type": "integer", "minimum": 1, "maximum": 10, "default": 1},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "鼠标点击 n 次（n = 2 是双击）"},
-        {"type": "object", "required": ["press"], "additionalProperties": false,
-         "properties": {"press": {"enum": ["left", "right", "middle", "back", "forward"]}, "label": {"$ref": "#/$defs/label"}},
-         "description": "鼠标键按住（拖动、画线；之后的移动带着按键走，记得 release）"},
-        {"type": "object", "required": ["release"], "additionalProperties": false,
-         "properties": {"release": {"enum": ["left", "right", "middle", "back", "forward"]}, "label": {"$ref": "#/$defs/label"}},
-         "description": "鼠标键松开"},
-        {"type": "object", "required": ["scroll"], "additionalProperties": false,
-         "properties": {"scroll": {"type": "integer", "minimum": -127, "maximum": 127, "not": {"const": 0}},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "竖滚轮格数，向上为正"},
-        {"type": "object", "required": ["repeat", "steps"], "additionalProperties": false,
-         "properties": {"repeat": {"type": "integer", "minimum": 1, "maximum": 1000},
-                        "steps": {"$ref": "#/$defs/steps"},
-                        "label": {"$ref": "#/$defs/label"}},
-         "description": "重复 n 次，最多嵌套 4 层"}
-      ]
+    {
+     "title": "松开",
+     "description": "松开一个键；\"all\" 松开全部键",
+     "x-en": {
+      "title": "Release",
+      "description": "Release one key; \"all\" releases every key"
+     },
+     "type": "object",
+     "required": [
+      "up"
+     ],
+     "properties": {
+      "up": {
+       "description": "键名，或 all",
+       "x-en": {
+        "description": "Key name, or all"
+       },
+       "anyOf": [
+        {
+         "$ref": "#/$defs/Key"
+        },
+        {
+         "const": "all",
+         "x-case-insensitive": true,
+         "description": "全部松开",
+         "x-en": {
+          "description": "Release all keys"
+         }
+        }
+       ]
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "打字",
+     "description": "按美式布局逐字打出",
+     "x-en": {
+      "title": "Type",
+      "description": "Types character by character with the US layout"
+     },
+     "type": "object",
+     "required": [
+      "text"
+     ],
+     "properties": {
+      "text": {
+       "$ref": "#/$defs/Text"
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "多媒体",
+     "description": "单击一次多媒体键",
+     "x-en": {
+      "title": "Media",
+      "description": "Click a media key once"
+     },
+     "type": "object",
+     "required": [
+      "media"
+     ],
+     "properties": {
+      "media": {
+       "$ref": "#/$defs/Media",
+       "description": "多媒体键名",
+       "x-en": {
+        "description": "Media key name"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "移动",
+     "description": "鼠标相对移动 [dx, dy]，向右、向下为正",
+     "x-en": {
+      "title": "Move",
+      "description": "Relative mouse move [dx, dy]; right and down are positive"
+     },
+     "type": "object",
+     "required": [
+      "move"
+     ],
+     "properties": {
+      "move": {
+       "description": "[dx, dy]",
+       "x-en": {
+        "description": "[dx, dy]"
+       },
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "$ref": "#/$defs/Delta"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "移到",
+     "description": "绝对位置 [x, y]，主屏百分比 0–100（扩展：播放器换算成 0–32767 发时间线）",
+     "x-en": {
+      "title": "Move to",
+      "description": "Absolute position [x, y], 0–100 percent of the primary display (extension: the player converts it to 0–32767 timeline records)"
+     },
+     "type": "object",
+     "required": [
+      "moveto"
+     ],
+     "properties": {
+      "moveto": {
+       "description": "[x%, y%]",
+       "x-en": {
+        "description": "[x%, y%]"
+       },
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-only": true
+    },
+    {
+     "title": "点击",
+     "description": "按下再松开鼠标键；n 是连点次数（扩展）",
+     "x-en": {
+      "title": "Click",
+      "description": "Press and release a mouse button; n is the click count (extension)"
+     },
+     "type": "object",
+     "required": [
+      "click"
+     ],
+     "properties": {
+      "click": {
+       "$ref": "#/$defs/Button",
+       "description": "鼠标键",
+       "x-en": {
+        "description": "Mouse button"
+       }
+      },
+      "n": {
+       "description": "连点次数 1–10，省略为 1（扩展）",
+       "x-en": {
+        "description": "Click count 1–10; 1 when omitted (extension)"
+       },
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10,
+       "x-macro-only": true
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "按住鼠标键",
+     "description": "按下不松开（拖动用），之后用 release 松开",
+     "x-en": {
+      "title": "Mouse down",
+      "description": "Press without releasing (for dragging); release later with release"
+     },
+     "type": "object",
+     "required": [
+      "press"
+     ],
+     "properties": {
+      "press": {
+       "$ref": "#/$defs/Button",
+       "description": "鼠标键",
+       "x-en": {
+        "description": "Mouse button"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "松开鼠标键",
+     "description": "松开按住的鼠标键",
+     "x-en": {
+      "title": "Mouse up",
+      "description": "Release a held mouse button"
+     },
+     "type": "object",
+     "required": [
+      "release"
+     ],
+     "properties": {
+      "release": {
+       "$ref": "#/$defs/Button",
+       "description": "鼠标键",
+       "x-en": {
+        "description": "Mouse button"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "滚轮",
+     "description": "正数向上滚，负数向下滚",
+     "x-en": {
+      "title": "Scroll",
+      "description": "Positive scrolls up, negative scrolls down"
+     },
+     "type": "object",
+     "required": [
+      "wheel"
+     ],
+     "properties": {
+      "wheel": {
+       "description": "滚轮格数，±127、不为 0",
+       "x-en": {
+        "description": "Wheel steps, ±127, not 0"
+       },
+       "type": "integer",
+       "minimum": -127,
+       "maximum": 127,
+       "not": {
+        "const": 0
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "横向滚轮",
+     "description": "正数向右滚，负数向左滚",
+     "x-en": {
+      "title": "Horizontal scroll",
+      "description": "Positive scrolls right, negative scrolls left"
+     },
+     "type": "object",
+     "required": [
+      "hwheel"
+     ],
+     "properties": {
+      "hwheel": {
+       "description": "滚轮格数，±127、不为 0",
+       "x-en": {
+        "description": "Wheel steps, ±127, not 0"
+       },
+       "type": "integer",
+       "minimum": -127,
+       "maximum": 127,
+       "not": {
+        "const": 0
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "等待",
+     "description": "等若干毫秒（0–600000）；[最小, 最大] 在区间内均匀随机。超过 5000 与区间是扩展",
+     "x-en": {
+      "title": "Wait",
+      "description": "Wait some milliseconds (0–600000); [min, max] picks uniformly at random. Over 5000 and ranges are extensions"
+     },
+     "type": "object",
+     "required": [
+      "wait"
+     ],
+     "properties": {
+      "wait": {
+       "description": "毫秒数，或 [最小, 最大]（最小 ≤ 最大）",
+       "x-en": {
+        "description": "Milliseconds, or [min, max] (min ≤ max)"
+       },
+       "anyOf": [
+        {
+         "$ref": "#/$defs/Ms"
+        },
+        {
+         "type": "array",
+         "minItems": 2,
+         "maxItems": 2,
+         "items": {
+          "$ref": "#/$defs/Ms"
+         },
+         "x-macro-only": true
+        }
+       ]
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false
+    },
+    {
+     "title": "重复",
+     "description": "把 steps 重复 n 次（1–1000），最多嵌套 4 层（扩展）",
+     "x-en": {
+      "title": "Repeat",
+      "description": "Repeat steps n times (1–1000); nests at most 4 levels (extension)"
+     },
+     "type": "object",
+     "required": [
+      "repeat",
+      "steps"
+     ],
+     "properties": {
+      "repeat": {
+       "description": "次数",
+       "x-en": {
+        "description": "Count"
+       },
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      },
+      "steps": {
+       "$ref": "#/$defs/Steps"
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-only": true
     }
+   ]
   },
-  "examples": [
-    {"v": 1, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
-     "steps": [{"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
-               {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
-               {"moveto": [50, 50]}, {"click": "left"}]}
-  ]
+  "Key": {
+   "description": "标准 87 键（无小键盘键盘：主键区、F1–F12、PrtSc / ScrLk / Pause、编辑区 6 键、方向键、8 个修饰键与菜单键）。主机工具与 SDK 默认只认这些。不分大小写，这里列规范写法；x-codes 是 USB 键盘用途码（时间线 key_down / key_up 的 a）",
+   "x-en": {
+    "description": "Standard 87-key set (TKL: main block, F1–F12, PrtSc / ScrLk / Pause, 6 editing keys, arrows, 8 modifiers and Menu). Host tools and the SDK accept only these by default. Case-insensitive; the canonical spelling is listed. x-codes are USB keyboard usage codes (field a of timeline key_down / key_up)"
+   },
+   "type": "string",
+   "enum": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "0",
+    "ENTER",
+    "ESC",
+    "BACKSPACE",
+    "TAB",
+    "SPACE",
+    "MINUS",
+    "EQUAL",
+    "LBRACKET",
+    "RBRACKET",
+    "BACKSLASH",
+    "SEMICOLON",
+    "QUOTE",
+    "GRAVE",
+    "COMMA",
+    "PERIOD",
+    "SLASH",
+    "CAPSLOCK",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "PRINTSCREEN",
+    "SCROLLLOCK",
+    "PAUSE",
+    "INSERT",
+    "HOME",
+    "PGUP",
+    "DELETE",
+    "END",
+    "PGDN",
+    "RIGHT",
+    "LEFT",
+    "DOWN",
+    "UP",
+    "MENU",
+    "LCTRL",
+    "LSHIFT",
+    "LALT",
+    "LGUI",
+    "RCTRL",
+    "RSHIFT",
+    "RALT",
+    "RGUI"
+   ],
+   "x-case-insensitive": true,
+   "x-from": "openapi.json#/components/schemas/KeyName87"
+  },
+  "Mods": {
+   "description": "修饰键，随这一键一起按下，如 [\"ctrl\",\"shift\"]",
+   "x-en": {
+    "description": "Modifiers pressed together with this key, e.g. [\"ctrl\",\"shift\"]"
+   },
+   "type": "array",
+   "maxItems": 8,
+   "uniqueItems": true,
+   "items": {
+    "$ref": "#/$defs/Mod"
+   }
+  },
+  "Mod": {
+   "description": "修饰名：ctrl shift alt gui 是左边的（gui = Windows 键 / Command），r 开头是右边的。不分大小写；x-bits 是修饰位（时间线 key_down 的 b）",
+   "x-en": {
+    "description": "Modifier name: ctrl shift alt gui are the left ones (gui = Windows / Command key), the r-prefixed ones are on the right. Case-insensitive; x-bits are modifier bits (field b of timeline key_down)"
+   },
+   "type": "string",
+   "enum": [
+    "ctrl",
+    "shift",
+    "alt",
+    "gui",
+    "rctrl",
+    "rshift",
+    "ralt",
+    "rgui"
+   ],
+   "x-case-insensitive": true,
+   "x-from": "openapi.json#/components/schemas/ModName"
+  },
+  "Button": {
+   "description": "鼠标键。不分大小写；x-bits 是键位（时间线 btn_down / btn_up 的 a）",
+   "x-en": {
+    "description": "Mouse button. Case-insensitive; x-bits are button bits (field a of timeline btn_down / btn_up)"
+   },
+   "type": "string",
+   "enum": [
+    "left",
+    "right",
+    "middle",
+    "back",
+    "forward"
+   ],
+   "x-case-insensitive": true,
+   "x-from": "openapi.json#/components/schemas/MouseButton"
+  },
+  "Media": {
+   "description": "多媒体键（Consumer 页）。不分大小写；x-codes 是 Consumer 用途码（时间线 consumer 的 a | b << 8）",
+   "x-en": {
+    "description": "Media key (consumer page). Case-insensitive; x-codes are consumer usage codes (a | b << 8 of timeline consumer)"
+   },
+   "type": "string",
+   "enum": [
+    "volume_up",
+    "volume_down",
+    "mute",
+    "play_pause",
+    "next",
+    "prev",
+    "stop",
+    "brightness_up",
+    "brightness_down"
+   ],
+   "x-case-insensitive": true,
+   "x-from": "openapi.json#/components/schemas/MediaName"
+  },
+  "Text": {
+   "description": "要打的字：ASCII 可打印字符与 \\n \\t，按美式布局，1–1000 个（接口一次 256 个；超过的播放器拆开发，扩展）",
+   "x-en": {
+    "description": "Text to type: printable ASCII plus \\n and \\t, US layout, 1–1000 characters (the API takes 256 per action; the player splits longer text, extension)"
+   },
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 1000,
+   "pattern": "^[ -~\\t\\n]+$"
+  },
+  "Delta": {
+   "description": "相对位移，±2000 以内",
+   "x-en": {
+    "description": "Relative movement within ±2000"
+   },
+   "type": "integer",
+   "minimum": -2000,
+   "maximum": 2000
+  },
+  "Ms": {
+   "description": "毫秒，0–600000",
+   "x-en": {
+    "description": "Milliseconds, 0–600000"
+   },
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 600000
+  },
+  "Label": {
+   "description": "名称：监视页显示它，带名称的步骤另发 step 事件；最多 24 字节（扩展）",
+   "x-en": {
+    "description": "Label shown on the monitor screen; labelled steps also emit a step event. At most 24 bytes (extension)"
+   },
+   "type": "string",
+   "x-max-bytes": 24,
+   "x-macro-only": true
+  }
+ },
+ "examples": [
+  {
+   "v": 2,
+   "name": "保存并关闭",
+   "mode": "once",
+   "author": "blocks",
+   "rev": 1,
+   "steps": [
+    {
+     "tap": "S",
+     "mods": [
+      "ctrl"
+     ],
+     "label": "保存"
+    },
+    {
+     "wait": 300
+    },
+    {
+     "tap": "F4",
+     "mods": [
+      "alt"
+     ]
+    },
+    {
+     "wait": [
+      200,
+      400
+     ]
+    },
+    {
+     "tap": "ENTER"
+    }
+   ]
+  },
+  {
+   "v": 2,
+   "name": "填表",
+   "mode": "once",
+   "author": "blocks",
+   "rev": 3,
+   "note": "三行表格逐格填写",
+   "steps": [
+    {
+     "moveto": [
+      32,
+      28
+     ],
+     "label": "第一格"
+    },
+    {
+     "click": "left",
+     "n": 2
+    },
+    {
+     "tap": "A",
+     "mods": [
+      "ctrl"
+     ]
+    },
+    {
+     "repeat": 3,
+     "label": "每一行",
+     "steps": [
+      {
+       "text": "hello"
+      },
+      {
+       "tap": "TAB"
+      },
+      {
+       "repeat": 2,
+       "steps": [
+        {
+         "text": "42"
+        },
+        {
+         "repeat": 2,
+         "steps": [
+          {
+           "tap": "RIGHT"
+          },
+          {
+           "wait": 50
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "tap": "ENTER"
+      },
+      {
+       "wait": [
+        100,
+        250
+       ]
+      }
+     ]
+    },
+    {
+     "tap": "S",
+     "mods": [
+      "ctrl",
+      "shift"
+     ]
+    }
+   ]
+  },
+  {
+   "v": 2,
+   "name": "拖动画线",
+   "mode": "once",
+   "author": "blocks",
+   "rev": 2,
+   "steps": [
+    {
+     "moveto": [
+      20,
+      30
+     ]
+    },
+    {
+     "press": "left"
+    },
+    {
+     "move": [
+      200,
+      0
+     ]
+    },
+    {
+     "move": [
+      0,
+      120
+     ]
+    },
+    {
+     "moveto": [
+      60,
+      70
+     ],
+     "label": "终点"
+    },
+    {
+     "release": "left"
+    },
+    {
+     "wheel": -3
+    },
+    {
+     "hwheel": 2
+    },
+    {
+     "click": "right"
+    }
+   ]
+  },
+  {
+   "v": 2,
+   "name": "媒体与按住",
+   "mode": "loop",
+   "author": "agent",
+   "rev": 5,
+   "steps": [
+    {
+     "media": "volume_down"
+    },
+    {
+     "wait": 1000
+    },
+    {
+     "down": "LSHIFT"
+    },
+    {
+     "tap": "RIGHT"
+    },
+    {
+     "up": "LSHIFT"
+    },
+    {
+     "down": "A",
+     "mods": [
+      "ctrl"
+     ]
+    },
+    {
+     "up": "all"
+    },
+    {
+     "text": "Line 1\nLine 2\tend"
+    },
+    {
+     "media": "play_pause"
+    },
+    {
+     "wait": 60000
+    }
+   ]
+  }
+ ]
 }

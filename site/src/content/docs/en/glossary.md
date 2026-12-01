@@ -60,10 +60,10 @@ order: 310
 |---|---|
 | App | A Lua program running on the device, with hot reload |
 | Manifest | The `manifest.json` in an app directory: ID, name, entry file, permissions |
-| Macro | A JSON document stored on the device that describes a sequence of keyboard and mouse steps |
+| Macro | A JSON document stored on the device that describes a sequence of keyboard and mouse steps; steps use the same names as HID API actions |
 | Macro player | The app that runs macros, ID `macro` |
 | Current macro | The macro that runs when you click BOOT |
-| Block editor | The macro editor in the device web app |
+| Block editor | The macro editor in the device web app: drag blocks from the toolbox into a stack under **Start** |
 
 ## Host and agents
 

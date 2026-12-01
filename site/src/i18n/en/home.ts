@@ -43,9 +43,9 @@ export default {
     title: 'Macro keyboard, agent hands, programmable device',
     macro: {
       title: 'Macro keyboard',
-      text: 'Snap together keys, typing, waits, clicks and repeats in the block editor of the device web app, then save to the device. Click BOOT to run; double-click to switch to the next macro.',
+      text: 'Snap together taps, typing, waits, clicks and repeats in the block editor of the device web app, then save to the device. Click BOOT to run; double-click to switch to the next macro.',
       tagsLabel: 'Example blocks',
-      tags: ['key ctrl+a', 'type hello', 'wait 500', 'repeat 3'],
+      tags: ['tap Ctrl+A', 'type hello', 'wait 500', 'repeat 3'],
       macros: 'Macros',
     },
     agent: {
@@ -71,7 +71,7 @@ export default {
     tabsLabel: 'Pages of the device web app',
     fullSize: 'View full size',
     pages: {
-      edit: { name: 'Block editor', alt: 'Block editor: a column of blocks on the left; mode, step count, recording and test run on the right', text: 'Stack blocks for keys, typing, waits, mouse and repeats. Record keys directly and test-run at any time.' },
+      edit: { name: 'Block editor', alt: 'Block editor: the toolbox on the left, the blocks under Start in the middle, the JSON on the right', text: 'Drag and drop blocks for keyboard, mouse, waits and repeats. Record keys, show the JSON field names, and test-run at any time.' },
       macros: { name: 'Macros', alt: 'Macro list: four macros on the device and one on the microSD card, with a BOOT badge on the current macro', text: 'Macros on the device and the microSD card. BOOT runs the one set as current.' },
       home: { name: 'Home', alt: 'Home page: device address and Wi-Fi, current macro, and the prompt for connecting an agent', text: 'Device status, the current macro, and a prompt you can copy straight to an agent.' },
       api: { name: 'API', alt: 'API page: the endpoint list on the left and the response from /v1/info on the right', text: 'Docs for every endpoint, with live requests and responses.' },

@@ -16,7 +16,7 @@ function Zh({ ip }) {
 
     <${Sec} icon="macro" title="BOOT 键">
       <table class="gest"><tbody>
-        <tr><td>单击</td><td>运行当前宏：单次宏跑一遍（跑着时单击停下）；LOOP 宏开始，再单击停止并复位</td></tr>
+        <tr><td>单击</td><td>运行当前宏：单次宏跑一遍（跑着时单击停下）；循环宏开始，再单击停止并复位</td></tr>
         <tr><td>双击</td><td>换下一个宏，屏幕显示名字</td></tr>
         <tr><td>长按 0.8 秒</td><td>留给应用自己用</td></tr>
         <tr><td>按住 5 秒</td><td>进配网（换 Wi-Fi）</td></tr>
@@ -28,7 +28,7 @@ function Zh({ ip }) {
 
     <${Sec} icon="play" title="宏">
       <ul><li>「宏」页列出设备与 TF 卡上的宏；<b>设为当前</b>的那个由 BOOT 运行。网页里只有设备上的宏能设为当前，拔了卡照样能用。</li>
-        <li>宏是一份 JSON（按键、打字、等待、鼠标、重复），可以在「宏」页用积木编辑器新建和修改，也可以导入导出，或让 Agent 写好传上来。</li>
+        <li>宏是一份 JSON（点按、打字、多媒体、等待、鼠标、重复；字段名与 HID 接口相同），可以在「宏」页用积木编辑器拖积木新建和修改，也可以导入导出，或让 Agent 写好传上来；旧格式（v1）照样能用，编辑器打开时自动升级。</li>
         <li><b>只能打英文和符号</b>：键盘设备打不了中文（中文要经输入法）。</li>
         <li>运行时设备屏幕右边显示宏名、第几步和进度。</li></ul><//>
 
@@ -65,7 +65,7 @@ function En({ ip }) {
 
     <${Sec} icon="macro" title="BOOT button">
       <table class="gest"><tbody>
-        <tr><td>Click</td><td>Run the current macro. A one-shot macro runs once (click again to stop); a LOOP macro starts, and another click stops and resets it</td></tr>
+        <tr><td>Click</td><td>Run the current macro. A Once macro runs once (click again to stop); a Loop macro starts, and another click stops and resets it</td></tr>
         <tr><td>Double-click</td><td>Next macro; its name appears on the screen</td></tr>
         <tr><td>Long press 0.8 s</td><td>Reserved for apps</td></tr>
         <tr><td>Hold 5 s</td><td>Wi-Fi setup (change network)</td></tr>
@@ -77,7 +77,7 @@ function En({ ip }) {
 
     <${Sec} icon="play" title="Macros">
       <ul><li>The Macros page lists macros on the device and the microSD card. The one <b>set as current</b> runs on BOOT. Only macros on the device can be set as current, so they work with the card removed.</li>
-        <li>A macro is a JSON file of keys, text, waits, mouse actions and repeats. Create and edit macros with the block editor on the Macros page, import and export them, or have an agent write and upload one.</li>
+        <li>A macro is a JSON file of taps, text, media keys, waits, mouse actions and repeats, using the same field names as the HID API. Build and edit macros by dragging blocks in the block editor on the Macros page, import and export them, or have an agent write and upload one. Old v1 macros still work and are upgraded when opened in the editor.</li>
         <li><b>English letters and symbols only</b>: a keyboard device can’t type Chinese, which needs an input method.</li>
         <li>While a macro runs, the right side of the device screen shows its name, step and progress.</li></ul><//>
 

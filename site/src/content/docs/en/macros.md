@@ -1,6 +1,6 @@
 ---
 title: Macros
-summary: What macros are, how to use the block editor, run once vs. loop, BOOT controls, an overview of macro JSON, macros on the microSD card, and the default key set.
+summary: What macros are, how to use the block editor, run once vs. loop, BOOT controls, macro JSON v2 and how v1 maps to it, macros on the microSD card, and the default key set.
 group: use
 order: 50
 ---
@@ -9,7 +9,7 @@ order: 50
 
 ![A pelican riding a bicycle drawn in Paint, with a line of text typed below it](/assets/img/demo-pelican.png "Result of the sample macro 画图测试 (Paint test): 271 steps of mouse drawing plus keyboard typing")
 
-A macro is a JSON file stored on the device that describes a series of keyboard and mouse steps: key presses, typing, waits, moves, clicks and repeats. Click BOOT and the device runs them in order; nothing needs to run on the computer.
+A macro is a JSON file stored on the device that describes a series of keyboard and mouse steps: key presses, typing, media keys, moves, clicks, scrolling, waits and repeats. Click BOOT and the device runs them in order; nothing needs to run on the computer.
 
 Macros are run by an app on the device, the **macro player**. The player must be running for a BOOT click to work:
 
@@ -36,38 +36,43 @@ While a macro runs, the screen shows the monitor screen: macro name, mode, which
 
 | Mode | `mode` in JSON | Behavior |
 |---|---|---|
-| Once | `once` | A click runs it one time |
+| Once | `once` | A click runs it once |
 | Loop | `loop` | A click starts it, it runs round after round, and another click stops and resets it |
+
+Choose the mode on the **Start** block in the block editor.
 
 ## Block editor
 
-![Block editor: a column of blocks, with mode, step count, recording and test run on the right](/assets/img/web/edit.png "Block editor: the sample macro 填单 (Fill form)")
+![Block editor: the toolbox on the left, the blocks under Start in the middle, the JSON on the right](/assets/img/web/edit.png "Block editor: the sample macro 填单 (Fill form)")
 
 On the **Macros** page of the device web app, click **New**, or click **Edit** on an existing macro.
 
-| Block | Effect |
-|---|---|
-| **Key** | Tap a key or key combination, such as `ctrl+shift+s`. Click **Record key** to capture it by pressing it |
-| **Type** | Type a string of English text and symbols |
-| **Key down** / **Key up** | Hold down or release a key |
-| **Wait** | Wait a number of milliseconds; can be set to a random range |
-| **Move to** | Move the mouse to a position on the primary display, as a percentage |
-| **Move** | Move the mouse by a number of pixels, relative to where it is |
-| **Click** | Left, right or middle button; single, double or triple click |
-| **Mouse down** / **Mouse up** | Following moves carry the button with them, for dragging and drawing lines |
-| **Scroll** | Scroll a number of notches; positive is up |
-| **Repeat** | Repeat the blocks inside it a number of times; can be nested 4 levels deep |
-
-Each block can have a name, which is shown on the device screen when that step runs.
-
-Other features:
-
-- **Record**: click **Start** and press keys on the page to generate blocks automatically. Typeable characters are merged into **Type** blocks, everything else becomes **Key** blocks, and pauses longer than 0.3 seconds insert **Wait** blocks. Key combinations the browser reserves for itself cannot be recorded; add them by hand.
-- **Right panel**: mode, step count, approximate time per round, and error count.
+- **Toolbox**: on the left, color-coded by category: keyboard, mouse, timing, flow.
+- **Drag and drop**: drag blocks into the stack under **Start**; on release a block snaps to the nearest position. Dragging a block takes the blocks below it along; dropping it back on the toolbox deletes it. On a phone, tap a block in the toolbox to add it after the selected block.
+- **Repeat**: a C-shaped block that wraps the blocks to repeat; nests at most 4 levels deep.
+- **Fields**: edit them on the block. A key name opens an 87-key keyboard, or use **Record key** to capture a key by pressing it; modifiers toggle one by one; **Move to** can pick a point on a mini screen.
+- **Field names**: shows the JSON field names on the blocks, matching the JSON on the right; macro extension fields are outlined with a dashed line.
+- **Label**: any block can have a label, which is shown on the device screen when that step runs.
+- **Undo / redo**: Ctrl+Z / Ctrl+Shift+Z. Delete removes only the selected block (a repeat together with its contents), and the blocks below move up.
 - **Validation**: invalid blocks are marked in red, and a macro with errors cannot be saved.
 - **Test run**: save first; the page counts down 3 seconds, then runs the macro once without changing the current macro.
 - **Export / import**: a macro is exported as a JSON file and imported on the macro list page.
 - **Save conflicts**: if someone else changed the macro after you opened it, the page lets you load their version, save yours as a copy, or overwrite.
+
+| Category | Block | Fields | Effect |
+|---|---|---|---|
+| | **Start** | `mode` | One per macro; choose once or loop |
+| Keyboard | **Tap** | `tap` `mods` | Tap a key, optionally with modifiers, such as Ctrl+S |
+| Keyboard | **Key down** / **Key up** | `down` / `up` | Hold down or release a key; Key up can release all keys |
+| Keyboard | **Type** | `text` | Type a string of English text and symbols |
+| Keyboard | **Media** | `media` | Volume, playback, brightness and other media keys |
+| Mouse | **Move to** | `moveto` | Move to a position on the primary display, as a percentage |
+| Mouse | **Move** | `move` | Move by a number of pixels, relative to where the mouse is |
+| Mouse | **Click** | `click` `n` | Left, right, middle, back or forward button; can click several times |
+| Mouse | **Mouse down** / **Mouse up** | `press` / `release` | Following moves carry the button with them, for dragging and drawing lines |
+| Mouse | **Scroll** / **H-scroll** | `wheel` / `hwheel` | Direction and number of notches |
+| Timing | **Wait** / **Random wait** | `wait` | Wait a number of milliseconds; Random wait picks a value in a range |
+| Flow | **Repeat** | `repeat` `steps` | Repeat the wrapped blocks a number of times |
 
 ## Macro list
 
@@ -86,12 +91,14 @@ In the web app, the current macro must be stored on the device, so that BOOT kee
 
 ## Macro JSON
 
+Macro steps use the same names and meanings as the HID API actions; see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid). A step without extension fields and with values in the API ranges is, as written, a valid API action.
+
 ```json
-{"v": 1, "name": "示例", "mode": "once", "steps": [
-  {"key": "ctrl+a", "label": "全选"},
-  {"type": "hello"},
+{"v": 2, "name": "示例", "mode": "once", "steps": [
+  {"tap": "A", "mods": ["ctrl"], "label": "全选"},
+  {"text": "hello"},
   {"wait": 500},
-  {"repeat": 3, "steps": [{"key": "tab"}]},
+  {"repeat": 3, "steps": [{"tap": "TAB"}]},
   {"moveto": [50, 50]},
   {"click": "left"}
 ]}
@@ -99,36 +106,61 @@ In the web app, the current macro must be stored on the device, so that BOOT kee
 
 In this example, the name 示例 means "Example" and the label 全选 means "Select all".
 
+Steps shared with the API:
+
 | Step | Meaning |
 |---|---|
-| `{"key":"ctrl+shift+s"}` | Tap a key combination. Parts are joined with `+`; the last part is the key name, and the ones before it are modifiers: `ctrl` `shift` `alt` `gui` |
-| `{"down":"shift"}` / `{"up":"shift"}` | Hold / release a key |
-| `{"type":"text"}` | Type 1–1000 characters; English letters, symbols, newlines and tabs only |
-| `{"wait":500}` / `{"wait":[300,800]}` | Wait in milliseconds, 0–600000; an array is a random range |
+| `{"tap":"S","mods":["ctrl","shift"]}` | Tap a key; `mods` are the modifiers pressed with it |
+| `{"down":"LSHIFT"}` / `{"up":"LSHIFT"}` | Hold / release a key; `down` can carry `mods`, and `{"up":"all"}` releases every key |
+| `{"text":"hello"}` | Type text; English letters, symbols, newlines and tabs only |
+| `{"media":"volume_up"}` | Media key |
 | `{"move":[dx,dy]}` | Relative mouse movement, ±2000 on each axis |
-| `{"moveto":[x,y]}` | Move to a position on the primary display as a percentage, 0–100 |
-| `{"click":"left","n":2}` | Click `left` `right` `middle` `back` `forward`; `n` is the count, 1–10 |
+| `{"click":"left"}` | Click `left` `right` `middle` `back` `forward` |
 | `{"press":"left"}` / `{"release":"left"}` | Hold / release a mouse button |
-| `{"scroll":-3}` | Scroll wheel notches, ±127, positive is up |
-| `{"repeat":3,"steps":[...]}` | Repeat 1–1000 times, nested at most 4 levels deep |
+| `{"wheel":-3}` / `{"hwheel":3}` | Wheel notches, ±127, not 0; up and right are positive |
+| `{"wait":500}` | Wait in milliseconds |
 
-- Any step can carry a `label` of up to 24 bytes, shown on the screen when that step runs.
-- Top-level fields: `v`, `name`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
+Key names use the canonical 87-key spelling, such as `A`, `ENTER` and `LSHIFT`; modifier names are `ctrl` `shift` `alt` `gui`, with an `r` prefix for the right-hand ones; media names look like `volume_up` and `play_pause`. All are case-insensitive. For every name, see the [name tables](/en/docs/api/hid#names).
+
+Macro-only extensions:
+
+| Form | Meaning |
+|---|---|
+| `{"repeat":3,"steps":[...]}` | Repeat 1–1000 times, nested at most 4 levels deep |
+| `{"wait":[300,800]}` | Random wait, picked uniformly in the range; min first |
+| `{"moveto":[x,y]}` | Move to a position on the primary display as a percentage, 0–100 |
+| `{"click":"left","n":2}` | Click `n` times, 1–10 |
+| `"label"` | Allowed on any step, up to 24 bytes, shown on the screen when that step runs |
+| Long waits and text | `wait` up to 600000 ms (API: 5000), `text` up to 1000 characters (API: 256) |
+
+- Top-level fields: `v` (2), `name`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
 - `rev` is a revision number that goes up by 1 on every save; it is used to detect conflicts.
 
-Limits:
+### v1 macros
+
+v1 macros still work: the editor, the host tools and the macro player upgrade v1 to v2 when they read it, and always save v2.
+
+| v1 | v2 |
+|---|---|
+| `{"key":"ctrl+s"}` | `{"tap":"S","mods":["ctrl"]}` |
+| `{"down":"shift"}` / `{"up":"shift"}` | `{"down":"LSHIFT"}` / `{"up":"LSHIFT"}` |
+| `{"type":"hello"}` | `{"text":"hello"}` |
+| `{"scroll":-3}` | `{"wheel":-3}` |
+| `wait` `move` `moveto` `click` `n` `press` `release` `repeat` `label` | Unchanged |
+
+### Limits
 
 | Item | Limit |
 |---|---|
 | Steps | 500, counted before repeats are expanded |
 | File size | 16 KB |
-| Macro name | 48 bytes; must not start with `.` or `_`; must not contain `/ \ : * ? " < > \|`; must not be `kv` |
+| Macro name | 48 bytes; must not start with `.`, `_` or a space, or end with a space; must not contain `/ \ : * ? " < > \|`; must not be `kv` |
 
 For the full definition, see [section 7 of docs/web.md](https://github.com/kk8o/keyling/blob/main/docs/web.md) and [macro.schema.json](https://github.com/kk8o/keyling/blob/main/web/spec/macro.schema.json) on GitHub.
 
 ## Key set and typing
 
-- Macros accept only the standard 87-key set: letters, digits, F1–F12, the editing keys, arrow keys, modifiers and the Menu key, matching a common tenkeyless keyboard. F13–F24 and NumLock are not available.
+- Macros accept only the standard 87-key set: letters, digits, F1–F12, the editing keys, arrow keys, modifiers and the Menu key, matching a common tenkeyless keyboard, plus 9 media keys. F13–F24 and NumLock are not available.
 - Key presses and typing are mapped using the US keyboard layout.
 - **A keyboard device cannot type Chinese.** Chinese text has to go through an input method on the computer.
 - When the computer's input method is in Chinese mode, it intercepts English text as well. Switch to English before running.
@@ -168,7 +200,7 @@ Arm output before playing a timeline file; `--wait` shows progress and renews th
 | `stick macro stop` | Stop the running macro |
 | `stick macro rm <name>` | Delete |
 
-- `put` validates first; if the macro is invalid, it lists every error and where it is.
+- `put` validates first; if the macro is invalid, it lists every error and where it is. A v1 file is upgraded to v2 first.
 - If the device already has a macro with the same name and a different `rev`, `put` refuses to upload; add `--force` when you are sure you want to overwrite it.
 - `run` really presses keys, so check the foreground window first.
 

@@ -67,36 +67,39 @@
 
 ## 7. 宏
 
-### 宏 JSON v1（`web/spec/macro.schema.json`）
+### 宏 JSON v2（`web/spec/macro.schema.json`，12-02 起）
+
+步骤与 HID 接口动作（`POST /v1/hid` 的 `HidAction`，`web/spec/openapi.json`）同名同义：不带扩展字段、数值在接口范围内的步骤就是一个合法的 HID 动作。编辑器、接口页、文档用同一套名字。
 
 ```json
-{"v": 1, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
+{"v": 2, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
  "steps": [
-   {"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
-   {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
-   {"moveto": [50, 50]}, {"click": "left"}
+   {"tap": "A", "mods": ["ctrl"]}, {"text": "hello"}, {"wait": 500},
+   {"repeat": 3, "steps": [{"tap": "TAB", "label": "下一格"}]},
+   {"moveto": [50, 50]}, {"click": "left"}, {"wheel": -3}, {"media": "volume_up"}
  ]}
 ```
 
-| 步骤 | 含义 |
+| 步骤（积木） | 含义 |
 |---|---|
-| `{"key":"ctrl+shift+s"}` | 点按组合键；写法同 SDK 计划 JSON 的按键（`stick_sdk.plan.parse_key`）：`+` 连接，最后一段是键名，前面是修饰名 `ctrl` `shift` `alt` `gui`（右边的 `rctrl` `rshift` `ralt` `rgui`），不分大小写、两边空白忽略；键名只认 `host/stick/hidtl.py` 的标准 87 键（F13–F24、NUMLOCK 不行）；单个可打印符号按美式布局映射，要 Shift 的自动加（`"?"` = `shift+SLASH`）；`+` 本身写 `"+"` 或 `"ctrl++"` |
-| `{"down":"shift"}` / `{"up":"shift"}` | 按住 / 松开一个键：87 键名、修饰名（`shift` = LSHIFT，`rctrl` = RCTRL…）或不用 Shift 的单个符号；不写组合 |
-| `{"type":"text"}` | 打字，只限 ASCII 可打字符与换行 `\n`、制表 `\t`（美式布局；键盘设备打不了中文），1–1000 字符 |
-| `{"wait":500}` / `{"wait":[300,800]}` | 等毫秒数（0–600000）；数组 = `[最小, 最大]` 区间内均匀随机（`math.random`），最小 ≤ 最大 |
-| `{"move":[dx,dy]}` | 鼠标相对移动，各 ±2000 的整数 |
-| `{"moveto":[x,y]}` | 绝对位置，主屏百分比 0–100（小数可）；播放器换算成 0–32767 发 ABS_X + MOVETO 两条时间线记录 |
-| `{"click":"left","n":2}` | 点击 `left` `right` `middle` `back` `forward`，`n` 1–10、省略为 1 |
-| `{"press":"left"}` / `{"release":"left"}` | 鼠标键按住 / 松开（12-01 加）：中间的 `moveto` / `move` 带着按键走，用来拖动、画线；宏停下或出错时播放器松开它按住的键 |
-| `{"scroll":-3}` | 竖滚轮格数，±127、不为 0，向上为正 |
-| `{"repeat":n,"steps":[..]}` | 重复 n 次（1–1000），`steps` 非空，最多嵌套 4 层 |
+| `{"tap":"S","mods":["ctrl","shift"]}`（点按） | 按下再松开一个键。键名只认标准 87 键（`KeyName87`，规范写法大写，如 `A` `F5` `ENTER` `SLASH` `LSHIFT`；F13–F24、NUMLOCK 不进宏）；`mods` 是修饰键 `ctrl` `shift` `alt` `gui`（右边的 `rctrl` `rshift` `ralt` `rgui`），不重复 |
+| `{"down":"LSHIFT"}` / `{"up":"LSHIFT"}`（按住 / 松开） | 按住可带 `mods`；`{"up":"all"}` 全部松开 |
+| `{"text":"..."}`（打字） | 只限 ASCII 可打字符与换行 `\n`、制表 `\t`（美式布局；键盘设备打不了中文），1–1000 字符（超过 256 是扩展，播放器拆开发） |
+| `{"media":"volume_up"}`（多媒体） | 单击一个多媒体键：`volume_up` `volume_down` `mute` `play_pause` `next` `prev` `stop` `brightness_up` `brightness_down`（接口的小写规范写法，不分大小写） |
+| `{"wait":500}` / `{"wait":[300,800]}`（等待 / 随机等待） | 等毫秒数（0–600000，超过接口的 5000 是扩展）；数组 = `[最小, 最大]` 区间内均匀随机（扩展），最小 ≤ 最大 |
+| `{"move":[dx,dy]}`（移动） | 鼠标相对移动，各 ±2000 的整数，向右、向下为正 |
+| `{"moveto":[x,y]}`（移到，扩展） | 绝对位置，主屏百分比 0–100（小数可）；播放器换算成 0–32767 发 ABS_X + MOVETO 两条时间线记录 |
+| `{"click":"left","n":2}`（点击） | `left` `right` `middle` `back` `forward`；`n` 连点次数 1–10（扩展），省略为 1 |
+| `{"press":"left"}` / `{"release":"left"}`（按住鼠标 / 松开鼠标） | 中间的 `moveto` / `move` 带着按键走，用来拖动、画线；宏停下或出错时播放器松开它按住的键 |
+| `{"wheel":-3}` / `{"hwheel":3}`（滚轮 / 横向滚轮） | 格数 ±127、不为 0；竖滚轮向上为正，横向滚轮向右为正 |
+| `{"repeat":n,"steps":[..]}`（重复，扩展） | 重复 n 次（1–1000），`steps` 非空，最多嵌套 4 层 |
 
-- 每步可带 `label`（≤ 24 字节），监视页显示它（没有 label 显示步骤说明，如「按键 ctrl+a」「等 512 ms」）；有 label 的步骤另发 `step` 事件。
-- 顶层只认 `v` `name` `mode` `author` `rev` `note` `steps`；步骤里只认类型键、`label`、click 的 `n`、repeat 的 `steps`。多余字段算错。
-- `name` 是宏名，≤ 48 字节，不以 `.` 或 `_` 开头（`_` 开头留给播放器自己的文件），不含 `/ \ : * ? " < > |` 与控制字符，不能叫 `kv`；设备上以文件名为准（上传时用文件名覆盖文档里的 `name`）。
-- `mode`：`once` 单次 / `loop` 循环（省略 once）；`author`：`blocks` / `agent` / `hand`；`rev` 非负整数：每次保存加 1；保存前与设备上那份的 `rev` 核对，不同就是冲突（主机 `stick macro put` 拒绝，`--force` 覆盖）。`note` ≤ 1000 字节。
-- 上限：展开前 500 个步骤对象（含 repeat 本身）、文件 16 KB（按紧凑 JSON 算，主机上传紧凑 JSON）。
-- 主机的校验：`host/stick/macro.py` 的 `validate(doc)` 返回中文错误列表，每条带位置，下标从 0 起，如「steps[3].steps[0]：未知键名 F25（只认标准 87 键）」；`expand_count(doc)` = 展开 repeat 后一轮的步数。schema 管不到的（字节上限、87 键、步数）以它为准。
+- 每步可带 `label`（扩展，≤ 24 字节），监视页显示它（没有 label 显示步骤说明）；有 label 的步骤另发 `step` 事件。
+- 顶层只认 `v` `name` `mode` `author` `rev` `note` `steps`；步骤只认结构里列的字段，多余字段、一个步骤写两种都算错。
+- `name` 是宏名，≤ 48 字节，不以 `.` `_` 或空格开头、不以空格结尾（`_` 开头留给播放器自己的文件），不含 `/ \ : * ? " < > |` 与控制字符，不能叫 `kv`；设备上以文件名为准。
+- `mode`：`once` 单次 / `loop` 循环（省略 once）；`author`：`blocks` / `agent` / `hand`；`rev` 非负整数，每次保存加 1；保存前与设备上那份的 `rev` 核对，不同就是冲突。`note` ≤ 1000 字节。
+- 结构管不到的规则（`web/src/core/macro-v2.js` 的 `ruleErrors`，主机 `host/stick/macro.py` 同义）：等待区间先小后大、滚轮不为 0、修饰键不重复、嵌套 ≤ 4 层、展开前 ≤ 500 个步骤对象（含 repeat 本身）、文件（紧凑 JSON）≤ 16 KB。
+- **v1 照样认**：`{"v":1}` 的旧宏读到时一律按 `upgrade()` 升级（网页 `core/macro-v2.js`、主机 `macro.py`、播放器三处同义，对照样例 `web/test/macro_vectors.json` 的 `upgrade` 组）：`{"key":"ctrl+s"}` → `{"tap":"S","mods":["ctrl"]}`（要 Shift 的符号自动加 `shift`，`"?"` → `SLASH` + `shift`），`{"down":"shift"}` → `{"down":"LSHIFT"}`（`rctrl` → `RCTRL`），`{"type":..}` → `{"text":..}`，`{"scroll":n}` → `{"wheel":n}`，其余原样；认不出的原样放着让校验报。`v` 是 2 的原样，别的 `v` 不动（校验报错）。**写出一律 v2**：编辑器保存、宏列表导入都写 v2；复制、移动原样搬。
 
 ### 宏播放器（应用 `macro`，`apps/macro/main.lua`）
 
@@ -113,6 +116,7 @@
   - `{"cmd":"run","name":"每日签到","where":"fs"}`：试跑那个宏，不改当前宏，按 `once` 跑一遍（`loop` 的也只跑一轮）；监视页徽章「试跑」，事件带 `"trial":true`。网页「试运行」用它（网页自己先倒数 3 秒）。
   - `{"cmd":"stop"}`：停止并复位；没在跑回 `stopped` + `"idle":true`。
   - `{"cmd":"reload"}`：重新读当前宏（主机或网页改了文件之后；在跑先停），回 `selected` + `"reload":true`。
+  - `{"cmd":"plan", "name":"..", "where":"fs"}` 或 `{"cmd":"plan", "doc":{..}}`：演练，不发 HID、不改当前宏、不停正在跑的。载入、升级、检查，再用假的 hid 走前 `trace` 步（0–200，默认 20），回 `plan` 事件：`ok` `name` `where` `from`（1 / 2，原文是哪一版）`upgraded` `mode` `objects`（步骤对象数）`total`（展开后一轮步数）`est_ms`（一轮估计用时）`trace`（每步「说明 → hid.* 调用」）；`"json":true` 另带升级、规范化后的 v2 JSON。出错回 `ok:false` + `message`。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
   - 别的 `cmd`、不是对象：回 `error`。
 - 事件（`app.emit`，`GET /v1/apps/events`，`data.ev` 区分）：
 
@@ -124,10 +128,11 @@
 | `done` | `name` `where` `steps` `ms`（用时）`trial`；只有 once / 试跑会有 |
 | `stopped` | `name` `where` `why`（`boot` 单击、`estop` 急停、`host` 消息、`reload`）`round` `step` `total` `trial`；没在跑时只有 `why:"host"`、`idle:true` |
 | `error` | `message`，可能有 `name` `where` `step`；读不了 / 宏有错 / HID 没就绪 / 执行出错（`locked` 急停后没恢复、`bad_action` 写法不对、不认识的步骤） |
+| `plan` | 见上面的 `plan` 消息 |
 
 - 屏幕：播放器只用监视页（`monitor.set`）：`name` 宏名、`mode` 徽章（`单次` / `LOOP` / `试跑`）、`source`（`设备` / `TF 卡`）、`state`、`title`（就绪时是宏名）、`line1`（`第 r 轮 · 第 i/N 步`，once 没有轮次）、`line2`（label 或步骤说明）、`progress`（本轮 i×100÷N）。停下是红色停止面板，写停在哪一步。字段按 UTF-8 字节截断，不切开汉字。网页与主机看 `GET /v1/monitor`（`owner` 为 `app`）。
-- 执行：逐步发 `hid.tap` / `hid.down` / `hid.up` / `hid.text` / `hid.move` / `hid.click` / `hid.wheel`，`moveto` 用 `hid.play` 发两条时间线记录；每步之前先等 HID 队列空（`hid.busy()`，每 10 ms 查一次），`wait` 用 `timer.after`，不占队列。所以停止时最多再执行完当前这一步：打字按 16 个字符一批入队，最多再打出 16 个字符。不拼整轮时间线：Lua 没有清掉应用自己队列的接口，整轮入队后只有急停停得下来。代价是步与步之间多 10–20 ms，节奏不如时间线准，要准的长序列用 `hid.play_file` 另写应用。
-- 不认识的步骤与写法不对的 key / down / up：载入（选中、reload、启动）时就报，屏幕显示「宏有错」，不能运行；走到才发现的（如 click 的键名不对，`hid.*` 抛 `bad_action`）报错停下，不跳过。
+- 执行：v1 载入时先升级成 v2，执行只认 v2。逐步发 `hid.tap` / `hid.down` / `hid.up` / `hid.text` / `hid.media` / `hid.move` / `hid.click` / `hid.press` / `hid.release` / `hid.wheel`，`moveto` 用 `hid.play` 发两条时间线记录，`hwheel` 发一条时间线 WHEEL 记录（Lua 没有 `hid.hwheel`）；每步之前先等 HID 队列空（`hid.busy()`，每 10 ms 查一次），`wait` 用 `timer.after`，不占队列。所以停止时最多再执行完当前这一步：打字按 16 个字符一批入队，最多再打出 16 个字符。不拼整轮时间线：Lua 没有清掉应用自己队列的接口，整轮入队后只有急停停得下来。代价是步与步之间多 10–20 ms，节奏不如时间线准，要准的长序列用 `hid.play_file` 另写应用。
+- 不认识的步骤与写法不对的 tap / down / up（升级后仍认不出的键名）：载入（选中、reload、启动）时就报，屏幕显示「宏有错」，不能运行；走到才发现的（如 click 的键名不对，`hid.*` 抛 `bad_action`）报错停下，不跳过。
 
 ## 8. 页面
 
@@ -135,8 +140,8 @@
 |---|---|---|
 | 首页 | `pages/home.js` | 设备卡（名称、IP、固件、Wi-Fi、TF 卡）、当前宏（运行状态）、接入 Agent（复制提示词）、常用入口 |
 | 宏 | `pages/macros.js` | 设备 / TF 卡两组、当前宏、运行状态条；编辑、新建、设为当前、试运行（倒数 3 秒）、复制、移动、导入导出、删除 |
-| 积木编辑器 | `pages/edit.js`（`#/edit/fs/<宏名>`、`#/edit/new`，不进导航） | 竖排积木：按键（键帽显示，可「录键」）、打字、按住 / 松开、等待（可随机区间）、移到（点小屏幕取百分比）、移动、点击（左右中、单双三击）、滚轮、重复（可嵌套 4 层，可「放进重复」「移出重复」）；每块可加名称（设备屏幕显示）、上下移、复制、删除。整段录制：在页面里按键，可打字符并进打字、其它成按键、停顿 ≥ 0.3 秒插等待。右栏：模式、步数（展开后）、一轮约多久、错误数、试运行、导出、看 JSON。校验同主机（`core/macro-check.js` ↔ `host/stick/macro.py`，键表 `spec/keys.json` 由 Python 生成，样例 `web/test/macro_vectors.json` 两边都跑），出错的积木标红、不能保存。保存：rev 加 1、author 记 blocks、通知播放器 reload；先核对设备上的 rev，被别人（Agent）改过就问「载入对方的 / 另存为副本 / 覆盖」；改名 = 写新文件再删旧的（当前宏跟着改选） |
-| 接口 | `pages/api.js`、`core/schema.js` | 接口文档加在线调试（类似 Swagger UI，自己写）。运行时取 `/openapi.json`；左边分组列表与搜索（路径、中英摘要），窄屏上下排。右边选中的接口：方法、路径、鉴权、只在内核 / 配网、风险、说明；参数；请求体结构树（字段、类型、必填、取值、范围、长度、说明，`$ref` 展开、可折叠）；回复结构与示例（没写示例的按结构生成）；错误码（本接口的 `x-errors` 加通用的）。「示例」下拉一键填入；编辑时按结构实时校验（`core/schema.js`：定义用到的 JSON Schema 子集加 `x-case-insensitive`、`x-max-bytes`），错误指到位置（如「actions › 第 1 个动作：没有字段 key，可用 tap / mods / …」），从定义的示例里挑最接近的写法、可一键改过去；校验不过拦住发送，可「仍然发送」测设备自己的报错。设备回错时显示该错误码的说明，有 `example` 的给「填入正确示例」。在线发送（签名在浏览器里做），显示状态码、耗时、格式化的回复；`/v1/snap` 直接画成图。会按键 / 重启 / 离线 / 改数据的要先勾「我知道」；二进制体的只给说明（用命令行）。「复制为 Python」生成用 `stick` 库（`ops.make_connect` + `Client.request`，签名它做）的调用代码。只写了骨架的接口缺哪块不显示哪块 |
+| 积木编辑器 | `pages/edit.js`（`#/edit/fs/<宏名>`、`#/edit/sd/<宏名>`、`#/edit/new`，不进导航；12-02 换成 Blockly 风格，自己写、不嵌 Blockly 库） | 左边积木箱（键盘 / 鼠标 / 时间 / 流程四类，分类配色；时间类琥珀色，免得和红色错误框混），中间工作区（「开始」帽子积木上选单次 / 循环，下面一串积木，重复是 C 形、可折叠），右边 JSON（可收起；实时、选中的积木高亮，点一行选中积木）。字段嵌在积木里：键帽（点开是 87 键键盘、修饰键开关与「录键」；单按左右修饰键写 LShift / RShift，组合里写 Ctrl / Shift / Win）、数字带单位、鼠标键与多媒体下拉、滚轮写「方向 + 格数」、移到点开在小屏幕上取点。拖放用指针事件（鼠标与触屏）：从积木箱拖出新积木；拖一块带着它下面的一串走（按住 Alt 只拖这一块）；松手吸附到最近的连接点，不散放（拖到工作区外放回原处）；拖回积木箱或垃圾桶删除。Delete 只删选中的这一块（重复连同里面的），下面的补上。右键 / 长按菜单：复制、添加名称（设备屏幕显示）、折叠、上移 / 下移（到头移出所在的重复）、删除；长按的菜单放在积木下面（放不下放上面），不盖住积木。撤销 / 重做（Ctrl+Z / Ctrl+Shift+Z）、Ctrl+S 保存。「显示字段名」：积木上小字标出 JSON 字段名（`tap` `mods` `text`…），宏扩展字段用虚线框。「录制」：在页面里按键，可打字符并进打字、其它键成点按（带修饰键）、停顿 ≥ 0.3 秒插等待，加在选中的积木后面（没选中加在最后）。窄屏：分类条点开弹层点选追加，积木靠左边把手拖动，长按出菜单。底栏：步数（展开后）、一轮约多久、位置与版本、错误数、备注。校验：结构 `spec/macro.schema.json`（`core/schema.js`）+ 规则 `core/macro-v2.js` 的 `ruleErrors`，错误写在出错积木下面（不撑宽积木），猜得出的给「改成 …」；宏名单独查（`nameError`）；有错不能保存。打开 v1 宏时在编辑器里升级，顶上说一句；保存一律写 v2（author `blocks`、rev 加 1）、通知播放器 reload；先核对设备上的 rev，被别人（Agent）改过就问「载入设备上的版本 / 另存为副本 / 用我的覆盖」；改名 = 写新文件再删旧的（当前宏跟着改选）；没保存的修改在本浏览器留一份，下次打开同一个宏（设备上 rev 没变）时问要不要恢复；离开页面前提醒。「⋯」里：试运行（先保存；倒数 3 秒，可取消，`core/trial.js`，宏列表共用）、导出 JSON、导入 v1 JSON（贴入旧宏，看升级后的 v2，载入替换积木、模式与备注） |
+| 接口 | `pages/api.js`、`core/schema.js` | 接口文档加在线调试（开发者工具式，自己写）。运行时取 `/openapi.json`；本页挂载时给 body 加 `ap-on`，main 全宽。宽 ≥ 1280 三栏：左导航 264px（搜索框，「/」聚焦，路径、方法、中英摘要都能搜、命中高亮；分组可折叠、当前组总展开；每行方法标签 + 等宽路径，摘要在悬停提示里）、中间文档（内容约 760px）、右调试台 440px，导航与调试台吸顶各自滚动；1024–1279 导航收进「全部接口」抽屉，文档与调试台两栏；< 1024 单栏，顶部接口选择按钮（方法 + 路径）点开全屏接口面板，下面「文档 | 调试」分段切换。方法标签等宽 42px、方法色淡底细边。文档：组名、摘要标题、接口条（方法 + 路径，复制 `方法 http://设备/路径`）、属性行（HMAC 签名 / 开放、只在内核 / 配网，风险琥珀标签）、说明；参数表；请求体与回复用属性列表（名字、类型、必填、约束小标签、说明；嵌套「显示子字段」，几种写法用分段标签选看，长取值表折起带过滤；内部结构名只在悬停提示）；二进制体逐条「十六进制 | 含义」，`x-repeat` 写成「片段 × 次数」；回复示例高亮（按结构生成的注明）；错误码表（本接口的 `x-errors`，通用的折起），有 `example` 的「填入调试台」。调试台：请求行与配对状态；参数行；「示例」下拉、格式化、重置；JSON 编辑器（透明 textarea 叠高亮层，行号，自动增高到 360px，Tab 插两个空格，Ctrl / ⌘ + Enter 发送）；紧贴其下的校验条按结构实时校验（`core/schema.js`：定义用到的 JSON Schema 子集加 `x-case-insensitive`、`x-max-bytes`），问题列出位置、原因与「改成这样」；校验不过拦住发送，可「仍然发送」测设备自己的报错；会按键 / 重启 / 离线 / 改数据的先勾「我知道」。回复：状态栏（状态码、错误码、耗时、大小）、「正文 | 头」页签、高亮 JSON 与复制；设备回错时显示该错误码说明与「填入正确示例」；`/v1/snap` 画成图，其它二进制只显示大小。二进制请求体网页不发，用命令行或「复制为」（Python：`stick` 库 `ops.make_connect` + `Client.request`，签名它做；HTTP 原文：签名头留占位）。只写了骨架的接口缺哪块不显示哪块 |
 | 设置 | `pages/settings.js` | 记住的 Wi-Fi（忘记、添加并换过去）、宏播放器开机自启开关、这个浏览器的配对（可取消）、时间与时区（常用时区一键设成浏览器的，表外用 `stick tz`）、设备与固件（各 OTA 槽、网页版本、内存；找设备、重启）。语言不在这里：顶栏右边的 English / 中文 按钮一次切换网页与设备屏幕（`/v1/lang`） |
 | 说明 | `pages/guide.js` | 设备是什么、BOOT 手势表、宏、安全须知、换网络、语言、给 Agent、出问题时 |
 
@@ -146,9 +151,10 @@
 
 ```
 web/
-  src/core/      tokens.css（生成）、base.css、sha256.js、api.js、ui.js、schema.js（接口页的校验器）
+  src/core/      tokens.css（生成）、base.css、sha256.js、api.js、ui.js、schema.js（JSON Schema 子集校验器，接口页与积木编辑器共用）、
+                 macro-v2.js（宏 v2：升级、规则、统计）、macros.js（读写设备上的宏）、trial.js（试运行倒数）
   src/pages/     各页面
-  spec/          openapi.json（接口）、macro.schema.json（宏）、keys.json（键表，生成）
+  spec/          openapi.json（接口）、macro.schema.json（宏 v2，web/tools/gen_macro_v2.mjs 生成）、keys.json（键表，生成）
   mock/          样张（假数据）
   tools/         gen_tokens.mjs、构建脚本
   test/          node --test

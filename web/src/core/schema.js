@@ -203,6 +203,41 @@ export function suggest(anchor, bad, examples) {
   return best;
 }
 
+// ---- 接口页的显示辅助（纯函数）：JSON 高亮、搜索命中 ----
+const TOK = /("(?:[^"\\\n]|\\.)*")(?=\s*:)|("(?:[^"\\\n]|\\.)*"?)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}[\],:])/g;
+
+/** 把 JSON 文本（可以写错一半）切成 [类别, 原文]：k 键、s 字符串、n 数、b true / false / null、p 标点、'' 其它。拼回去就是原文 */
+export function jsonTokens(t) {
+  const out = [];
+  let i = 0, m;
+  TOK.lastIndex = 0;
+  while ((m = TOK.exec(t))) {
+    if (m.index > i) out.push(['', t.slice(i, m.index)]);
+    out.push([m[1] ? 'k' : m[2] ? 's' : m[3] ? 'n' : m[4] ? 'b' : 'p', m[0]]);
+    i = TOK.lastIndex;
+  }
+  if (i < t.length) out.push(['', t.slice(i)]);
+  return out;
+}
+/** 转义成可放进 innerHTML 的文字 */
+export const escHtml = s => s.replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+/** 高亮成 HTML：每段包 <span class="j-类别">，文字都转义过 */
+export const hlJson = t => jsonTokens(t).map(([c, v]) => (c ? `<span class="j-${c}">${escHtml(v)}</span>` : escHtml(v))).join('');
+
+/** 搜索命中：text 按 needle（不分大小写）切成 [片段, 是否命中]；needle 空返回整段 */
+export function marks(text, needle) {
+  const lo = text.toLowerCase(), n = needle.toLowerCase(), out = [];
+  if (!n) return [[text, false]];
+  let i = 0, j;
+  while ((j = lo.indexOf(n, i)) >= 0) {
+    if (j > i) out.push([text.slice(i, j), false]);
+    out.push([text.slice(j, j + n.length), true]);
+    i = j + n.length;
+  }
+  if (i < text.length) out.push([text.slice(i), false]);
+  return out;
+}
+
 /**
  * 校验并给每条错误挑建议（fix，替换 body 里 anchor 那一层）。body 是整个请求体。
  * 锚点：出错位置往上最近的、本身是对象的「第几项」（如第 1 个动作）；没有就取最近的「第几项」；

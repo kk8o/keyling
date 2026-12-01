@@ -108,6 +108,17 @@
   "back",
   "forward"
  ],
+ "media": [
+  "volume_up",
+  "volume_down",
+  "mute",
+  "play_pause",
+  "next",
+  "prev",
+  "stop",
+  "brightness_up",
+  "brightness_down"
+ ],
  "limits": {
   "steps": 500,
   "file": 16384,

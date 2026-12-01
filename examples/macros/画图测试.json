@@ -1,5 +1,5 @@
 {
- "v": 1,
+ "v": 2,
  "name": "画图测试",
  "mode": "once",
  "author": "hand",
@@ -7,51 +7,57 @@
  "note": "演示与回归测试：打开画图，画鹈鹕骑自行车，鸟嘴涂橙色，写一行英文。前提：主屏 1920×1080、100% 缩放，输入法是英文，运行时别碰鼠标键盘。由 tools/gen_demo_macro.py 生成。",
  "steps": [
   {
-   "key": "gui+r",
+   "tap": "R",
+   "mods": [
+    "gui"
+   ],
    "label": "打开画图"
   },
   {
    "wait": 700
   },
   {
-   "type": "mspaint"
+   "text": "mspaint"
   },
   {
-   "key": "enter"
+   "tap": "ENTER"
   },
   {
    "wait": 2500
   },
   {
-   "key": "gui+up",
+   "tap": "UP",
+   "mods": [
+    "gui"
+   ],
    "label": "最大化"
   },
   {
    "wait": 800
   },
   {
-   "key": "lalt"
+   "tap": "LALT"
   },
   {
    "wait": 400
   },
   {
-   "key": "h"
+   "tap": "H"
   },
   {
-   "key": "s"
+   "tap": "S"
   },
   {
-   "key": "z"
+   "tap": "Z"
   },
   {
    "wait": 400
   },
   {
-   "key": "down"
+   "tap": "DOWN"
   },
   {
-   "key": "enter"
+   "tap": "ENTER"
   },
   {
    "wait": 300
@@ -1114,76 +1120,94 @@
    "label": "涂鸟嘴"
   },
   {
-   "key": "lalt"
+   "tap": "LALT"
   },
   {
    "wait": 400
   },
   {
-   "key": "h"
+   "tap": "H"
   },
   {
-   "key": "e"
+   "tap": "E"
   },
   {
-   "key": "c"
+   "tap": "C"
   },
   {
    "wait": 900
   },
   {
-   "key": "alt+r"
+   "tap": "R",
+   "mods": [
+    "alt"
+   ]
   },
   {
    "wait": 150
   },
   {
-   "key": "ctrl+a"
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
   },
   {
-   "type": "255"
+   "text": "255"
   },
   {
-   "key": "alt+g"
-  },
-  {
-   "wait": 150
-  },
-  {
-   "key": "ctrl+a"
-  },
-  {
-   "type": "150"
-  },
-  {
-   "key": "alt+u"
+   "tap": "G",
+   "mods": [
+    "alt"
+   ]
   },
   {
    "wait": 150
   },
   {
-   "key": "ctrl+a"
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
   },
   {
-   "type": "0"
+   "text": "150"
   },
   {
-   "key": "enter"
+   "tap": "U",
+   "mods": [
+    "alt"
+   ]
+  },
+  {
+   "wait": 150
+  },
+  {
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "text": "0"
+  },
+  {
+   "tap": "ENTER"
   },
   {
    "wait": 500
   },
   {
-   "key": "lalt"
+   "tap": "LALT"
   },
   {
    "wait": 400
   },
   {
-   "key": "h"
+   "tap": "H"
   },
   {
-   "key": "k"
+   "tap": "K"
   },
   {
    "wait": 300
@@ -1211,76 +1235,94 @@
    "label": "写字"
   },
   {
-   "key": "lalt"
+   "tap": "LALT"
   },
   {
    "wait": 400
   },
   {
-   "key": "h"
+   "tap": "H"
   },
   {
-   "key": "e"
+   "tap": "E"
   },
   {
-   "key": "c"
+   "tap": "C"
   },
   {
    "wait": 900
   },
   {
-   "key": "alt+r"
+   "tap": "R",
+   "mods": [
+    "alt"
+   ]
   },
   {
    "wait": 150
   },
   {
-   "key": "ctrl+a"
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
   },
   {
-   "type": "0"
+   "text": "0"
   },
   {
-   "key": "alt+g"
-  },
-  {
-   "wait": 150
-  },
-  {
-   "key": "ctrl+a"
-  },
-  {
-   "type": "0"
-  },
-  {
-   "key": "alt+u"
+   "tap": "G",
+   "mods": [
+    "alt"
+   ]
   },
   {
    "wait": 150
   },
   {
-   "key": "ctrl+a"
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
   },
   {
-   "type": "0"
+   "text": "0"
   },
   {
-   "key": "enter"
+   "tap": "U",
+   "mods": [
+    "alt"
+   ]
+  },
+  {
+   "wait": 150
+  },
+  {
+   "tap": "A",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "text": "0"
+  },
+  {
+   "tap": "ENTER"
   },
   {
    "wait": 500
   },
   {
-   "key": "lalt"
+   "tap": "LALT"
   },
   {
    "wait": 400
   },
   {
-   "key": "h"
+   "tap": "H"
   },
   {
-   "key": "t"
+   "tap": "T"
   },
   {
    "wait": 300
@@ -1307,7 +1349,7 @@
    "wait": 500
   },
   {
-   "type": "A quick fox jump over a lazy dog."
+   "text": "A quick fox jump over a lazy dog."
   }
  ]
 }

@@ -4,7 +4,7 @@
 前提：主屏 1920×1080、100% 缩放；画图（Windows 10 经典版）开出来最大化、默认画布 1152×648；
 输入法是英文（任务栏显示「英」），否则 mspaint 与英文句子会被拼音输入法吞掉。键盘设备打不了中文，宏里只写英文。
 
-用法：uv run --project host python tools/gen_demo_macro.py   → 写文件并用 macro.validate 自查
+用法：uv run --project host python tools/gen_demo_macro.py   → 写文件并用 macro.check 自查（宏 JSON v2）
 上设备：stick macro put examples/macros/画图测试.json，再 stick macro select 画图测试，单击 BOOT。
 """
 import json
@@ -28,7 +28,7 @@ steps = []
 
 
 def key(k, label=None, wait=0):
-    s = {"key": k}
+    s = macro.parse_combo(k)          # "gui+r" → {"tap": "R", "mods": ["gui"]}
     if label:
         s["label"] = label
     steps.append(s)
@@ -74,13 +74,13 @@ def set_color(r, g, b):
     for k, v in (("r", r), ("g", g), ("u", b)):
         key(f"alt+{k}", wait=150)
         key("ctrl+a")
-        steps.append({"type": str(v)})
+        steps.append({"text": str(v)})
     key("enter", wait=500)
 
 
 # ---- 打开画图 ----
 key("gui+r", "打开画图", wait=700)
-steps.append({"type": "mspaint"})
+steps.append({"text": "mspaint"})
 key("enter", wait=2500)
 key("gui+up", "最大化", wait=800)
 # ---- 笔刷 5 px：Alt H SZ ↓ 回车 ----
@@ -119,17 +119,21 @@ set_color(0, 0, 0)
 keytips("h", "t")
 stroke([(110, 556), (1130, 640)])
 steps.append({"wait": 500})
-steps.append({"type": "A quick fox jump over a lazy dog."})
+steps.append({"text": "A quick fox jump over a lazy dog."})
 
-doc = {"v": 1, "name": "画图测试", "mode": "once", "author": "hand", "rev": 1,
+out = ROOT / "examples" / "macros" / "画图测试.json"
+try:      # 留着已有文件的 rev（stick macro put 会写回 rev，重新生成别把它打回 1，免得和设备上的冲突）
+    REV = max(1, int(json.loads(out.read_text(encoding="utf-8")).get("rev", 1)))
+except (OSError, ValueError, AttributeError, TypeError):
+    REV = 1
+doc = {"v": 2, "name": "画图测试", "mode": "once", "author": "hand", "rev": REV,
        "note": "演示与回归测试：打开画图，画鹈鹕骑自行车，鸟嘴涂橙色，写一行英文。前提：主屏 1920×1080、100% 缩放，"
                "输入法是英文，运行时别碰鼠标键盘。由 tools/gen_demo_macro.py 生成。",
        "steps": steps}
 
-errs = macro.validate(doc)
+errs = macro.check(doc)
 if errs:
     sys.exit("\n".join(errs))
-out = ROOT / "examples" / "macros" / "画图测试.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
 print(f"{out.relative_to(ROOT)}：{macro.count_steps(doc)} 步（展开 {macro.expand_count(doc)}），"

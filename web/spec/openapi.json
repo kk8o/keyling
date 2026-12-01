@@ -2843,10 +2843,10 @@
           "应用与宏"
         ],
         "operationId": "post_v1_apps_msg",
-        "summary": "发消息给在跑的应用；宏播放器：select / run / stop / reload",
+        "summary": "发消息给在跑的应用；宏播放器：select / run / stop / reload / plan",
         "description": "把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到",
         "x-en": {
-          "summary": "Message the running app; macro player: select / run / stop / reload",
+          "summary": "Message the running app; macro player: select / run / stop / reload / plan",
           "description": "Converts data to a Lua value for the running app's app.on_message and replies once it is queued, without waiting; read the app's response in GET /v1/apps/events. The macro player (app macro) takes AppsMacroCommand; for a bad command it emits an error event and the endpoint still succeeds. Apps in the error state receive nothing"
         },
         "x-only": "kernel",
@@ -9422,10 +9422,10 @@
       },
       "AppsMacroCommand": {
         "title": "宏播放器命令",
-        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、stopped、error 等事件（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json",
+        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、stopped、plan、error 等事件（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json（v2；v1 读到时升级）",
         "x-en": {
           "title": "Macro player command",
-          "description": "data for the macro player (app macro). Results arrive as selected, started, stopped, error and other events in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json"
+          "description": "data for the macro player (app macro). Results arrive as selected, started, stopped, plan, error and other events in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json (v2; v1 is upgraded on read)"
         },
         "type": "object",
         "required": [
@@ -9433,17 +9433,46 @@
         ],
         "properties": {
           "cmd": {
-            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试跑那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）",
+            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试跑那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、升级、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
             "x-en": {
-              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed)"
+              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load, upgrade and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
             },
             "type": "string",
             "enum": [
               "select",
               "run",
               "stop",
-              "reload"
+              "reload",
+              "plan"
             ]
+          },
+          "doc": {
+            "description": "只给 plan：直接给宏内容（宏对象或它的 JSON 字符串，v1 或 v2），代替 name / where 读文件",
+            "x-en": {
+              "description": "plan only: the macro itself (a macro object or its JSON string, v1 or v2) instead of reading a file by name / where"
+            },
+            "type": [
+              "object",
+              "string"
+            ]
+          },
+          "trace": {
+            "description": "只给 plan：走前几步并逐步列出",
+            "x-en": {
+              "description": "plan only: how many steps to walk and list"
+            },
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "default": 20
+          },
+          "json": {
+            "description": "只给 plan：事件里带回升级、规范化后的 v2 JSON（事件超过 4 KB 时先去掉）",
+            "x-en": {
+              "description": "plan only: include the upgraded, normalized v2 JSON in the event (dropped first when the event would exceed 4 KB)"
+            },
+            "type": "boolean",
+            "default": false
           },
           "name": {
             "description": "宏名，即文件名去掉 .json",

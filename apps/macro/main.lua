@@ -1,85 +1,145 @@
--- 宏播放器：播宏 JSON v1（docs/web.md 第 7 节、web/spec/macro.schema.json）。
+-- 宏播放器：播宏 JSON v2（docs/web.md 第 7 节、web/spec/macro.schema.json）；v1 载入时就地升级成 v2
+-- （语义同 web/src/core/macro-v2.js 的 upgrade() 与主机 host/stick/macro.py），执行只认 v2。
 -- 宏文件：/fs/data/macro/<宏名>.json（fs.*）与卡上 /sd/stick/data/macro/<宏名>.json（sd.*）；文件名就是宏名。
 -- BOOT：单击 = 运行（once 跑一遍、loop 开）；运行中单击 = 停止并复位；双击 = 换下一个宏；急停的那一按 = 停止并复位。
--- 主机 / 网页：POST /v1/apps/msg 的 data = {"cmd":"select"|"run"|"stop"|"reload", ...}；状态看 /v1/monitor，事件看 /v1/apps/events。
+-- 主机 / 网页：POST /v1/apps/msg 的 data = {"cmd":"select"|"run"|"stop"|"reload"|"plan", ...}；状态看 /v1/monitor，事件看 /v1/apps/events。
 -- 执行方式：逐步发 hid.*，等队列空了再走下一步；等待用定时器（不占 HID 队列），所以停止最多晚一步（打字按 16 字符一批）。
+-- plan：只载入、升级、检查，再用假的 hid 走前几步，报步数、估计用时、每步会调的 hid.*（不发 HID）。
 
 local REC = "<I2BBbb"                    -- 时间线记录：dt, op, a, b, c（docs/lua.md 5.9）
-local OP_ABS_X, OP_MOVETO, ABS_MAX = 9, 10, 32767
+local OP_WHEEL, OP_ABS_X, OP_MOVETO, ABS_MAX = 6, 9, 10, 32767
 local POLL_MS = 10                       -- 等 HID 队列空的查询间隔
-local TYPE_CHUNK = 16                    -- 打字每批入队的字符数
+local TYPE_CHUNK = 16                    -- 打字每批入队的字符数（hid.text 一次最多 256）
 local FILE_MAX = 16 * 1024
-local DEPTH_MAX = 4
+local DEPTH_MAX = 4                      -- repeat 最多嵌套层数
+local OBJ_MAX = 500                      -- 步骤对象（展开前，含 repeat 本身）最多个数
+local TEXT_MAX, WAIT_MAX, LABEL_MAX = 1000, 600000, 24
 local CURRENT = "_current.json"          -- 当前宏 {"where","name"}，给主机与网页读（kv 的 cur 是备份）
 
--- ---- 按键写法（同主机 host/stick/macro.py 与 SDK parse_key：标准 87 键） ----
-local KEYS87 = {}
+local function set(s)
+  local t = {}
+  for w in s:gmatch("%S+") do t[w] = true end
+  return t
+end
+
+-- ---- 名字表（同 web/spec/macro.schema.json：标准 87 键、修饰名、鼠标键、多媒体键；都不分大小写） ----
+local KEYS87 = set("ESC BACKSPACE TAB SPACE ENTER MINUS EQUAL LBRACKET RBRACKET BACKSLASH SEMICOLON QUOTE GRAVE " ..
+                   "COMMA PERIOD SLASH CAPSLOCK PRINTSCREEN SCROLLLOCK PAUSE INSERT HOME PGUP DELETE END PGDN RIGHT " ..
+                   "LEFT DOWN UP LCTRL LSHIFT LALT LGUI RCTRL RSHIFT RALT RGUI MENU")
 for c in ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"):gmatch(".") do KEYS87[c] = true end
 for i = 1, 12 do KEYS87["F" .. i] = true end
-for n in ("ESC BACKSPACE TAB SPACE ENTER MINUS EQUAL LBRACKET RBRACKET BACKSLASH SEMICOLON QUOTE GRAVE COMMA " ..
-          "PERIOD SLASH CAPSLOCK PRINTSCREEN SCROLLLOCK PAUSE INSERT HOME PGUP DELETE END PGDN RIGHT LEFT DOWN UP " ..
-          "LCTRL LSHIFT LALT LGUI RCTRL RSHIFT RALT RGUI MENU"):gmatch("%S+") do
-  KEYS87[n] = true
-end
-local MOD_KEY = {ctrl = "LCTRL", shift = "LSHIFT", alt = "LALT", gui = "LGUI",
-                 rctrl = "RCTRL", rshift = "RSHIFT", ralt = "RALT", rgui = "RGUI"}
-local CHAR = {}                          -- 单个符号 → {键名, 要不要 Shift}（美式布局）
-for _, p in ipairs({{"-", "_", "MINUS"}, {"=", "+", "EQUAL"}, {"[", "{", "LBRACKET"}, {"]", "}", "RBRACKET"},
-                    {"\\", "|", "BACKSLASH"}, {";", ":", "SEMICOLON"}, {"'", "\"", "QUOTE"}, {"`", "~", "GRAVE"},
-                    {",", "<", "COMMA"}, {".", ">", "PERIOD"}, {"/", "?", "SLASH"}}) do
-  CHAR[p[1]] = {p[3], false}
-  CHAR[p[2]] = {p[3], true}
-end
-local DIGITS, SHIFTED = "1234567890", "!@#$%^&*()"
-for i = 1, 10 do CHAR[SHIFTED:sub(i, i)] = {DIGITS:sub(i, i), true} end
+local MODS = set("ctrl shift alt gui rctrl rshift ralt rgui")
+local BUTTONS = set("left right middle back forward")
+local MEDIA = set("volume_up volume_down mute play_pause next prev stop brightness_up brightness_down")
+
+-- 每种步骤除了自己的字段还能带什么（别的字段一律不认，同结构 additionalProperties: false）
+local KINDS = {"tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
+               "wait", "repeat"}
+local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n label"), ["repeat"] = set("steps label")}
+local LABEL_ONLY = set("label")
+for _, k in ipairs(KINDS) do EXTRA[k] = EXTRA[k] or LABEL_ONLY end
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
--- "ctrl+shift+s" → 键名, 修饰名数组；坏了返回 nil, 原因
-local function parse_key(s)
-  if type(s) ~= "string" or trim(s) == "" then return nil, "按键要是非空字符串" end
-  local heads, main = {}, nil
-  if s == "+" or s:sub(-2) == "++" then
-    main = "+"
-    local head = s == "+" and "" or s:sub(1, -3)
-    if head ~= "" then
-      for p in (head .. "+"):gmatch("([^+]*)%+") do heads[#heads + 1] = p end
-    end
+-- ---- v1 → v2（同 macro-v2.js 的 charKey / parseCombo / parseSingle / upStep / upgrade） ----
+local SYM = {["'"] = "QUOTE", [","] = "COMMA", ["-"] = "MINUS", ["."] = "PERIOD", ["/"] = "SLASH", [";"] = "SEMICOLON",
+             ["="] = "EQUAL", ["["] = "LBRACKET", ["\\"] = "BACKSLASH", ["]"] = "RBRACKET", ["`"] = "GRAVE"}
+local SHIFTED = {["!"] = "1", ["@"] = "2", ["#"] = "3", ["$"] = "4", ["%"] = "5", ["^"] = "6", ["&"] = "7", ["*"] = "8",
+                 ["("] = "9", [")"] = "0", ["_"] = "MINUS", ["+"] = "EQUAL", ["{"] = "LBRACKET", ["}"] = "RBRACKET",
+                 ["|"] = "BACKSLASH", [":"] = "SEMICOLON", ["\""] = "QUOTE", ["<"] = "COMMA", [">"] = "PERIOD",
+                 ["?"] = "SLASH", ["~"] = "GRAVE"}
+
+-- 一个字符 → 键名, 要不要 Shift（美式布局）；不是可打字符返回 nil
+local function char_key(ch)
+  if #ch ~= 1 then return nil end
+  if ch:find("^[a-z0-9]$") then return ch:upper(), false end
+  if ch:find("^[A-Z]$") then return ch, true end
+  if SYM[ch] then return SYM[ch], false end
+  if SHIFTED[ch] then return SHIFTED[ch], true end
+end
+
+local function split_plus(s)
+  local out = {}
+  for p in (s .. "+"):gmatch("([^+]*)%+") do out[#out + 1] = p end
+  return out
+end
+
+-- "ctrl+shift+s" → tap, mods（没有修饰返回 nil）；认不出的原样放进 tap，留给检查报错
+local function parse_combo(c)
+  if type(c) ~= "string" then return c end
+  local heads, main
+  if c == "+" or c:sub(-2) == "++" then
+    local head = c:sub(1, -2)
+    heads, main = head ~= "" and split_plus(head:sub(1, -2)) or {}, "+"
   else
-    for p in (s .. "+"):gmatch("([^+]*)%+") do heads[#heads + 1] = p end
+    heads = split_plus(c)
     main = table.remove(heads)
   end
   local mods, seen = {}, {}
-  for _, p in ipairs(heads) do
-    local n = trim(p):lower()
-    if not MOD_KEY[n] then return nil, "未知修饰名 " .. trim(p) end
-    if not seen[n] then seen[n] = true; mods[#mods + 1] = n end
+  local function add(m) if not seen[m] then seen[m] = true; mods[#mods + 1] = m end end
+  for _, p in ipairs(heads) do add(trim(p):lower()) end
+  local m = main == "+" and main or trim(main)
+  local tap = m
+  if KEYS87[m:upper()] then
+    tap = m:upper()
+  else
+    local k, sh = char_key(m)
+    if k then tap = k; if sh then add("shift") end end
   end
-  local m = main == "+" and "+" or trim(main)
-  if m == "" then return nil, "缺键名：" .. s end
-  if KEYS87[m:upper()] then return m:upper(), mods end
-  local c = #m == 1 and CHAR[m]
-  if c then
-    if c[2] and not seen.shift then mods[#mods + 1] = "shift" end
-    return c[1], mods
-  end
-  return nil, "未知键名 " .. m
+  return tap, #mods > 0 and mods or nil
 end
 
--- down / up 的一个键：87 键名、修饰名（shift → LSHIFT）或不用 Shift 的单个符号
-local function single(s)
-  if type(s) ~= "string" then return nil, "按键要是字符串" end
-  local l = trim(s):lower()
-  if MOD_KEY[l] then return MOD_KEY[l] end
-  local k, mods = parse_key(s)
-  if not k then return nil, mods end
-  if #mods > 0 then return nil, "按住 / 松开只写一个键：" .. s end
-  return k
+-- 按住 / 松开的一个键：修饰名 → 左右修饰键（shift → LSHIFT，rctrl → RCTRL），87 键名 → 大写，不用 Shift 的符号 → 键名
+local function parse_single(name)
+  if type(name) ~= "string" then return name end
+  local n = trim(name)
+  local lo = n:lower()
+  if MODS[lo] then return (lo:sub(1, 1) == "r" and "R" or "L") .. (lo:gsub("^r", "")):upper() end
+  if KEYS87[n:upper()] then return n:upper() end
+  local k, sh = char_key(n)
+  if k and not sh then return k end
+  return n
 end
 
-local KINDS = {"key", "down", "up", "type", "wait", "move", "moveto", "click", "press", "release", "scroll", "repeat"}
-local BUTTONS = {left = true, right = true, middle = true, back = true, forward = true}
-local held_btn = {}   -- 宏按住、还没松开的鼠标键：停下 / 出错时松开
+local V1_FIELDS = {"key", "down", "up", "type", "scroll", "repeat", "steps"}
+local V1_RENAMED = {key = "tap", type = "text", scroll = "wheel"}
+
+-- 就地改一步（与 upStep 同义：先按 v1 的类型键换成 v2 的，其余字段原样，原样字段同名时它优先）
+local function up_step(s, depth, yield)
+  if type(s) ~= "table" then return end
+  if yield then yield() end
+  local new = {}
+  if s.key ~= nil then new.tap, new.mods = parse_combo(s.key)
+  elseif s.down ~= nil then new.down = parse_single(s.down)
+  elseif s.up ~= nil then new.up = parse_single(s.up)
+  elseif s.type ~= nil then new.text = s.type
+  elseif s.scroll ~= nil then new.wheel = s.scroll
+  elseif s["repeat"] ~= nil then
+    new["repeat"], new.steps = s["repeat"], s.steps
+    if type(s.steps) == "table" and depth < DEPTH_MAX + 1 then   -- 更深的检查时会报嵌套太深，不用再升级
+      for _, c in ipairs(s.steps) do up_step(c, depth + 1, yield) end
+    end
+  end
+  -- 只去掉被转换的那个类型键（repeat 连同 steps），别的原样留下让检查报出来（同主机与网页）
+  for i = 1, #V1_FIELDS - 1 do   -- 不含末尾的 steps：没有 repeat 时 steps 原样留下
+    local f = V1_FIELDS[i]
+    if s[f] ~= nil then
+      s[f] = nil
+      if f == "repeat" then s.steps = nil end
+      break
+    end
+  end
+  for f, v in pairs(new) do if s[f] == nil then s[f] = v end end
+end
+
+local function upgrade(doc, yield)
+  doc.v = 2
+  if type(doc.steps) == "table" then
+    for _, s in ipairs(doc.steps) do up_step(s, 0, yield) end
+  end
+end
+
+-- ---- 检查 v2 步骤（就地规范化：键名大写，修饰名 / 鼠标键 / 多媒体键小写，"all" 小写，空 mods 去掉） ----
 local function kind(s)
   if type(s) ~= "table" then return nil end
   for _, k in ipairs(KINDS) do
@@ -87,31 +147,132 @@ local function kind(s)
   end
 end
 
--- 检查步骤并算展开后的步数；坏了返回 nil, "steps[3].steps[0]：原因"（下标从 0 起，同主机）
-local function check(steps, depth, path, yield)
-  if type(steps) ~= "table" or #steps == 0 then return nil, path .. "：要是非空数组" end
+local function int_in(v, lo, hi) return math.type(v) == "integer" and v >= lo and v <= hi end
+local function pair(v)                   -- 恰好两个元素的数组
+  if type(v) ~= "table" or v[1] == nil or v[2] == nil then return false end
   local n = 0
+  for _ in pairs(v) do n = n + 1 end
+  return n == 2
+end
+local function key_name(v) return type(v) == "string" and KEYS87[v:upper()] and v:upper() or nil end
+local function lname(v, tbl) return type(v) == "string" and tbl[v:lower()] and v:lower() or nil end
+
+local function check_mods(s)
+  local m = s.mods
+  if m == nil then return true end
+  if type(m) ~= "table" or #m > 8 then return nil, "mods 要是修饰名数组（最多 8 个）" end
+  local n, seen = 0, {}
+  for _ in pairs(m) do n = n + 1 end
+  if n ~= #m then return nil, "mods 要是数组" end
+  for i, x in ipairs(m) do
+    local l = lname(x, MODS)
+    if not l then return nil, "未知修饰名 " .. tostring(x) end
+    if seen[l] then return nil, "修饰键重复了：" .. l end
+    seen[l], m[i] = true, l
+  end
+  if #m == 0 then s.mods = nil end
+  return true
+end
+
+local function check_wait(v)
+  if math.type(v) == "integer" then
+    return v >= 0 and v <= WAIT_MAX or nil, "wait 要是 0–600000 的整数毫秒"
+  end
+  if not pair(v) or not int_in(v[1], 0, WAIT_MAX) or not int_in(v[2], 0, WAIT_MAX) then
+    return nil, "wait 要是 0–600000 的整数毫秒，或 [最小, 最大]"
+  end
+  if v[1] > v[2] then return nil, "等待区间要先小后大" end
+  return true
+end
+
+-- 一步（不含 repeat）：成功返回 true，坏了返回 nil, 原因
+local function check_leaf(k, s)
+  local v = s[k]
+  if k == "tap" or k == "down" then
+    local key = key_name(v)
+    if not key then return nil, "未知键名 " .. tostring(v) .. "（只认标准 87 键）" end
+    s[k] = key
+    return check_mods(s)
+  elseif k == "up" then
+    if type(v) == "string" and v:lower() == "all" then s.up = "all" return true end
+    local key = key_name(v)
+    if not key then return nil, "未知键名 " .. tostring(v) .. "（只认标准 87 键或 all）" end
+    s.up = key
+  elseif k == "text" then
+    if type(v) ~= "string" or #v < 1 or #v > TEXT_MAX or v:find("[^\t\n -~]") then
+      return nil, "text 要是 1–1000 个 ASCII 可打印字符（可含 \\n \\t）"
+    end
+  elseif k == "media" then
+    local l = lname(v, MEDIA)
+    if not l then return nil, "未知多媒体键 " .. tostring(v) end
+    s.media = l
+  elseif k == "move" then
+    if not pair(v) or not int_in(v[1], -2000, 2000) or not int_in(v[2], -2000, 2000) then
+      return nil, "move 要是 [dx, dy]，各为 ±2000 以内的整数"
+    end
+  elseif k == "moveto" then
+    if not pair(v) or type(v[1]) ~= "number" or type(v[2]) ~= "number"
+        or v[1] < 0 or v[1] > 100 or v[2] < 0 or v[2] > 100 then
+      return nil, "moveto 要是 [x%, y%]，各为 0–100"
+    end
+  elseif k == "click" or k == "press" or k == "release" then
+    local b = lname(v, BUTTONS)
+    if not b then return nil, k .. " 要写鼠标键名 left / right / middle / back / forward" end
+    s[k] = b
+    if k == "click" and s.n ~= nil and not int_in(s.n, 1, 10) then return nil, "click 的 n 要是 1–10 的整数" end
+  elseif k == "wheel" or k == "hwheel" then
+    if not int_in(v, -127, 127) or v == 0 then return nil, k .. " 要是 ±127 以内、不为 0 的整数" end
+  elseif k == "wait" then
+    return check_wait(v)
+  end
+  return true
+end
+
+-- 检查步骤数组；返回展开后一轮的步数与估计用时（毫秒），坏了返回 nil, "steps[3].steps[0]：原因"（下标从 0 起，同主机）
+-- st.objs 累计步骤对象个数。用时粗估同 macro-v2.js estimateMs：等待取中值、打字每字 30 ms、其它每步 20 ms
+local function check(steps, depth, path, st, yield)
+  if type(steps) ~= "table" or #steps == 0 then return nil, path .. "：要是非空数组" end
+  local n, ms = 0, 0
   for i, s in ipairs(steps) do
     if yield then yield() end
-    local p = path .. "[" .. (i - 1) .. "]"   -- 只在出错与下钻时用（Lua 字符串拼接便宜，主要省的是分段让出）
+    st.objs = st.objs + 1
+    if st.objs > OBJ_MAX then return nil, "步骤对象超过 " .. OBJ_MAX .. " 个（repeat 本身也算）" end
+    local p = path .. "[" .. (i - 1) .. "]"
     local k = kind(s)
-    if not k then return nil, p .. "：不认识的步骤" end
+    if not k then
+      local old = type(s) == "table" and (s.key ~= nil and "key" or s.type ~= nil and "type" or s.scroll ~= nil and "scroll")
+      if old then return nil, p .. "：" .. old .. " 是 v1 的写法（v2 写 " .. V1_RENAMED[old] .. "）" end
+      return nil, p .. "：不认识的步骤"
+    end
+    local extra = EXTRA[k]
+    for f in pairs(s) do
+      if f ~= k and not extra[f] then
+        return nil, p .. "：" .. (kind({[f] = true}) and "一步只写一种动作（" .. k .. " 与 " .. f .. "）"
+                                     or "不认识的字段 " .. tostring(f))
+      end
+    end
+    local lb = s.label
+    if lb ~= nil and (type(lb) ~= "string" or #lb > LABEL_MAX) then
+      return nil, p .. "：label 要是字符串，最多 " .. LABEL_MAX .. " 字节"
+    end
     if k == "repeat" then
       local r = s["repeat"]
-      if math.type(r) ~= "integer" or r < 1 or r > 1000 then return nil, p .. "：repeat 要是 1–1000 的整数" end
+      if not int_in(r, 1, 1000) then return nil, p .. "：repeat 要是 1–1000 的整数" end
       if depth >= DEPTH_MAX then return nil, p .. "：repeat 最多嵌套 " .. DEPTH_MAX .. " 层" end
-      local sub, err = check(s.steps, depth + 1, p .. ".steps", yield)
-      if not sub then return nil, err end
-      n = n + r * sub
+      local sub, sub_ms = check(s.steps, depth + 1, p .. ".steps", st, yield)
+      if not sub then return nil, sub_ms end
+      n, ms = n + r * sub, ms + r * sub_ms
     else
-      local ok, err = true, nil
-      if k == "key" then ok, err = parse_key(s.key)
-      elseif k == "down" or k == "up" then ok, err = single(s[k]) end
+      local ok, err = check_leaf(k, s)
       if not ok then return nil, p .. "：" .. err end
       n = n + 1
+      local v = s[k]
+      if k == "wait" then ms = ms + (type(v) == "table" and (v[1] + v[2]) // 2 or v)
+      elseif k == "text" then ms = ms + 30 * #v
+      else ms = ms + 20 * (s.n or 1) end
     end
   end
-  return n
+  return n, ms
 end
 
 -- ---- 屏幕（监视页右边） ----
@@ -123,8 +284,8 @@ local function cut(s, n)                 -- 按 UTF-8 字节截断，不切开�
   return s:sub(1, i)
 end
 
-local cur = nil      -- 当前宏 {where, name, doc, mode, total, text}；读不了时 {where, name, err}
-local run = nil      -- 正在跑 {m, trial, mode, stack, i, round, t, typing, t0}
+local cur = nil      -- 当前宏 {where, name, doc, mode, total, est, from, text?}；读不了时 {where, name, err}
+local run = nil      -- 正在跑 {m, trial, mode, stack, i, round, t, typing, t0, held, hid}
 local warned = false
 
 local function src(where) return where == "sd" and "TF 卡" or "设备" end
@@ -159,10 +320,17 @@ local function read_file(where, name)
   return s
 end
 
--- 加载（读文件、解析 JSON、检查步骤）放进协程，分好几次回调做完：每段之间让出一次，检查步骤时每 SLICE_MS 毫秒再让出。
+-- 加载（读文件、解析 JSON、升级、检查步骤）放进协程，分好几次回调做完：每段之间让出一次，升级与检查时每 SLICE_MS 毫秒再让出。
 -- 200 ms 回调时限按墙钟算，Lua 任务优先级低，HTTP 忙时一次 30 ms 的活也可能拖过 200 ms，整个应用进 error（12-01 实测：
 -- 271 步的宏在网页轮询时选不上、播放器出错）。分小段后哪段都离时限很远。
 local SLICE_MS = 20
+
+local function slicer()
+  local t0 = sys.uptime_ms()
+  return function()
+    if sys.uptime_ms() - t0 >= SLICE_MS then coroutine.yield(); t0 = sys.uptime_ms() end
+  end
+end
 
 local function load_read(where, name)
   local s, err = read_file(where, name)
@@ -172,28 +340,62 @@ local function load_read(where, name)
     if type(c) == "table" and c.name == name and type(c.text) == "string" then s, cached = c.text, true end
   end
   if not s then return nil, src(where) .. "上读不到 " .. name .. "（" .. tostring(err) .. "）" end
-  if #s > FILE_MAX then return nil, name .. " 超过 16 KB" end
   return s, cached
+end
+
+-- 已解析的文档 → {doc, mode, total, est, from, objs}；v1 就地升级。在协程里调
+local function prepare(doc, name)
+  if type(doc) ~= "table" then return nil, name .. " 不是 JSON 对象" end
+  local from = doc.v
+  if from ~= 1 and from ~= 2 then return nil, name .. "：v 要是 1 或 2" end
+  local mode = doc.mode
+  if mode == nil or mode == json.null then mode = "once" end
+  if mode ~= "once" and mode ~= "loop" then return nil, name .. "：mode 只认 once / loop" end
+  if from == 1 then
+    upgrade(doc, slicer())
+    coroutine.yield()
+  end
+  local st = {objs = 0}
+  local total, est = check(doc.steps, 0, "steps", st, slicer())
+  if not total then return nil, name .. "：" .. est end
+  return {doc = doc, mode = mode, total = total, est = est, from = from, objs = st.objs}
+end
+
+local function decode(s, name)
+  if #s > FILE_MAX then return nil, name .. " 超过 16 KB" end
+  local ok, doc = pcall(json.decode, s)
+  if not ok or type(doc) ~= "table" then return nil, name .. " 不是合法 JSON" end
+  return doc
 end
 
 local function load_body(where, name)
   local s, cached = load_read(where, name)
   if not s then return nil, cached end
   coroutine.yield()
-  local ok, doc = pcall(json.decode, s)
-  if not ok or type(doc) ~= "table" then return nil, name .. " 不是合法 JSON" end
-  if doc.v ~= 1 then return nil, name .. "：v 要是 1" end
-  local mode = doc.mode
-  if mode == nil or mode == json.null then mode = "once" end
-  if mode ~= "once" and mode ~= "loop" then return nil, name .. "：mode 只认 once / loop" end
+  local doc, err = decode(s, name)
+  if not doc then return nil, err end
   coroutine.yield()
-  local t0 = sys.uptime_ms()
-  local function yield()
-    if sys.uptime_ms() - t0 >= SLICE_MS then coroutine.yield(); t0 = sys.uptime_ms() end
+  local m, perr = prepare(doc, name)
+  if not m then return nil, perr end
+  m.where, m.name, m.cached = where, name, cached
+  if where == "sd" then m.text = s end   -- 卡上的宏留原文，换上时存进 kv 的 sd_cache；设备上的不留，省内存
+  return m
+end
+
+-- 在协程里跑 fn(...)，每次让出后下一轮定时器接着做；做完调 cb(a, b)。alive() 为假就作废
+local function spawn(alive, cb, fn, ...)
+  local co = coroutine.create(fn)
+  local args = table.pack(...)
+  local first = true
+  local function step()
+    if not alive() then return end
+    local ok, a, b
+    if first then first = false; ok, a, b = coroutine.resume(co, table.unpack(args, 1, args.n))
+    else ok, a, b = coroutine.resume(co) end
+    if not ok then cb(nil, tostring(a)) return end
+    if coroutine.status(co) == "dead" then cb(a, b) else timer.after(0, step) end
   end
-  local total, cerr = check(doc.steps, 0, "steps", yield)
-  if not total then return nil, name .. "：" .. cerr end
-  return {where = where, name = name, doc = doc, mode = mode, total = total, text = s, cached = cached}
+  timer.after(0, step)
 end
 
 -- 做完调 cb(m) 或 cb(nil, err)。新的加载开始，旧的作废（连续双击换宏、连着选）
@@ -201,17 +403,10 @@ local loading = 0
 local function load_async(where, name, cb)
   loading = loading + 1
   local my = loading
-  local co = coroutine.create(load_body)
-  local first = true
-  local function step()
-    if my ~= loading then return end
-    local ok, a, b
-    if first then first = false; ok, a, b = coroutine.resume(co, where, name)
-    else ok, a, b = coroutine.resume(co) end
-    if not ok then cb(nil, name .. "：" .. tostring(a)) return end
-    if coroutine.status(co) == "dead" then cb(a, b) else timer.after(0, step) end
-  end
-  timer.after(0, step)
+  spawn(function() return my == loading end, function(m, err)
+    if not m and err and not err:find(name, 1, true) then err = name .. "：" .. err end
+    cb(m, err)
+  end, load_body, where, name)
 end
 
 local function is_macro(f)
@@ -242,7 +437,8 @@ end
 local function save_current(m)
   local c = {where = m.where, name = m.name}
   kv.set("cur", c)
-  if m.where == "sd" and not m.cached then kv.set("sd_cache", {name = m.name, text = m.text}) end
+  if m.where == "sd" and not m.cached and m.text then kv.set("sd_cache", {name = m.name, text = m.text}) end
+  m.text = nil                           -- 原文只为存这一份副本
   local text = json.encode(c)
   local tries = 0
   local function write()
@@ -290,64 +486,65 @@ local function pct(v)
   return math.floor(x * ABS_MAX / 100 + 0.5)
 end
 
-local function bad(msg) error(msg, 0) end   -- 步骤写法不对：抛不带位置的错
+local MOD_CAP = {ctrl = "Ctrl", shift = "Shift", alt = "Alt", gui = "Win",
+                 rctrl = "RCtrl", rshift = "RShift", ralt = "RAlt", rgui = "RWin"}
+local function combo(key, mods)
+  if not mods then return key end
+  local t = {}
+  for _, m in ipairs(mods) do t[#t + 1] = MOD_CAP[m] or m end
+  t[#t + 1] = key
+  return table.concat(t, "+")
+end
 
--- 执行一步：入队 HID 动作，返回 (之后要等的毫秒, 说明)；不认识或写法不对抛错
+-- 执行一步（载入时已检查、规范化过）：经 r.hid 入队 HID 动作，返回 (之后要等的毫秒, 说明)
 local function exec(r, s)
+  local H = r.hid
   local k = kind(s)
   local v = s[k]
-  if k == "key" then
-    local key, mods = parse_key(v)
-    if not key then error(mods, 0) end
-    hid.tap(key, #mods > 0 and mods or nil)
-    return 0, "按键 " .. v
-  elseif k == "down" or k == "up" then
-    local key, err = single(v)
-    if not key then error(err, 0) end
-    if k == "down" then hid.down(key) else hid.up(key) end
-    return 0, (k == "down" and "按住 " or "松开 ") .. v
-  elseif k == "type" then
-    if type(v) ~= "string" or v == "" then error("type 要是非空字符串", 0) end
+  if k == "tap" then
+    H.tap(v, s.mods)
+    return 0, "按键 " .. combo(v, s.mods)
+  elseif k == "down" then
+    H.down(v, s.mods)
+    return 0, "按住 " .. combo(v, s.mods)
+  elseif k == "up" then
+    H.up(v)
+    return 0, v == "all" and "全部松开" or ("松开 " .. v)
+  elseif k == "text" then
     r.typing = {s = v, pos = 1}
     return 0, "打字 " .. (v:gsub("%c", " "))
+  elseif k == "media" then
+    H.media(v)
+    return 0, "多媒体 " .. v
   elseif k == "wait" then
-    local ms = v
-    if type(v) == "table" then
-      if math.type(v[1]) ~= "integer" or math.type(v[2]) ~= "integer" or v[1] > v[2] then
-        bad("wait 区间要是 [最小, 最大] 整数毫秒")
-      end
-      ms = math.random(v[1], v[2])
-    end
-    if math.type(ms) ~= "integer" or ms < 0 then error("wait 要是整数毫秒或 [最小, 最大]", 0) end
+    local ms = type(v) == "table" and math.random(v[1], v[2]) or v
     return ms, "等 " .. ms .. " ms"
   elseif k == "move" then
-    if type(v) ~= "table" then error("move 要是 [dx, dy]", 0) end
-    hid.move(v[1], v[2])
-    return 0, "移动 " .. tostring(v[1]) .. ", " .. tostring(v[2])
+    H.move(v[1], v[2])
+    return 0, "移动 " .. v[1] .. ", " .. v[2]
   elseif k == "moveto" then
-    if type(v) ~= "table" or type(v[1]) ~= "number" or type(v[2]) ~= "number" then
-      bad("moveto 要是 [x%, y%]")
-    end
     local x, y = pct(v[1]), pct(v[2])
-    hid.play(string.pack(REC, 0, OP_ABS_X, x & 0xFF, x >> 8, 0) .. string.pack(REC, 0, OP_MOVETO, y & 0xFF, y >> 8, 0))
+    H.play(string.pack(REC, 0, OP_ABS_X, x & 0xFF, x >> 8, 0) .. string.pack(REC, 0, OP_MOVETO, y & 0xFF, y >> 8, 0))
     return 0, string.format("移到 %g%%, %g%%", v[1], v[2])
   elseif k == "click" then
-    local n = s.n
-    if n == nil then n = 1 end
-    if type(v) ~= "string" or math.type(n) ~= "integer" or n < 1 or n > 10 then
-      bad("click 要写鼠标键名，n 是 1–10")
-    end
-    for _ = 1, n do hid.click(v) end
+    local n = s.n or 1
+    for _ = 1, n do H.click(v) end
     return 0, "点击 " .. v .. (n > 1 and (" ×" .. n) or "")
-  elseif k == "press" or k == "release" then   -- 鼠标键按住 / 松开（拖动、画线）
-    if not BUTTONS[v] then bad(k .. " 要写鼠标键名") end
-    if k == "press" then hid.press(v); held_btn[v] = true else hid.release(v); held_btn[v] = nil end
-    return 0, (k == "press" and "按住鼠标 " or "松开鼠标 ") .. v
-  elseif k == "scroll" then
-    hid.wheel(v)
-    return 0, "滚轮 " .. tostring(v)
+  elseif k == "press" then                -- 鼠标键按住 / 松开（拖动、画线）
+    H.press(v); r.held[v] = true
+    return 0, "按住鼠标 " .. v
+  elseif k == "release" then
+    H.release(v); r.held[v] = nil
+    return 0, "松开鼠标 " .. v
+  elseif k == "wheel" then
+    H.wheel(v)
+    return 0, "滚轮 " .. v
+  elseif k == "hwheel" then               -- Lua 没有 hid.hwheel：发一条时间线 WHEEL（c = 横向，向右为正）
+    H.play(string.pack(REC, 0, OP_WHEEL, 0, 0, v))
+    return 0, "横向滚轮 " .. v
   end
-  bad("不认识的步骤")
+  local msg = "不认识的步骤"   -- 不写成整行 error("…")：假设备把那种行当成顶层出错
+  error(msg, 0)
 end
 
 local function type_chunk(r)
@@ -355,7 +552,7 @@ local function type_chunk(r)
   local part = t.s:sub(t.pos, t.pos + TYPE_CHUNK - 1)
   t.pos = t.pos + TYPE_CHUNK
   if t.pos > #t.s then r.typing = nil end
-  hid.text(part)
+  r.hid.text(part)
 end
 
 local function where_text(r)
@@ -364,14 +561,20 @@ local function where_text(r)
   return (r.trial and "试跑 · " or "") .. pos
 end
 
+local function release_all(r)
+  pcall(hid.up, "all")
+  if r then
+    for b in pairs(r.held) do pcall(hid.release, b) end
+    r.held = {}
+  end
+end
+
 local function halt(why)
   local r = run
   if not r then return end
   run = nil
   if r.t then r.t:cancel() end
-  pcall(hid.up, "all")
-  for b in pairs(held_btn) do pcall(hid.release, b) end
-  held_btn = {}
+  release_all(r)
   app.emit{ev = "stopped", name = r.m.name, where = r.m.where, why = why, round = r.round, step = r.i,
            total = r.m.total, trial = r.trial or nil}
   show{m = r.m, badge = r.trial and "试跑" or nil, state = "stopped", line1 = "停在" .. where_text(r),
@@ -382,9 +585,7 @@ local function fail(err)
   local r = run
   run = nil
   if r and r.t then r.t:cancel() end
-  pcall(hid.up, "all")
-  for b in pairs(held_btn) do pcall(hid.release, b) end
-  held_btn = {}
+  release_all(r)
   local msg = hid_msg(err)
   app.emit{ev = "error", name = r and r.m.name or nil, message = msg, step = r and r.i or nil}
   show{m = r and r.m or nil, state = "error", title = "出错停下", line1 = r and where_text(r) or "", line2 = msg}
@@ -455,12 +656,133 @@ local function start(m, trial, by)
     return
   end
   run = {m = m, trial = trial, mode = trial and "once" or m.mode, stack = {{steps = m.doc.steps, i = 0, left = 1}},
-         i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump}
+         i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump, held = {}, hid = hid}
   app.emit{ev = "started", name = m.name, where = m.where, mode = run.mode, total = m.total,
            trial = trial or nil, by = by}
   show{m = m, badge = trial and "试跑" or nil, state = "running", line1 = where_text(run), line2 = "开始",
        progress = 0}
   run.t = timer.after(0, pump)
+end
+
+-- ---- 演练（plan）：不发 HID，只报会做什么；不改当前宏、不停正在跑的 ----
+-- 消息 {"cmd":"plan", "name":"..","where":"fs"|"sd"} 读文件，或 {"cmd":"plan","doc":<宏对象或 JSON 字符串>}；
+-- 可带 "trace":n（走前 n 步，0–200，默认 20）、"json":true（带回升级、规范化后的 v2 JSON）。
+-- 回事件 {ev:"plan", ok:true, name, where?, from:1|2, upgraded?, mode, objects（步骤对象数）, total（展开后一轮步数）,
+-- est_ms（一轮估计用时）, trace:["i [label] 说明 → hid 调用 ; 等 ms", ...], json?, json_bytes?, json_cut?, trace_cut?}
+-- 或 {ev:"plan", ok:false, name?, message}。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
+local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO"}
+
+-- 假的 hid：把调用记成字符串（连续的 text 合成一条，写调用次数与字符数）
+local function recorder(calls)
+  local function arg(x)
+    if type(x) == "table" then return "{" .. table.concat(x, ",") .. "}" end
+    return type(x) == "string" and string.format("%q", x) or tostring(x)
+  end
+  return setmetatable({}, {__index = function(_, fn)
+    return function(...)
+      if fn == "text" then
+        local last = calls[#calls]
+        local s = ...
+        if type(last) == "table" then last.n, last.chars = last.n + 1, last.chars + #s
+        else calls[#calls + 1] = {n = 1, chars = #s} end
+        return
+      end
+      local a = table.pack(...)
+      if fn == "play" then
+        local s, parts = a[1], {}
+        for i = 1, #s, 6 do
+          local dt, op, x, y, z = string.unpack(REC, s, i)
+          if op == OP_WHEEL then parts[#parts + 1] = string.format("WHEEL %d,%d", y, z)
+          else parts[#parts + 1] = (OP_NAME[op] or op) .. " " .. (x | ((y & 0xFF) << 8)) end
+          if dt > 0 then parts[#parts] = parts[#parts] .. " +" .. dt end
+        end
+        calls[#calls + 1] = "play[" .. table.concat(parts, ", ") .. "]"
+        return #s // 6
+      end
+      local t, n = {}, a.n
+      while n > 0 and a[n] == nil do n = n - 1 end
+      for i = 1, n do t[i] = arg(a[i]) end
+      calls[#calls + 1] = fn .. "(" .. table.concat(t, ", ") .. ")"
+    end
+  end})
+end
+
+local function trace(m, limit)
+  local out = {}
+  local calls = {}
+  local r = {m = m, stack = {{steps = m.doc.steps, i = 0, left = 1}}, held = {}, hid = recorder(calls), i = 0}
+  local yield = slicer()
+  for i = 1, limit do
+    local s = next_leaf(r)
+    if not s then break end
+    yield()
+    for j = #calls, 1, -1 do calls[j] = nil end
+    local ms, desc = exec(r, s)
+    while r.typing do type_chunk(r) end
+    for j, c in ipairs(calls) do
+      if type(c) == "table" then calls[j] = "text×" .. c.n .. "(" .. c.chars .. " 字)" end
+    end
+    local line = i .. " " .. (s.label and ("[" .. s.label .. "] ") or "") .. cut(desc, 40)
+    if #calls > 0 then line = line .. " → " .. table.concat(calls, " ") end
+    if ms > 0 then line = line .. " ; 等 " .. ms end
+    out[i] = cut(line, 120)
+  end
+  return out
+end
+
+local function plan_body(d)
+  local where, name = d.where, d.name
+  local doc, err, from_file
+  if d.doc ~= nil and d.doc ~= json.null then
+    name = type(name) == "string" and name or "(doc)"
+    if type(d.doc) == "string" then doc, err = decode(d.doc, name) else doc = d.doc end
+    if not doc then return nil, err end
+  else
+    if type(name) ~= "string" then return nil, "plan 要带 name 或 doc" end
+    local s, cerr = load_read(where, name)
+    if not s then return nil, cerr end
+    doc, err = decode(s, name)
+    if not doc then return nil, err end
+    from_file = true
+  end
+  coroutine.yield()
+  local m, perr = prepare(doc, name)
+  if not m then return nil, perr end
+  m.name, m.where = name, from_file and where or nil
+  coroutine.yield()
+  local limit = math.type(d.trace) == "integer" and math.max(0, math.min(200, d.trace)) or 20
+  local ev = {ev = "plan", ok = true, name = name, where = m.where, from = m.from, upgraded = m.from == 1 or nil,
+              mode = m.mode, objects = m.objs, total = m.total, est_ms = m.est, trace = trace(m, limit)}
+  coroutine.yield()
+  if d.json then
+    local js = json.encode(m.doc)
+    ev.json_bytes = #js
+    ev.json = js
+  end
+  return ev
+end
+
+local function emit_fit(ev)              -- 单条事件 ≤ 4096 字节：放不下先去掉 json，再砍 trace
+  local function size() return #json.encode(ev) end
+  if size() > 4000 and ev.json then ev.json = nil; ev.json_cut = true end
+  while size() > 4000 and ev.trace and #ev.trace > 0 do
+    local n = #ev.trace // 2
+    for i = #ev.trace, n + 1, -1 do ev.trace[i] = nil end
+    ev.trace_cut = true
+  end
+  app.emit(ev)
+end
+
+local function plan(d)
+  if d.where == nil or d.where == json.null then d.where = "fs" end
+  if d.where ~= "fs" and d.where ~= "sd" then
+    app.emit{ev = "plan", ok = false, message = "where 只认 fs / sd"}
+    return
+  end
+  spawn(function() return true end, function(ev, err)
+    if ev then emit_fit(ev)
+    else app.emit{ev = "plan", ok = false, name = type(d.name) == "string" and d.name or nil, message = err} end
+  end, plan_body, d)
 end
 
 -- ---- 选宏 ----
@@ -473,7 +795,8 @@ local function select_macro(where, name, by)
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = by}
+    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = by,
+             upgraded = m.from == 1 or nil}
     show_idle()
     timer.after(0, function() save_current(m) end)   -- 写 Flash 另占一次回调
   end)
@@ -501,7 +824,7 @@ local function select_next()
     end
     cur = m
     app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = "boot",
-             index = idx % #list + 1, count = #list}
+             index = idx % #list + 1, count = #list, upgraded = m.from == 1 or nil}
     show_idle((idx % #list + 1) .. "/" .. #list .. " · " .. m.total .. " 步 · " .. src(m.where))
     timer.after(0, function() save_current(m) end)
   end)
@@ -519,7 +842,8 @@ local function reload()
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, reload = true}
+    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, reload = true,
+             upgraded = m.from == 1 or nil}
     show_idle()
     timer.after(0, function() save_current(m) end)
   end)
@@ -541,9 +865,10 @@ end)
 
 app.on_message(function(d)
   if type(d) ~= "table" or type(d.cmd) ~= "string" then
-    app.emit{ev = "error", message = "消息要是 {\"cmd\":\"select|run|stop|reload\", ...}"}
+    app.emit{ev = "error", message = "消息要是 {\"cmd\":\"select|run|stop|reload|plan\", ...}"}
     return
   end
+  if d.cmd == "plan" then plan(d) return end
   local cmd, name, where = d.cmd, d.name, d.where
   if name == json.null then name = nil end
   if where == nil or where == json.null then where = "fs" end
@@ -601,7 +926,8 @@ do
     load_async(where, name, function(m, err)
       cur = m or {where = where, name = name, err = err}
       show_idle()
-      if m and fresh then timer.after(0, function() save_current(m) end) end
+      if m and fresh then timer.after(0, function() save_current(m) end)
+      elseif m then m.text = nil end
     end)
   else
     show_idle()

@@ -8,7 +8,7 @@ export const html = htm.bind(h);
 
 export const Icon = ({ n, cls = '' }) => html`<svg class=${'icon ' + cls}><use href=${'#i-' + n} /></svg>`;
 
-export const Mode = ({ m }) => m === 'loop' ? html`<span class="pill loop">LOOP</span>` : html`<span class="pill once">${L('单次', 'Once')}</span>`;
+export const Mode = ({ m }) => m === 'loop' ? html`<span class="pill loop">${L('循环', 'Loop')}</span>` : html`<span class="pill once">${L('单次', 'Once')}</span>`;
 
 // 取值时按当前语言（getter），用法照旧 AUTHOR[key]
 export const AUTHOR = { get blocks() { return L('积木', 'Blocks'); }, agent: 'Agent', get hand() { return L('手写', 'Handwritten'); } };

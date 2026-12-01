@@ -34,16 +34,17 @@ CLI help: `stick --help`; for each command, `stick <command> --help`.
 
 ## 2. Macros
 
-A macro is a JSON file stored on the device. Clicking BOOT runs the current macro (double-click switches to the next one). Format:
+A macro is a JSON file stored on the device. Clicking BOOT runs the current macro (double-click switches to the next one). Format v2 (step fields have the same names and meaning as the actions of `POST /v1/hid`; see HidAction in http://<device-address>/openapi.json):
 
-    {"v": 1, "name": "Example", "mode": "once", "steps": [
-      {"key": "ctrl+s", "label": "Save"}, {"type": "hello"}, {"wait": 500},
-      {"repeat": 3, "steps": [{"key": "tab"}]},
-      {"moveto": [50, 50]}, {"click": "left"},
+    {"v": 2, "name": "Example", "mode": "once", "steps": [
+      {"tap": "S", "mods": ["ctrl"], "label": "Save"}, {"text": "hello"}, {"wait": 500},
+      {"repeat": 3, "steps": [{"tap": "TAB"}]},
+      {"moveto": [50, 50]}, {"click": "left"}, {"wheel": -3}, {"media": "volume_up"},
       {"moveto": [10, 10]}, {"press": "left"}, {"moveto": [30, 20]}, {"release": "left"}]}
 
 - `mode`: `once` runs once per click; `loop` starts on a click and stops on the next click.
-- Steps: `key` (key combo joined with `+`; modifiers ctrl / shift / alt / gui), `down` / `up` (hold / release one key), `type` (English letters and symbols only), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `scroll`, `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
+- Steps: `tap` (press and release one key; upper-case names from the standard 87-key set, such as `A` `F5` `ENTER` `SLASH`; `mods` are ctrl / shift / alt / gui, right-hand ones prefixed with r), `down` / `up` (hold / release, such as `LSHIFT`; `{"up":"all"}` releases everything), `text` (English letters and symbols only), `media` (media key, lower case: volume_up, play_pause, …), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `wheel` / `hwheel` (vertical / horizontal wheel steps; up / right is positive), `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
+- The old v1 format (`{"v":1}` with `key`, `type`, `scroll`, …) is still accepted and upgraded when read; write new macros as v2.
 - Upload: `stick macro put file.json` (validates first), then `stick macro select <name>` to make it current. The user can also edit macros on the **Macros** page of the web app at http://<device-address>/.
 - Clicking BOOT only works while the macro player is running: check with `stick apps`. It can be set to start at boot under **Settings** in the web app.
 

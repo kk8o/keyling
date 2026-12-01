@@ -34,16 +34,17 @@ English: /llms.en.txt
 
 ## 2. 宏
 
-宏是一份 JSON，存在设备上，单击 BOOT 运行当前宏（双击换下一个）。格式：
+宏是一份 JSON，存在设备上，单击 BOOT 运行当前宏（双击换下一个）。格式 v2（步骤字段与 `POST /v1/hid` 的动作同名同义，见 http://<设备地址>/openapi.json 的 HidAction）：
 
-    {"v": 1, "name": "示例", "mode": "once", "steps": [
-      {"key": "ctrl+s", "label": "保存"}, {"type": "hello"}, {"wait": 500},
-      {"repeat": 3, "steps": [{"key": "tab"}]},
-      {"moveto": [50, 50]}, {"click": "left"},
+    {"v": 2, "name": "示例", "mode": "once", "steps": [
+      {"tap": "S", "mods": ["ctrl"], "label": "保存"}, {"text": "hello"}, {"wait": 500},
+      {"repeat": 3, "steps": [{"tap": "TAB"}]},
+      {"moveto": [50, 50]}, {"click": "left"}, {"wheel": -3}, {"media": "volume_up"},
       {"moveto": [10, 10]}, {"press": "left"}, {"moveto": [30, 20]}, {"release": "left"}]}
 
-- `mode`：`once` 单击跑一遍；`loop` 单击开始、再单击停止。
-- 步骤：`key`（组合键，`+` 连接，修饰键 ctrl / shift / alt / gui）、`down` / `up`（按住 / 松开一个键）、`type`（只限英文与符号）、`wait`（毫秒，或 [最小, 最大] 随机）、`move`（相对像素）、`moveto`（主屏百分比 0–100）、`click`（`n` 次数）、`press` / `release`（鼠标键按住 / 松开，拖动画线用）、`scroll`、`repeat`（可嵌套 4 层）。每步可带 `label`，设备屏幕显示。
+- `mode`：`once` 单次，单击跑一遍；`loop` 循环，单击开始、再单击停止。
+- 步骤：`tap`（点按一个键，键名大写、只认标准 87 键，如 `A` `F5` `ENTER` `SLASH`；`mods` 修饰键 ctrl / shift / alt / gui，右边的加 r）、`down` / `up`（按住 / 松开，如 `LSHIFT`；`{"up":"all"}` 全部松开）、`text`（打字，只限英文与符号）、`media`（多媒体键，小写：volume_up、play_pause…）、`wait`（毫秒，或 [最小, 最大] 随机）、`move`（相对像素）、`moveto`（主屏百分比 0–100）、`click`（`n` 连点次数）、`press` / `release`（鼠标键按住 / 松开，拖动画线用）、`wheel` / `hwheel`（竖 / 横滚轮格数，向上 / 向右为正）、`repeat`（可嵌套 4 层）。每步可带 `label`，设备屏幕显示。
+- 旧格式 v1（`{"v":1}`，`key` `type` `scroll`…）照样认，读到时自动升级；新写的一律用 v2。
 - 上传：`stick macro put 文件.json`（会先校验），`stick macro select 名字` 设为当前；用户也可以在网页 http://<设备地址>/ 的「宏」页编辑。
 - 宏播放器要在运行，单击 BOOT 才有用：`stick apps` 看；网页「设置」可设开机启动。
 

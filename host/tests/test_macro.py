@@ -15,65 +15,79 @@ SCHEMA = ROOT / "web" / "spec" / "macro.schema.json"
 
 
 def doc(*steps, **kw):
+    return {"v": 2, "name": "t", "mode": "once", "steps": list(steps), **kw}
+
+
+def v1doc(*steps, **kw):
     return {"v": 1, "name": "t", "mode": "once", "steps": list(steps), **kw}
 
 
-# ---- 校验 ----
-def test_example_from_doc_is_valid():
-    d = {"v": 1, "name": "自动填单", "mode": "once", "author": "blocks", "rev": 3, "note": "",
-         "steps": [{"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
-                   {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]},
-                   {"moveto": [50, 50]}, {"click": "left"}]}
-    assert macro.validate(d) == []
-    assert macro.expand_count(d) == 8
-    assert macro.count_steps(d) == 7
-    ex = json.loads(SCHEMA.read_text(encoding="utf-8"))["examples"][0]
-    assert ex == d
+# ---- 校验（v2） ----
+def test_schema_examples_are_valid():
+    s = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    assert s["examples"]
+    for ex in s["examples"]:
+        assert macro.check(ex) == [], ex["name"]
+    d = s["examples"][1]
+    assert macro.count_steps(d) == 14 and macro.expand_count(d) == 3 + 3 * (2 + 2 * (1 + 2 * 2) + 2) + 1
 
 
-@pytest.mark.parametrize("k", ["ctrl+shift+s", "A", "a", "f12", "Ctrl + Alt + Delete", "+", "ctrl++", "?", "shift+/",
-                               "lctrl", "rgui+l", "menu", "printscreen"])
-def test_keys_ok(k):
-    assert macro.validate(doc({"key": k})) == []
+@pytest.mark.parametrize("step", [{"tap": "S", "mods": ["ctrl", "shift"]}, {"tap": "a"}, {"tap": "f12"},
+                                  {"tap": "EQUAL", "mods": ["shift"]}, {"tap": "LCTRL"}, {"tap": "L", "mods": ["rgui"]},
+                                  {"tap": "MENU"}, {"tap": "printscreen"}, {"down": "LSHIFT"}, {"down": "A", "mods": ["ctrl"]},
+                                  {"up": "rshift"}, {"up": "all"}, {"up": "ALL"}, {"media": "volume_up"},
+                                  {"media": "Play_Pause"}, {"hwheel": -2}, {"click": "LEFT"}])
+def test_steps_ok(step):
+    assert macro.validate(doc(step)) == []
 
 
 def test_key_errors_have_paths():
-    d = doc({"key": "a"}, {"wait": 1}, {"key": "b"},
-            {"repeat": 2, "steps": [{"key": "F25"}, {"key": "hyper+a"}, {"key": "F13"}]})
+    d = doc({"tap": "A"}, {"wait": 1}, {"tap": "B"},
+            {"repeat": 2, "steps": [{"tap": "F25"}, {"tap": "A", "mods": ["hyper"]}, {"tap": "F13"}]})
     errs = macro.validate(d)
-    assert errs[0] == "steps[3].steps[0]：未知键名 F25（只认标准 87 键）" or errs[0].startswith("steps[3].steps[0]：未知键名 F25")
-    assert any(e.startswith("steps[3].steps[1]：未知修饰名 hyper") for e in errs)
+    assert errs[0] == "steps[3].steps[0]：未知键名 F25（只认标准 87 键）"
+    assert any(e.startswith("steps[3].steps[1].mods：未知修饰名 hyper") for e in errs)
     assert any(e.startswith("steps[3].steps[2]：") and "87" in e for e in errs)   # F13 不在 87 键
 
 
-def test_down_up():
-    assert macro.validate(doc({"down": "shift"}, {"key": "a"}, {"up": "shift"}, {"down": "RCTRL"}, {"up": "rctrl"},
-                              {"down": "/"})) == []
-    assert macro.parse_single("shift") == 0xE1 and macro.parse_single("rgui") == 0xE7 and macro.parse_single("alt") == 0xE2
-    for bad in ("ctrl+a", "?", "F13"):
-        errs = macro.validate(doc({"down": bad}))
-        assert errs and errs[0].startswith("steps[0]：")
-
-
 @pytest.mark.parametrize("step, frag", [
-    ({"type": "你好"}, "ASCII"),
-    ({"type": ""}, "非空"),
+    ({"tap": "ctrl+s"}, '{"tap":"S","mods":["ctrl"]}'),
+    ({"down": "ctrl+a"}, '{"down":"A","mods":["ctrl"]}'),
+    ({"up": "ctrl+a"}, "只写一个键"),
+    ({"tap": "?"}, '{"tap":"SLASH","mods":["shift"]}'),
+    ({"tap": "/"}, "SLASH"),
+    ({"tap": "shift"}, "LSHIFT"),
+    ({"down": "all"}, "87"),
+    ({"tap": ""}, "缺键名"),
+    ({"tap": "A", "mods": ["ctrl", "Ctrl"]}, "重复"),
+    ({"tap": "A", "mods": "ctrl"}, "数组"),
+    ({"text": "你好"}, "ASCII"),
+    ({"text": ""}, "非空"),
+    ({"text": "a" * 1001}, "1000"),
+    ({"media": "volume"}, "media"),
     ({"wait": -1}, "wait"),
-    ({"wait": [800, 300]}, "区间"),
+    ({"wait": [800, 300]}, "先小后大"),
+    ({"wait": [0, 600001]}, "区间"),
     ({"wait": 1.5}, "wait"),
     ({"move": [1, 2001]}, "±2000"),
     ({"moveto": [101, 0]}, "0–100"),
     ({"click": "left", "n": 0}, "n"),
     ({"click": "foo"}, "click"),
-    ({"scroll": 0}, "scroll"),
-    ({"scroll": 128}, "scroll"),
-    ({"repeat": 0, "steps": [{"key": "a"}]}, "repeat"),
-    ({"repeat": 1001, "steps": [{"key": "a"}]}, "repeat"),
+    ({"press": "foo"}, "press"),
+    ({"wheel": 0}, "wheel"),
+    ({"hwheel": 128}, "hwheel"),
+    ({"repeat": 0, "steps": [{"tap": "A"}]}, "repeat"),
+    ({"repeat": 1001, "steps": [{"tap": "A"}]}, "repeat"),
     ({"repeat": 2, "steps": []}, "非空"),
+    ({"repeat": 2}, "steps"),
     ({"jump": 3}, "不认识的步骤"),
-    ({"key": "a", "type": "b"}, "只能有一种"),
-    ({"key": "a", "extra": 1}, "多余字段"),
-    ({"key": "a", "label": "一二三四五六七八九"}, "24 字节"),
+    ({"key": "a"}, "v1 的写法"),
+    ({"type": "a"}, "text"),
+    ({"scroll": 1}, "wheel"),
+    ({"tap": "A", "wait": 5}, "只能有一种"),
+    ({"tap": "A", "extra": 1}, "多余字段"),
+    ({"click": "left", "mods": ["ctrl"]}, "多余字段 mods"),
+    ({"tap": "A", "label": "一二三四五六七八九"}, "24 字节"),
 ])
 def test_step_errors(step, frag):
     errs = macro.validate(doc(step))
@@ -82,50 +96,145 @@ def test_step_errors(step, frag):
 
 def test_top_level_errors():
     assert macro.validate([]) == ["宏要是 JSON 对象"]
-    errs = macro.validate({"v": 2, "mode": "forever", "author": "x", "rev": -1, "steps": [], "zzz": 1})
+    errs = macro.validate({"v": 3, "mode": "forever", "author": "x", "rev": -1, "steps": [], "zzz": 1})
     joined = "\n".join(errs)
-    for frag in ("多余字段 zzz", "v：要是 1", "mode：", "author：", "rev：", "steps：要是非空数组"):
+    for frag in ("多余字段 zzz", "v：要是 2", "mode：", "author：", "rev：", "steps：要是非空数组"):
         assert frag in joined
-    assert any("宏名" in e for e in macro.validate(doc({"key": "a"}, name=".x")))
+    assert any("宏名" in e for e in macro.validate(doc({"tap": "A"}, name=".x")))
+    assert macro.validate({"steps": [{"tap": "A"}]}) == ["v：要是 2（v1 的文档会自动升级）"]
 
 
 def test_nesting_and_limits():
     def nest(n):
-        s = {"key": "a"}
+        s = {"tap": "A"}
         for _ in range(n):
             s = {"repeat": 2, "steps": [s]}
         return s
     assert macro.validate(doc(nest(4))) == []
     assert macro.expand_count(doc(nest(4))) == 16
     assert any("嵌套 4 层" in e for e in macro.validate(doc(nest(5))))
-    assert macro.validate(doc(*[{"key": "a"}] * 500)) == []
-    assert any("最多 500" in e for e in macro.validate(doc(*[{"key": "a"}] * 501)))
-    big = doc(*[{"type": "x" * 1000}] * 20)
+    assert macro.validate(doc(*[{"tap": "A"}] * 500)) == []
+    assert any("最多 500" in e for e in macro.validate(doc(*[{"tap": "A"}] * 501)))
+    # 超了层数也往里数步骤对象（同网页 ruleErrors）
+    assert any("最多 500" in e for e in macro.validate(doc(nest(5), *[{"tap": "A"}] * 495)))
+    big = doc(*[{"text": "x" * 1000}] * 20)
     assert any("16 KB" in e for e in macro.validate(big))
-    d = doc({"repeat": 1000, "steps": [{"repeat": 1000, "steps": [{"key": "a"}, {"wait": 1}]}]}, {"key": "b"})
+    d = doc({"repeat": 1000, "steps": [{"repeat": 1000, "steps": [{"tap": "A"}, {"wait": 1}]}]}, {"tap": "B"})
     assert macro.expand_count(d) == 2_000_001
 
 
+def test_integers_like_json_schema():
+    """整数同 JSON Schema / 网页：1.0 算整数，true / false 不算。"""
+    assert macro.validate(doc({"wait": 5.0}, {"repeat": 2.0, "steps": [{"tap": "A"}]}, {"move": [1.0, 0]})) == []
+    for bad in ({"wait": True}, {"wheel": True}, {"click": "left", "n": True}, {"move": [True, 0]}):
+        assert macro.validate(doc(bad)), bad
+    assert macro.validate({"v": True, "steps": [{"tap": "A"}]})
+
+
 def test_names():
-    for ok in ("每日签到", "a", "x" * 48, "a b"):
+    for ok in ("每日签到", "a", "x" * 48, "a b", "a.b", "a_b"):
         assert macro.check_name(ok) is None, ok
-    for bad in ("", ".hidden", "_current", "_x", "a/b", "a:b", "kv", "KV", "x" * 49, " a", "一" * 17):
+    for bad in ("", ".hidden", "_current", "_x", "a/b", "a:b", "kv", "KV", "x" * 49, " a", "a ", "一" * 17, "a\tb"):
         assert macro.check_name(bad), bad
     assert macro.is_macro_file("a.json") and not macro.is_macro_file("kv.json")
     assert not macro.is_macro_file("_current.json") and not macro.is_macro_file(".x.json")
     assert not macro.is_macro_file(".json") and macro.is_macro_file("a_b.json")
 
 
+def test_name_rule_matches_schema():
+    pat = re.compile(json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]["name"]["pattern"])
+    for n in ("每日签到", "a b", "a.b", "", ".x", "_x", " a", "a ", "kv", "Kv", "kvx", "a/b", "a\\b", "a:b", "a*b",
+              "a?b", 'a"b', "a<b", "a|b", "a\x7fb", "a\x01b"):
+        assert (pat.fullmatch(n) is not None) == (macro.check_name(n) is None), n
+
+
 def test_set_rev_text():
-    t = '{\n  "v": 1,\n  "rev": 3,\n  "steps": [{"type": "\\"rev\\": 9"}]\n}\n'
+    t = '{\n  "v": 2,\n  "rev": 3,\n  "steps": [{"text": "\\"rev\\": 9"}]\n}\n'
     assert macro.set_rev_text(t, 4) == t.replace('"rev": 3', '"rev": 4')
-    assert macro.set_rev_text('{"v":1}', 1) is None
+    assert macro.set_rev_text('{"v":2}', 1) is None
+    assert list(macro.with_rev({"v": 2, "name": "a", "steps": []}, 5)) == ["v", "name", "rev", "steps"]
+    assert macro.with_rev({"v": 2, "rev": 1, "steps": []}, 5) == {"v": 2, "rev": 5, "steps": []}
 
 
-def test_schema_parses():
+def test_schema_matches_python():
+    """schema（node web/tools/gen_macro_v2.mjs 生成）的取值表与上限和 macro.py、hidtl 一致。"""
     s = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    kinds = {next(k for k in v["required"] if k != "steps") for v in s["$defs"]["step"]["oneOf"]}
-    assert kinds == set(macro.KINDS)
+    d = s["$defs"]
+    assert s["properties"]["v"]["const"] == macro.VERSION == 2
+    branches = d["Step"]["oneOf"]
+    assert [b["required"][0] for b in branches] and {b["required"][0] for b in branches} == set(macro.KINDS)
+    for b in branches:
+        k = b["required"][0]
+        assert set(b["properties"]) == {k, "label"} | macro.EXTRA.get(k, set()), k
+        assert b["additionalProperties"] is False
+    assert next(b for b in branches if b["required"][0] == "repeat")["required"] == ["repeat", "steps"]
+    assert sorted(d["Key"]["enum"]) == sorted(macro.KEYS87) and len(macro.KEYS87) == 87 and d["Key"]["x-case-insensitive"]
+    assert d["Mod"]["enum"] == list(macro.MODS) and d["Button"]["enum"] == list(macro.BUTTONS)
+    assert d["Media"]["enum"] == list(macro.MEDIA) and d["Media"]["x-case-insensitive"]
+    assert d["Mods"]["maxItems"] == macro.MODS_MAX
+    assert d["Text"]["maxLength"] == macro.TEXT_MAX and d["Ms"]["maximum"] == macro.WAIT_MAX
+    assert d["Label"]["x-max-bytes"] == macro.LABEL_MAX and s["properties"]["name"]["x-max-bytes"] == macro.NAME_MAX
+    assert s["properties"]["note"]["x-max-bytes"] == macro.NOTE_MAX
+    assert d["Delta"]["maximum"] == macro.MOVE_MAX and s["properties"]["mode"]["enum"] == list(macro.MODES)
+    assert s["properties"]["author"]["enum"] == list(macro.AUTHORS)
+    assert s["x-limits"] == {"steps": macro.STEPS_MAX, "file": macro.FILE_MAX, "depth": macro.DEPTH_MAX}
+    assert "v1" in s["description"] and "x-v1" in s
+
+
+# ---- v1 → v2 ----
+def test_char_tables_match_hidtl():
+    """升级用的美式布局表（同 macro-v2.js、main.lua）与 hidtl.ASCII 一致。"""
+    from stick import hidtl
+    for ch, (code, shift) in hidtl.ASCII.items():
+        if ch in "\n\t ":
+            assert macro.char_key(ch) is None
+            continue
+        name, sh = macro.char_key(ch)
+        assert hidtl.KEYS[name] == code and sh == shift, ch
+
+
+def test_upgrade_examples():
+    d = v1doc({"key": "ctrl+a"}, {"type": "hello"}, {"wait": 500},
+              {"repeat": 3, "steps": [{"key": "tab", "label": "下一格"}]}, {"moveto": [50, 50]}, {"click": "left"},
+              {"scroll": -3}, {"down": "shift"}, {"key": "?"}, {"up": "shift"}, rev=3, author="blocks")
+    u = macro.upgrade(d)
+    assert u == {"v": 2, "name": "t", "mode": "once", "author": "blocks", "rev": 3, "steps": [
+        {"tap": "A", "mods": ["ctrl"]}, {"text": "hello"}, {"wait": 500},
+        {"repeat": 3, "steps": [{"tap": "TAB", "label": "下一格"}]}, {"moveto": [50, 50]}, {"click": "left"},
+        {"wheel": -3}, {"down": "LSHIFT"}, {"tap": "SLASH", "mods": ["shift"]}, {"up": "LSHIFT"}]}
+    assert list(u) == ["v", "name", "mode", "author", "rev", "steps"]
+    assert d["v"] == 1 and d["steps"][0] == {"key": "ctrl+a"}          # 不改原文档
+    assert macro.validate(d) == [] and macro.check(d) and macro.check(u) == []
+    assert macro.count_steps(d) == macro.count_steps(u) and macro.expand_count(d) == macro.expand_count(u) == 12
+    v2 = doc({"tap": "A"})
+    assert macro.upgrade(v2) == v2 and macro.upgrade(v2) is not v2
+    assert macro.is_v1(d) and not macro.is_v1(v2) and not macro.is_v1({"v": True}) and not macro.is_v1([])
+
+
+def test_upgrade_keeps_error_paths():
+    """升级不改结构：v1 文档的错误位置与原文一致。"""
+    bad = v1doc({"key": "a"}, {"repeat": 2, "steps": [{"key": "F25"}, {"type": "中文"}]})
+    errs = macro.validate(bad)
+    assert errs[0].startswith("steps[1].steps[0]：未知键名 F25") and errs[1].startswith("steps[1].steps[1]：text")
+    assert len(errs) == 2
+
+
+def test_parse_helpers():
+    assert macro.parse_combo("Ctrl + Alt + Delete") == {"tap": "DELETE", "mods": ["ctrl", "alt"]}
+    assert macro.parse_combo("ctrl++") == {"tap": "EQUAL", "mods": ["ctrl", "shift"]}
+    assert macro.parse_combo("+") == {"tap": "EQUAL", "mods": ["shift"]}
+    assert macro.parse_combo("shift+/") == {"tap": "SLASH", "mods": ["shift"]}
+    assert macro.parse_combo(3) == {"tap": 3}
+    assert [macro.parse_single(x) for x in ("shift", "rctrl", "gui", "RALT", "a", "/", "!", "ctrl+a", " lalt ")] == \
+        ["LSHIFT", "RCTRL", "LGUI", "RALT", "A", "SLASH", "!", "ctrl+a", "LALT"]
+
+
+def test_example_macros_are_v2():
+    files = sorted((ROOT / "examples" / "macros").glob("*.json"))
+    assert files
+    for f in files:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert d["v"] == 2 and macro.check(d) == [] and d["name"] == f.stem, f.name
 
 
 # ---- 应用目录 ----
@@ -268,6 +377,8 @@ class Sim:
                 a = [bytes.fromhex(args[0])]
             else:
                 a = [to_py(x) for x in args]
+                while a and a[-1] is None:    # Lua 里显式传 nil 与不传一样（hid.down(k, nil)）
+                    a.pop()
             sim.hid_log.append((sim.now, kind, *a))
             sim.busy_until = max(sim.now, sim.busy_until) + FRAME_MS * frames(kind, a)
             if kind == "click" and a[0] not in ("left", "right", "middle", "back", "forward"):
@@ -532,7 +643,7 @@ def test_lua_messages():
     s.msg({"cmd": "select", "name": "填单"})
     s.advance(0)                                              # 载入分几次回调做
     assert s.evs("selected")[-1] == {"ev": "selected", "name": "填单", "where": "fs", "mode": "once", "total": 12,
-                                     "by": "host"}
+                                     "by": "host", "upgraded": True}          # FILL 是 v1：载入时升级成 v2
     s.msg({"cmd": "select", "name": "没有"})
     s.advance(0)                                              # 载入分几次回调做
     assert "读不到" in s.evs("error")[-1]["message"] and s.kv["cur"]["name"] == "填单"
@@ -568,16 +679,46 @@ def test_lua_bad_macros():
     assert s.mon["state"] == "error" and "steps[1].steps[0]：未知键名 F25" in s.mon["line1"]
     s.press("click")
     assert s.evs("error") and not s.hid_log
-    # 走到才发现不对的步骤（click 的键名）：报错停下，不跳过
+    # 鼠标键名不对：载入时就查出来（v2 的检查管到每个字段），一个键都不按
     s = Sim(fs={"a.json": {"v": 1, "steps": [{"key": "a"}, {"click": "foo"}, {"key": "b"}]}})
+    assert s.mon["state"] == "error" and "steps[1]" in s.mon["line1"]
     s.press("click")
     s.advance(1000)
-    err = s.evs("error")[-1]
-    assert "bad_action" in err["message"] and err["step"] == 2 and s.mon["state"] == "error"
-    assert [x[2] for x in s.hid_log if x[1] == "tap"] == ["A"]
+    assert s.evs("error") and not s.hid_log
     # 不认识的步骤：载入时就报
     s = Sim(fs={"b.json": {"v": 1, "steps": [{"jump": 1}]}})
     assert "steps[0]：不认识的步骤" in s.mon["line1"]
+    # v2 文档里写 v1 的 key：报出来，不猜
+    s = Sim(fs={"c.json": {"v": 2, "steps": [{"key": "a"}]}})
+    assert s.mon["state"] == "error" and "steps[0]" in s.mon["line1"] and "v1" in s.mon["line1"]
+
+
+def test_lua_v2_same_as_v1():
+    """同一个宏写成 v1 与 v2（macro.upgrade 升级的）：播放器发出的 HID 一模一样。"""
+    runs = []
+    for d in (FILL, macro.upgrade(FILL)):
+        s = Sim(fs={"填单.json": d})
+        s.press("click")
+        s.advance(5000)
+        assert s.evs("done") and s.evs("done")[0]["steps"] == 12
+        runs.append([x[1:] for x in s.hid_log])
+    assert runs[0] == runs[1]
+
+
+def test_lua_v2_new_steps():
+    """v2 新加的写法：media、按住带 mods、up all、hwheel；名字不分大小写（播放器规范成接口的写法）。"""
+    d = {"v": 2, "name": "新步骤", "steps": [{"media": "VOLUME_UP"}, {"down": "a", "mods": ["CTRL"]}, {"up": "ALL"},
+                                            {"hwheel": 2}, {"tap": "s", "mods": ["Ctrl", "shift"]},
+                                            {"click": "Right"}]}
+    s = Sim(fs={"新步骤.json": d})
+    assert s.mon["state"] == "ready", s.mon
+    s.press("click")
+    s.advance(2000)
+    assert s.evs("done"), s.evs()
+    log = [x[1:] for x in s.hid_log]
+    assert [x[0] for x in log] == ["media", "down", "up", "play", "tap", "click"]
+    assert log[0] == ("media", "volume_up") and log[1] == ("down", "A", ["ctrl"]) and log[2] == ("up", "all")
+    assert log[4] == ("tap", "S", ["ctrl", "shift"]) and log[5][:2] == ("click", "right")
 
 
 def test_lua_not_ready_and_locked():
