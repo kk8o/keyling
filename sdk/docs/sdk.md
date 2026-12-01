@@ -1,6 +1,6 @@
 # 意图层（stick_sdk）设计
 
-状态：定稿 v1（2026-11-30），待实现。本文定义硬件层（esp-stick 的 Python 包 `stick`）之上的意图层：Python 脚本与 Agent（MCP）共用同一套「计划」，由 SDK 编译成时间线交给设备执行。`docs/platform.md` 的 L2（定位器、感知、IR、技能）建在本层之上，其 stick 驱动就是本层。
+状态：定稿 v1（2026-11-30），已实现（`sdk/stick_sdk`，用法见 `sdk/README.md`）。本文定义硬件层（esp-stick 的 Python 包 `stick`）之上的意图层：Python 脚本与 Agent（MCP）共用同一套「计划」，由 SDK 编译成时间线交给设备执行。`docs/platform.md` 的 L2（定位器、感知、IR、技能）建在本层之上，其 stick 驱动就是本层。
 
 ## 0. 已定
 

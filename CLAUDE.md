@@ -50,7 +50,7 @@
 - 改接口先改 docs/interfaces.md 与头文件。
 - 不烧 eFuse（Secure Boot、Flash 加密都不做）。
 - 内部内存紧（可用约 33 KB）：新任务栈与大缓冲放 PSRAM；但写 Flash、验签的代码必须跑在内部内存的大栈任务里（切引导分区一律调 `ota_boot_into`）。
-- 不经手 Wi-Fi 密码：配网由人在设备热点的网页上填。
+- 不经手 Wi-Fi 密码：由人在设备热点的配网页上填，或配对后在设备网页「设置」里添加网络；主机工具、MCP 与 Agent 都不碰密码。
 - 界面：字号只用 `stick_ui.h` 的四档（20 / 24 / 32 / 48）；单行标签用 DOTS 截断时要 `ui_label_lines(l, 1)` 定高，否则长文本折行被裁；系统界面加了新文字要重跑 `uv run --with fonttools python tools/gen_font.py`（内置子集只含用到的字）。
 - 排版改动先按真实像素出样张、在设备上看过再改（站长 11-30 用这个办法定的字号）。
 - 组件版本由 dependencies.lock 锁定，升级要记进 docs/design.md 第 11 节。

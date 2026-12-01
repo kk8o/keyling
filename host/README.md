@@ -68,7 +68,7 @@ JSON 动作转时间线：`hidtl.from_actions(actions)`，按设备执行 JSON �
 | 命令 | 说明 |
 |---|---|
 | `selftest [--quick] [--no-pointer] [--json]` | 硬件层一键体检，逐项打印对齐的表（项目、结果 ✓ / ✗ / 跳过、实测值、阈值），最后一行总结；有失败退出码 1。`--quick` 只跑前四项；`--no-pointer` 不动光标 |
-| `drill <名> [--minutes N] [--lease S] [--json]` | 故障演练（`stick/drills.py`：`kill-host`、`reboot`、`concurrent`、`soak`、`usb`、`wifi`），返回 `ok`、`detail`、`observed` |
+| `drill <名> [--minutes N] [--lease S] [--json]` | 故障演练（`stick/drills.py`：`kill-host`、`reboot`、`concurrent`、`soak`、`usb`、`wifi`、`crash`、`crash-wdt`），返回 `ok`、`detail`、`observed` |
 
 体检各项（阈值是 `stick/selftest.py` 顶部的常量；基线见 docs/m2-m4.md）：
 
@@ -122,7 +122,7 @@ JSON 动作转时间线：`hidtl.from_actions(actions)`，按设备执行 JSON �
 ```
 
 - 工具与命令一一对应，`stick_` 前缀：`stick_deploy`、`stick_snap`、`stick_push`、`stick_fs_ls`、`stick_fonts_push`……（`fake` 是起服务的命令，不做成工具）。
-- 每个设备工具都有可选参数 `device`、`url`、`key`，语义同 `-d`、`--url`、`--key`；环境变量 `STICK_DEVICE`、`STICK_URL`、`STICK_KEY` 给默认值（如指向假设备）。
+- 每个设备工具都有可选参数 `device`、`url`、`key`，语义同 `-d`、`--url`、`--key`；环境变量 `STICK_DEVICE`、`STICK_URL`、`STICK_KEY` 给默认值（如指向假设备）。这三个变量只有 `stick-mcp`（和 SDK 的 `stick-sdk`）认，命令行 `stick` 不读，要写 `-d`、`--url`、`--key`。
 - 返回 JSON 文本，同 `--json` 的输出；`ok` 为 false 时标 `isError`。`stick_snap` 直接回 PNG 图片与尺寸说明；`stick_push`、`stick_start`、`stick_try` 截了屏也附上图片。
 - 只读工具标 `readOnlyHint`；危险工具（`stick_deploy` 的 rescue、`stick_usb`、`stick_wifi_forget`、`stick_rm_app`、`stick_fs_rm`、`stick_sd_rm`、`stick_usb_flash`、`stick_hid_send`、`stick_hid_check`、`stick_hid_play`、`stick_sd_play`、`stick_selftest`、`stick_drill`、`stick_rollback`）标 `destructiveHint` 并在描述里写明后果（`stick_hid_release` 只是松开，不标）。
 - `stick_logs`、`stick_events` 的 `follow_seconds` 跟踪一段时间再返回（≤ 60 秒）；`stick_deploy`、`stick_build` 这类长操作同步返回。

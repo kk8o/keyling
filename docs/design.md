@@ -73,7 +73,7 @@ ROM 下载模式   芯片固化，刷不坏；按住 BOOT 插 USB，救砖用
 
 ## 7. 主机工具
 
-命令行 `stick` 与 MCP 同一套：status、build、deploy、push、try、logs、snap、ui、crash、hid_check、rollback、recover、identify、usb_flash。另有假设备（照协议实现）和构建归档（按 build id 存 bin、elf、sdkconfig）。
+命令行 `stick` 与 MCP 同一套：status、build、deploy、push、try、logs、snap、ui、crash、hid_check、rollback、boot（`boot rescue` 切到恢复固件）、identify、usb_flash。另有假设备（照协议实现）和构建归档（按 build id 存 bin、elf、sdkconfig）。
 
 ## 8. 先定死的接口
 
@@ -87,12 +87,12 @@ ROM 下载模式   芯片固化，刷不坏；按住 BOOT 插 USB，救砖用
 | 包 | 内容 | 目录 |
 |---|---|---|
 | A 网络底座 | Wi-Fi（60 秒连不上开配网热点）、mDNS、HTTP + HMAC、OTA 与签名、日志、崩溃转储 | components/stick_net、stick_ota、stick_log |
-| B 恢复固件 | 分区表、引导配置、恢复程序、首次配网 | recovery/、partitions.csv |
+| B 恢复固件 | 分区表、引导配置、恢复程序、首次配网 | firmware/rescue/、partitions.csv |
 | C 硬件驱动 | ST7789 + LVGL + 帧缓冲 + 背光 + 截屏、按键、TF 卡、灯珠 | components/stick_display、stick_button、stick_sd、stick_led |
 | D USB HID | 复合描述符、闸门、限速、急停、动作队列 | components/stick_hid |
 | E 应用层 | Lua 5.4、沙盒与超时、应用管理器、绑定（含 ui.root） | components/stick_lua |
 | F 主机工具 | 命令行、MCP、假设备、HID 回环、构建归档、崩溃解码 | host/ |
-| G 集成 | 内核主程序、健康检查与确认、进恢复规则 | kernel/ |
+| G 集成 | 内核主程序、健康检查与确认、进恢复规则 | firmware/kernel/ |
 | H 状态与系统界面 | 状态总线、状态表、状态栏、系统页、提示条、安全层、字体子集 | components/stick_status、stick_ui |
 
 ## 10. 里程碑

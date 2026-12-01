@@ -27,8 +27,8 @@ export default function Guide() {
       <p class="faint" style="font-size:12px">单击要等松开后 0.3 秒才算（看有没有第二下）。宏要靠宏播放器运行：「设置」里可以设成开机自动启动。</p><//>
 
     <${Sec} icon="play" title="宏">
-      <ul><li>「宏」页列出设备与 TF 卡上的宏；<b>设为当前</b>的那个由 BOOT 运行。当前宏必须在设备上，拔了卡照样能用。</li>
-        <li>宏是一份 JSON（按键、打字、等待、鼠标、重复），可以在网页导入导出，也可以让 Agent 写好传上来。积木编辑器在做。</li>
+      <ul><li>「宏」页列出设备与 TF 卡上的宏；<b>设为当前</b>的那个由 BOOT 运行。网页里只有设备上的宏能设为当前，拔了卡照样能用。</li>
+        <li>宏是一份 JSON（按键、打字、等待、鼠标、重复），可以在「宏」页用积木编辑器新建和修改，也可以导入导出，或让 Agent 写好传上来。</li>
         <li><b>只能打英文和符号</b>：键盘设备打不了中文（中文要经输入法）。</li>
         <li>运行时设备屏幕右边显示宏名、第几步和进度。</li></ul><//>
 
@@ -47,7 +47,7 @@ export default function Guide() {
 
     <${Sec} icon="set" title="出问题时">
       <ul><li>网页打不开：看设备屏幕上的 IP 是否变了；没有 IP 就是没联网，按住 BOOT 5 秒重新配网。</li>
-        <li>设备反复重启：开机 2 秒内按 BOOT 进恢复固件，再用 <code>stick deploy</code> 重新装内核。</li>
+        <li>设备反复重启：开机 2 秒内按 BOOT 进恢复固件，再重新装内核：在官网安装的设备到 keyling.dev/install 选「只更新固件」，自己编译固件的用 <code>stick deploy</code>。</li>
         <li>网页显示「网页工具未安装」：用 <code>stick www push</code> 装上。</li></ul><//>
   </div>`;
 }

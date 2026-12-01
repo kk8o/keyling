@@ -168,7 +168,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 ### /v1/ota
 
 - `slot=kernel`（默认）：写另一个内核槽（运行内核时是非运行槽；运行恢复固件时选不是当前有效内核的那个槽，没有有效内核就写 kernel_a）。镜像的 `project_name` 必须是 `stick_kernel`。
-- `slot=rescue`：只内核能用，直接写 factory 分区后 `esp_image_verify`；`reboot` 默认 0；`project_name` 必须是 `stick_rescue`。
+- `slot=rescue`：只内核能用。镜像先写进另一个内核槽，校验与验签通过后拷进 factory 分区，再擦掉中转槽的首扇区（第 1 节规则 9；那个槽里的回退内核因此被清掉）；`reboot` 默认 0；`project_name` 必须是 `stick_rescue`。
 - 其它 slot 值或在恢复固件里写 rescue：400 `bad_slot`。`/v1/boot` 目标没有可用固件：409 `no_image`。`/v1/ota/rollback` 成功回 `{"ok":true,"target":"kernel_b"}`。
 - 头一块收到就核 `project_name`，不对 400 `wrong_project`。正在写 409 `busy`。体太大 413 `too_large`。验签或校验失败 400 `bad_image`。
 - 成功：`{"ok":true,"slot":"kernel_b","version":"0.1.0","build":"…","reboot":true}`，`reboot=1`（默认）时回复后重启。
@@ -226,7 +226,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 ### 定位与闸门
 
-固件只做准时执行与可靠性底线。进固件的标准，满足一条即可：物理上只能在设备做（HID 报告、BOOT、屏幕）；主机做不准（毫秒级出帧）；主机崩溃或断网时也必须成立（停下、松开）；必须是设备自己的记录。其余（拟人、重试、定位、感知、技能、续期的判断）在上层（`C:\Projects\esp-stick-sdk`）。使用场景是家用本地 Wi-Fi，暂不考虑主机被攻破（2026-11-30 定）。
+固件只做准时执行与可靠性底线。进固件的标准，满足一条即可：物理上只能在设备做（HID 报告、BOOT、屏幕）；主机做不准（毫秒级出帧）；主机崩溃或断网时也必须成立（停下、松开）；必须是设备自己的记录。其余（拟人、重试、定位、感知、技能、续期的判断）在上层（软件层，本仓库 `sdk/`，代号 esp-stick-sdk）。使用场景是家用本地 Wi-Fi，暂不考虑主机被攻破（2026-11-30 定）。
 
 - 网络来源：解锁是租约。`POST /v1/hid/arm` 开始或续期 1–600 秒（默认 60，剩余改为新值），期间状态 `HID_ARMED`；没解锁 403 `hid_locked`。租约到期：清掉队列里网络来源的项、松开全部（同 RELEASE_ALL）、上锁，`stopped` 记 `{"why":"lease"}`，发 `HID_STOPPED`（detail `lease`）；应用来源不受影响。主机跑长序列时自己续期（`ops.hid_play` 会续），主机崩溃、断网、进程被杀，最多一个租约周期后设备停下并松手。
 - 应用来源（Lua `hid.*`）：清单 `perms` 里有 `"hid"` 的应用启动时开、停止时关，不需要 arm。关闭时（应用停止、出错、被替换）清掉队列里应用来源的项并松开全部。
@@ -570,5 +570,5 @@ ui.image(parent, {src="sd:logo.bin"})   -- 从应用卡目录读图，规则同�
 - 新增命令：`hid`（状态）、`hid-arm`、`hid-send`（动作 JSON）、`hid-check`（Raw Input 回环核对）、`usb hid|serial`、`apps`、`push <目录>`（传清单与文件 → 启动 → 带回启动结果、最近日志、截屏路径）、`start`、`stop`、`auto`、`rm-app`、`msg`、`events [-f]`、`try <file.lua | -e 代码>`（作为 `_try` 应用推上去跑 N 秒，带回事件、日志、截屏）、`eval`、`ui`、`fs ls|get|put|rm`、`sd ls|get|put|rm`（TF 卡；按块传、显示进度，`get` 中断后再跑会续传，`put` 本地是目录时整棵树传上去）、`fonts push`、`tz [IANA 名] [--show]`（默认设成本机时区；POSIX 串取自 tzdata 的 TZif 文件尾，带夏令时规则）、`preview <图> [--seconds N]` / `preview --stop` / `preview`（整屏样张预览：图必须正好 320×172，Pillow 转成 RGB565，不缩放；MCP `stick_preview`）。
 - MCP 工具与命令一一对应（`stick_` 前缀，如 `stick_deploy`、`stick_snap`），`stick_snap` 直接回图片内容。只读工具标 `readOnlyHint`。
 - 时间线下发：`ops.hid_play(c, recs)` 按 `queue_max` 与队列剩余空间分批、续传；`stick hid-play <文件>` / `stick_hid_play` 下发二进制时间线文件。记录格式与键码表在 `host/stick/hidtl.py`。
-- 分层（2026-11-30）：esp-stick 只做硬件层（准时执行，优化效率与速度）。拟人模型（按键时长、字符间隔、打错、鼠标轨迹、像素定位）是软件层，在独立仓库 `C:\Projects\esp-stick-sdk`，它引用本仓库的 `host` 包；本仓库不依赖它。
+- 分层（2026-11-30）：esp-stick 只做硬件层（准时执行，优化效率与速度）。拟人模型（按键时长、字符间隔、打错、鼠标轨迹、像素定位）是软件层，在本仓库的 `sdk/`（代号 esp-stick-sdk，12-01 前是独立仓库），它引用 `host` 包；硬件层不依赖它。
 - 假设备实现第 8、9 节全部接口：HID 记录收到的动作与时间线记录；`eval` 只认 `return <JSON 字面量>`；应用启动看清单与入口文件在不在。

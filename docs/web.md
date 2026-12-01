@@ -9,8 +9,8 @@
 | 固件内置 | 内核与恢复固件都编进去（stick_net） | 配网页 `/`（配网期间）；`/fs/www` 不在时的兜底页 | ≤ 8 KB |
 | 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt` | 首屏 ≤ 30 KB，全部 ≤ 150 KB |
 
-- 恢复固件分区只剩约 4%，固件内置层只放必须离开存储区也能用的东西。
-- 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。
+- 恢复固件分区余量很小（镜像按 64 KB 补齐，实际余量是末尾补齐段，12-01 约 23 KB，算法见 CLAUDE.md），固件内置层只放必须离开存储区也能用的东西。
+- 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。主机工具安装包随网页工具一起构建、一起推送（第 3 节），所以它的版本跟的是网页工具，不是固件。
 
 ## 2. 复用
 
@@ -46,14 +46,14 @@
 - 配网期间 `/` 仍是配网页（固件内置，恢复固件也有）。恢复固件没有静态托管与 `www` 字段。
 - `manifest.json`：`{"version":"1.0.0+<8 位>","api":1,"built":"..","files":{"index.html":{"sha256":"..","size":n,"gz":n}}}`，由 `node web/tools/build.mjs` 生成。`/v1/info` 加 `"www":{"version":"..","api":1}|null`。
 - 上传：`stick www push`（第 10 节）用 `PUT /v1/fs` 逐个写 `/www/...`，最后写 `manifest.json`，删掉清单里没有的旧文件。
-- **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 里的 `{{wheel}}` 换成它。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装，版本与固件配套。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
+- **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 里的 `{{wheel}}` 换成它。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装；安装包是 `stick www build` 那一刻的主机工具，随 `stick www push` 更新，不随固件更新。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
 - **HEAD**：静态文件回同样的头、不带体；接口与 404 等 JSON 回复对 HEAD 一律不带体。原来 HEAD 也带 JSON 体，留在连接里，uv 先 HEAD 再 GET 时报 `invalid HTTP version parsed`（12-01 实测）。
 - httpd 对这类请求会打「URI not found」警告，已把 `httpd_uri` 日志调到 ERROR（副作用：405 也不再打日志，回复照旧）。
 - `curl` 不加 `--compressed` 拿到的是 gzip 原文；以后要放 `.whl` 安装包时不压缩存（pip 不解 gzip），兜底规则已支持。
 
 ## 6. 按 BOOT 配对（只在内核）
 
-浏览器与新电脑上的 Agent 没有 USB 串口，经 Wi-Fi 配对，人按一下 BOOT 确认（家用局域网，不考虑窃听）。实现：`components/stick_net/net_pair.c`；恢复固件只剩约 2.4 KB 空间，没放进去（回 404，要配对先回内核或走 USB 串口）。
+浏览器与新电脑上的 Agent 没有 USB 串口，经 Wi-Fi 配对，人按一下 BOOT 确认（家用局域网，不考虑窃听）。实现：`components/stick_net/net_pair.c`；恢复固件余量小（当时只剩约 2.4 KB，12-01 压过体积后约 23 KB），没放进去（回 404，要配对先回内核或走 USB 串口）。
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|
@@ -103,6 +103,7 @@
 - 宏文件：`/fs/data/macro/<宏名>.json`（设备，Lua `fs.*`；`/v1/fs` 路径 `/data/macro/..`）、`/sd/stick/data/macro/<宏名>.json`（TF 卡，Lua `sd.*`；`/v1/sd` 路径 `/stick/data/macro/..`）；文件名就是宏名。列宏时只认 `.json` 结尾的，一律忽略 `_` 与 `.` 开头的文件和 `kv.json`（播放器的键值表）。
 - 当前宏：每次换当前宏同步写 `/fs/data/macro/_current.json`（`/v1/fs` 路径 `/data/macro/_current.json`），内容 `{"where":"fs"|"sd","name":".."}`，给主机与网页读；`kv` 的 `cur` 存一份备份。Lua `fs.*` 只拒绝 `.` 开头的名字，`_` 开头写得进；万一写失败播放器只记一条警告。主机 `stick macro ls` 先读 `_current.json`，读不到或坏了再读 `/data/macro/kv.json` 的 `cur`（播放器自己启动时读 kv 的 `cur`）。
 - 当前宏在卡上时，选它那一刻把原文存进 `kv`（键 `sd_cache`）；卡被拔或读卡出错时用这份副本，BOOT 照样能跑（卡上的文件被删了不用副本）。
+- 谁能把卡上的宏设为当前：播放器、命令行（`stick macro select --sd`）与 MCP 都可以；**网页不行**，「宏」页只让设备上的宏设为当前，当前宏的「移到 TF 卡」「删除」也灰着并写原因（站长 12-01 定：网页上当前宏留在设备上，拔卡照样能用）。
 - 启动：读 `kv` 的 `cur`；没有就按列表（设备在前、卡在后，各自按名字的 UTF-8 字节序）选第一个。
 - BOOT：单击 = 运行（`once` 跑一遍、`loop` 开）；运行中单击 = 停止并复位（下次从第 1 步开始）；双击 = 换下一个宏（运行中先停；屏幕显示名字与「第 i/n 个」，读不了的宏也显示出来、再双击跳过）；长按留给以后。急停的那一按（回调 `stop` 为真，这一按的 down / up / click 都带）只停止并复位，别的不做；之后人再按一下（内核先恢复应用来源）才算单击。
 - HID 网络来源被主机解锁期间按 BOOT 都是急停，播放器收不到可用的单击；先 `stick hid-disarm`。
