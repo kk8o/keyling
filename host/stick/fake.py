@@ -511,7 +511,7 @@ class FakeDevice:
             batch = {"seq": b["seq"], "tag": b["tag"], "started_ms": int((b["t0"] - self.boot_t) * 1000),
                      "done": b["count"] - self._left(b), "count": b["count"]}
         return {"usb": self.usb_mode, "mounted": self.hid_mounted, "armed": self.armed, "armed_left_s": left,
-                "app_allowed": self.app_allowed, "active": queue > 0, "queue": queue, "queue_max": self.queue_max,
+                "app_allowed": self.app_allowed, "app_paused": False, "active": queue > 0, "queue": queue, "queue_max": self.queue_max,
                 "sent": self.hid_sent, "last_seq": self.hid_seq, "done_seq": self.hid_done,
                 "leds": {"num": False, "caps": False, "scroll": False}, "stopped": self.hid_stopped,
                 "held": {"keys": list(self.held_keys), "buttons": self.held_buttons, "consumer": self.held_consumer},
@@ -1662,7 +1662,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route == ("POST", "/v1/hid/arm"):
             s = js.get("seconds", 60)
             if not _int(s) or not 1 <= s <= 600:
-                return self._err(400, "bad_args", "seconds 要在 1–600")
+                return self._err(400, "bad_seconds", "seconds 要写 1–600 的整数")
             dev.armed_until = time.time() + s   # 开始或续期：剩余时间改为新值
             dev.event("HID_ARMED", s)
             return self._ok(armed_left_s=s)
@@ -1705,9 +1705,9 @@ class _Handler(BaseHTTPRequestHandler):
         if route == ("POST", "/v1/usb"):
             m = js.get("mode")
             if m not in ("hid", "serial"):
-                return self._err(400, "bad_args", "mode 只认 hid / serial")
+                return self._err(400, "bad_mode", "mode 只能是 hid 或 serial")
             dev.usb_nvs = m
-            self._ok(mode=m, reboot=True)
+            self._ok(usb=m)
             dev.event("REBOOTING")
             dev._reboot(lambda: None)
             return

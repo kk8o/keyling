@@ -240,6 +240,12 @@ ACTION_KINDS = ("tap", "down", "up", "text", "move", "click", "press", "release"
 TEXT_MAX = 256
 MOVE_MAX = 2000
 WHEEL_MAX = 127
+# 下面几个是设备 /v1/hid 的限值（components/stick_hid：HID_JSON_MAX、HID_WAIT_MAX、HID_TAG_MAX），
+# from_actions 本身不查（wait 超过 DT_MAX 拆多条）；web/spec/openapi.json 由 stick.apispec 从这里生成
+ACTIONS_MAX = 512          # 一次 POST /v1/hid 最多几个动作
+WAIT_MAX = 5000            # JSON 动作 wait 的上限（毫秒）
+TAG_MAX = 32               # 批次标签最长字节数
+TAG_PATTERN = r"^[A-Za-z0-9_.:-]{1,32}$"
 
 
 def _as_int(v) -> Optional[int]:

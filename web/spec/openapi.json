@@ -1,0 +1,4993 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Keyling 设备接口",
+    "version": "1",
+    "description": "键灵 Keyling 设备的 HTTP 接口（硬件层）。设备网页的「接口」页、官网接口参考与 docs/interfaces.md 的接口表都由这份定义生成：改接口先改这里，再重新生成。\n\n- 回复：成功 `{\"ok\":true,...}`；失败是 HTTP 状态码加 `{\"ok\":false,\"error\":\"<代码>\",\"message\":\"<说明>\"}`。程序以 `error` 为准，`message` 只给人看（中文，不随界面语言变）。各接口自己的错误码在 `x-errors`，所有接口都可能遇到的在 `components.x-errors`。\n- 鉴权：默认要 HMAC 签名（`stickHmac`，规则见那里）；写了 `security: []` 的接口开放。\n- `x-only`：`kernel` 只在内核（恢复固件回 404 `not_found`）；`prov` 只在配网期间。\n- `x-risk`：`keys` 会往电脑按键、动鼠标；`reboot` 会重启；`offline` 可能让设备离线；`data` 会改删数据。\n- `x-resp`：回复不是 JSON 时写 `text`、`binary` 或 `rgb565`（屏幕像素）。\n- 名字表（键名、修饰名、鼠标键、多媒体名）不分大小写（`x-case-insensitive`），枚举里是规范写法。键名分两层：设备认全表 `KeyName`，主机工具与 SDK 默认只认标准 87 键 `KeyName87`，扩展键 `KeyNameExtended`（F13–F24、NUMLOCK）只给自检与演练。\n- 按 UTF-8 字节限长的字段写 `x-max-bytes`（一个汉字 3 字节；`maxLength` 按字符数，只是必要条件）。\n- 二进制请求体的示例：`value` 是十六进制（时间线每条记录 12 位，空格隔开），`x-records` 是逐条的含义。\n- 双语：中文写在标准键 `summary` / `description` / `title`（标签是 `name`），英文写在同一对象 `x-en` 里的同名键。",
+    "x-en": {
+      "title": "Keyling device API",
+      "description": "HTTP API of the Keyling device (hardware layer). The API page of the device web app, the API reference on the website and the endpoint tables in docs/interfaces.md are all generated from this definition: change an endpoint here first, then regenerate.\n\n- Replies: success is `{\"ok\":true,...}`; failure is an HTTP status plus `{\"ok\":false,\"error\":\"<code>\",\"message\":\"<text>\"}`. Programs go by `error`; `message` is for people (Chinese, independent of the UI language). Endpoint-specific error codes are in `x-errors`; codes any endpoint can return are in `components.x-errors`.\n- Auth: HMAC signing by default (`stickHmac`, see its rules); endpoints with `security: []` are open.\n- `x-only`: `kernel` means kernel only (the rescue firmware returns 404 `not_found`); `prov` means only during Wi-Fi setup.\n- `x-risk`: `keys` presses keys and moves the mouse on the computer; `reboot` restarts; `offline` may take the device offline; `data` changes or deletes data.\n- `x-resp`: replies that are not JSON are marked `text`, `binary` or `rgb565` (screen pixels).\n- Name tables (key, modifier, mouse button and media names) are case-insensitive (`x-case-insensitive`); enums list the canonical spelling. Key names come in two layers: the device accepts the full table `KeyName`; host tools and the SDK accept only the standard 87-key set `KeyName87` by default; extended keys `KeyNameExtended` (F13–F24, NUMLOCK) are for self-tests and drills only.\n- Fields limited in UTF-8 bytes carry `x-max-bytes` (a Chinese character is 3 bytes; `maxLength` counts characters and is only a necessary condition).\n- Examples of binary request bodies: `value` is hex (12 digits per timeline record, separated by spaces) and `x-records` spells out each record.\n- Languages: Chinese goes in the standard keys `summary` / `description` / `title` (`name` for tags); English goes in the same-named keys of `x-en` on the same object."
+    },
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://{device}",
+      "description": "设备地址",
+      "x-en": {
+        "description": "Device address"
+      },
+      "variables": {
+        "device": {
+          "default": "192.168.1.20",
+          "description": "设备的 IP（设备屏幕或 stick ls 可见）",
+          "x-en": {
+            "description": "Device IP (shown on the device screen or by stick ls)"
+          }
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "stickHmac": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "设备",
+      "x-id": "device",
+      "x-en": {
+        "name": "Device"
+      }
+    },
+    {
+      "name": "Wi-Fi",
+      "x-id": "wifi",
+      "x-en": {
+        "name": "Wi-Fi"
+      }
+    },
+    {
+      "name": "配对",
+      "x-id": "pair",
+      "x-en": {
+        "name": "Pairing"
+      }
+    },
+    {
+      "name": "HID 键盘鼠标",
+      "x-id": "hid",
+      "description": "经 Wi-Fi 往插着的电脑发键盘、鼠标、多媒体键：先解锁（租约），再发动作或时间线；BOOT 键与 disarm 随时急停。另有 TF 卡上的时间线、监视页与 USB 模式",
+      "x-en": {
+        "name": "HID keyboard and mouse",
+        "description": "Send keyboard, mouse and media input to the connected computer over Wi-Fi: arm first (a lease), then send actions or a timeline; the BOOT button and disarm stop it at any time. Also timelines on the microSD card, the monitor screen and the USB mode"
+      }
+    },
+    {
+      "name": "应用与宏",
+      "x-id": "apps",
+      "x-en": {
+        "name": "Apps and macros"
+      }
+    },
+    {
+      "name": "存储区文件",
+      "x-id": "fs",
+      "x-en": {
+        "name": "Storage files"
+      }
+    },
+    {
+      "name": "TF 卡",
+      "x-id": "sd",
+      "x-en": {
+        "name": "microSD card"
+      }
+    },
+    {
+      "name": "屏幕",
+      "x-id": "screen",
+      "x-en": {
+        "name": "Screen"
+      }
+    },
+    {
+      "name": "更新与引导",
+      "x-id": "ota",
+      "x-en": {
+        "name": "Updates and boot"
+      }
+    },
+    {
+      "name": "调试与演练",
+      "x-id": "debug",
+      "x-en": {
+        "name": "Debug and drills"
+      }
+    }
+  ],
+  "paths": {
+    "/v1/info": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_info",
+        "summary": "设备信息：编号、固件、内存、Wi-Fi、OTA 槽、TF 卡、网页版本",
+        "x-en": {
+          "summary": "Device info: ID, firmware, memory, Wi-Fi, OTA slots, microSD card, web app version"
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/nonce": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_nonce",
+        "summary": "取一次性 nonce（签名用，60 秒有效；鉴权过的回复头 X-Stick-Nonce 也会附送）",
+        "x-en": {
+          "summary": "Get a one-time nonce for signing (valid 60 s; authenticated replies also carry X-Stick-Nonce)"
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_status",
+        "summary": "状态总线快照：当前有哪些状态、事件",
+        "x-en": {
+          "summary": "Status bus snapshot: current states and events"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/logs": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_logs",
+        "summary": "日志环",
+        "x-en": {
+          "summary": "Log ring"
+        },
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "只要这个序号之后的（上次的 next）",
+            "x-en": {
+              "description": "Only entries after this sequence number (the last next)"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "required": false,
+            "description": "最多几行",
+            "x-en": {
+              "description": "Max lines"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/identify": {
+      "post": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "post_v1_identify",
+        "summary": "找设备：屏幕与灯珠提示 5 秒",
+        "x-en": {
+          "summary": "Identify: screen and LED signal for 5 s"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/reboot": {
+      "post": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "post_v1_reboot",
+        "summary": "回复后 0.5 秒重启",
+        "x-en": {
+          "summary": "Restart 0.5 s after replying"
+        },
+        "x-risk": "reboot",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/lang": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_lang",
+        "summary": "屏幕（系统界面）的语言：zh / en，chosen 表示有人选过",
+        "x-en": {
+          "summary": "Screen (system UI) language: zh / en; chosen means someone picked it"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "post_v1_lang",
+        "summary": "设屏幕语言，存下并立即生效",
+        "x-en": {
+          "summary": "Set the screen language; saved and applied immediately"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "lang": "en"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/time": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_time",
+        "summary": "时间与时区（POSIX TZ + IANA 名）",
+        "x-en": {
+          "summary": "Time and time zone (POSIX TZ + IANA name)"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "post_v1_time",
+        "summary": "设时区，立即生效",
+        "x-en": {
+          "summary": "Set the time zone; applied immediately"
+        },
+        "x-only": "kernel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "tz": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+                    "zone": "Australia/Sydney"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/button": {
+      "get": {
+        "tags": [
+          "设备"
+        ],
+        "operationId": "get_v1_button",
+        "summary": "BOOT 键事件环（单击 / 双击 / 长按 / 按住，stop 标记急停）",
+        "x-en": {
+          "summary": "BOOT button event ring (click / double-click / long press / hold; stop marks emergency stop)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "只要这个序号之后的",
+            "x-en": {
+              "description": "Only entries after this sequence number"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/wifi": {
+      "get": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "get_v1_wifi",
+        "summary": "记住的网络（最多 3 个，最近连上的在前，不含密码）与正连着的",
+        "x-en": {
+          "summary": "Saved networks (up to 3, most recent first, no passwords) and the current one"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_v1_wifi",
+        "summary": "设为候选、约 1.5 秒后断开当前网络去连它；连上才记住，连不上回到记住的网络",
+        "x-en": {
+          "summary": "Set as candidate and switch to it in about 1.5 s; saved only once joined, otherwise returns to a saved network"
+        },
+        "x-risk": "offline",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "ssid": "家里",
+                    "pass": "密码 8–64 位"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/wifi/forget": {
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_v1_wifi_forget",
+        "summary": "忘记一个网络；不带 ssid = 全部清掉并进配网（设备离线，要人用手机重新配网）",
+        "x-en": {
+          "summary": "Forget a network; without ssid, clear all and enter Wi-Fi setup (device goes offline until set up from a phone)"
+        },
+        "x-risk": "offline",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "ssid": "旧网络"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/status": {
+      "get": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "get_prov_status",
+        "summary": "配网页轮询：候选网络的结果（只在配网期间）",
+        "x-en": {
+          "summary": "Setup page polling: candidate network result (Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/scan": {
+      "get": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "get_prov_scan",
+        "summary": "附近网络（只在配网期间）",
+        "x-en": {
+          "summary": "Nearby networks (Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/wifi": {
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_prov_wifi",
+        "summary": "配网页提交（表单 ssid、pass；只在配网期间）",
+        "x-en": {
+          "summary": "Setup page submit (form ssid, pass; Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/forget": {
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_prov_forget",
+        "summary": "配网页忘记一个网络（表单 ssid；只在配网期间）",
+        "x-en": {
+          "summary": "Setup page forgets a network (form ssid; Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/lang": {
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_prov_lang",
+        "summary": "配网页设屏幕语言（表单 lang=zh|en；只在配网期间）",
+        "x-en": {
+          "summary": "Setup page sets the screen language (form lang=zh|en; Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prov/leave": {
+      "post": {
+        "tags": [
+          "Wi-Fi"
+        ],
+        "operationId": "post_prov_leave",
+        "summary": "退出配网：放弃候选，关热点、回记住的网络（只在配网期间）",
+        "x-en": {
+          "summary": "Leave setup: drop the candidate, close the hotspot, return to a saved network (Wi-Fi setup only)"
+        },
+        "x-only": "prov",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/pair": {
+      "post": {
+        "tags": [
+          "配对"
+        ],
+        "operationId": "post_v1_pair",
+        "summary": "申请配对：屏幕弹 4 位数字，人单击 BOOT 允许（30 秒）",
+        "x-en": {
+          "summary": "Request pairing: the screen shows a 4-digit code; click BOOT to allow (30 s)"
+        },
+        "x-only": "kernel",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "name": "Claude Code"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "配对"
+        ],
+        "operationId": "get_v1_pair",
+        "summary": "查配对结果；允许后第一次查询带密钥",
+        "x-en": {
+          "summary": "Pairing result; the first query after approval includes the key"
+        },
+        "x-only": "kernel",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "POST 回的 id",
+            "x-en": {
+              "description": "id returned by POST"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/hid": {
+      "get": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "get_v1_hid",
+        "summary": "HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）",
+        "description": "随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq",
+        "x-en": {
+          "summary": "HID state: lease left, queue, held keys, LEDs (Num / Caps / Scroll)",
+          "description": "Read-only; changes nothing. To wait for a batch, sleep until its planned end, then check that done_seq is at least the batch's seq"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "HID 状态",
+            "x-en": {
+              "description": "HID state"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidState"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      },
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid",
+        "summary": "发键盘鼠标动作（按键会打进电脑前台窗口）",
+        "description": "一批动作排进队列后立即回复，不等执行完。帧与帧之间至少 8 毫秒：tap、click、media 各两帧（按下、松开），text 每个字符两帧。整批先全部校验，有一个不对就 400 bad_action、一个都不发。要先 POST /v1/hid/arm 解锁。这个写法已冻结，不再加动作：新功能只加在时间线（POST /v1/hid/timeline），主机工具用 stick.hidtl.from_actions 把动作转成时间线",
+        "x-en": {
+          "summary": "Send keyboard and mouse actions (keys go to the foreground window)",
+          "description": "Queues a batch of actions and replies at once, without waiting for execution. Frames are at least 8 ms apart: tap, click and media take two frames each (press, release), text two per character. The whole batch is checked first; if one action is invalid the reply is 400 bad_action and nothing is sent. Arm first with POST /v1/hid/arm. This format is frozen and gets no new actions: new features go into timelines (POST /v1/hid/timeline), and host tools convert actions with stick.hidtl.from_actions"
+        },
+        "x-only": "kernel",
+        "x-risk": "keys",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HidActionsRequest"
+              },
+              "examples": {
+                "combo_alt_a": {
+                  "summary": "组合键 Alt+A",
+                  "description": "组合键是 tap 加 mods，不是 {\"key\":\"alt+a\"}",
+                  "x-en": {
+                    "summary": "Shortcut Alt+A",
+                    "description": "A shortcut is tap plus mods, not {\"key\":\"alt+a\"}"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "tap": "A",
+                        "mods": [
+                          "alt"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "copy_paste": {
+                  "summary": "复制再粘贴",
+                  "x-en": {
+                    "summary": "Copy, then paste"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "tap": "C",
+                        "mods": [
+                          "ctrl"
+                        ]
+                      },
+                      {
+                        "tap": "V",
+                        "mods": [
+                          "ctrl"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "type_text": {
+                  "summary": "打字",
+                  "description": "\\n 是回车；只收 ASCII",
+                  "x-en": {
+                    "summary": "Type text",
+                    "description": "\\n is Enter; ASCII only"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "text": "Hello, Keyling!\n"
+                      }
+                    ]
+                  }
+                },
+                "hold_release": {
+                  "summary": "按住再松开",
+                  "description": "按住左 Shift，右移三次选中三个字符，再松开",
+                  "x-en": {
+                    "summary": "Hold and release",
+                    "description": "Hold left Shift, press Right three times to select three characters, then release"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "down": "LSHIFT"
+                      },
+                      {
+                        "tap": "RIGHT"
+                      },
+                      {
+                        "tap": "RIGHT"
+                      },
+                      {
+                        "tap": "RIGHT"
+                      },
+                      {
+                        "up": "LSHIFT"
+                      }
+                    ]
+                  }
+                },
+                "release_all": {
+                  "summary": "松开全部键",
+                  "x-en": {
+                    "summary": "Release all keys"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "up": "all"
+                      }
+                    ]
+                  }
+                },
+                "mouse_move_click": {
+                  "summary": "鼠标移动加点击",
+                  "description": "向右 120、向上 40，再单击左键",
+                  "x-en": {
+                    "summary": "Move the mouse and click",
+                    "description": "Right 120, up 40, then a left click"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "move": [
+                          120,
+                          -40
+                        ]
+                      },
+                      {
+                        "click": "left"
+                      }
+                    ]
+                  }
+                },
+                "drag": {
+                  "summary": "拖动",
+                  "description": "按住左键、向右移 200 再松开",
+                  "x-en": {
+                    "summary": "Drag",
+                    "description": "Hold the left button, move right 200, then release"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "press": "left"
+                      },
+                      {
+                        "move": [
+                          200,
+                          0
+                        ]
+                      },
+                      {
+                        "release": "left"
+                      }
+                    ]
+                  }
+                },
+                "scroll": {
+                  "summary": "滚轮",
+                  "description": "向下滚 3 格，再向右滚 2 格",
+                  "x-en": {
+                    "summary": "Scroll",
+                    "description": "Scroll down 3 steps, then right 2 steps"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "wheel": -3
+                      },
+                      {
+                        "hwheel": 2
+                      }
+                    ]
+                  }
+                },
+                "media": {
+                  "summary": "多媒体键",
+                  "description": "音量加两下",
+                  "x-en": {
+                    "summary": "Media keys",
+                    "description": "Volume up twice"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "media": "volume_up"
+                      },
+                      {
+                        "media": "volume_up"
+                      }
+                    ]
+                  }
+                },
+                "pause": {
+                  "summary": "停顿",
+                  "description": "Win+R 打开「运行」，等 0.5 秒对话框出来，再输入 notepad 回车；tag 用于对照",
+                  "x-en": {
+                    "summary": "Pause",
+                    "description": "Win+R opens Run, wait 0.5 s for the dialog, then type notepad and Enter; tag is for matching"
+                  },
+                  "value": {
+                    "actions": [
+                      {
+                        "tap": "R",
+                        "mods": [
+                          "gui"
+                        ]
+                      },
+                      {
+                        "wait": 500
+                      },
+                      {
+                        "text": "notepad\n"
+                      }
+                    ],
+                    "tag": "open-notepad"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已入队",
+            "x-en": {
+              "description": "Queued"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidQueued"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_action": {
+            "status": 400,
+            "description": "请求体不是 {\"actions\":[...]}、actions 为空，或某个动作写错（message 写第几个、哪里不对）。每个动作只写一种写法：组合键写 {\"tap\":\"A\",\"mods\":[\"alt\"]}，不是 {\"key\":\"alt+a\"}。整批没有入队，改好重发",
+            "x-en": {
+              "description": "The body is not {\"actions\":[...]}, actions is empty, or an action is wrong (message names which one and why). Each action takes exactly one form: write a shortcut as {\"tap\":\"A\",\"mods\":[\"alt\"]}, not {\"key\":\"alt+a\"}. Nothing was queued; fix it and resend"
+            },
+            "example": "combo_alt_a"
+          },
+          "bad_args": {
+            "status": 400,
+            "description": "带了 wait（已取消：等执行完查 GET /v1/hid 的 done_seq），或 tag 不是 1–32 个 A-Z a-z 0-9 _ . : -",
+            "x-en": {
+              "description": "wait was given (removed: check done_seq in GET /v1/hid to wait for completion), or tag is not 1–32 of A-Z a-z 0-9 _ . : -"
+            }
+          },
+          "hid_locked": {
+            "status": 403,
+            "description": "没解锁或租约已到期：先 POST /v1/hid/arm",
+            "x-en": {
+              "description": "Not armed, or the lease expired: POST /v1/hid/arm first"
+            }
+          },
+          "not_mounted": {
+            "status": 503,
+            "description": "电脑没枚举这个设备（没插、电脑睡眠，或 USB 模式是 serial）。插好，或 POST /v1/usb 改回 hid",
+            "x-en": {
+              "description": "The computer has not enumerated the device (unplugged, asleep, or USB mode is serial). Plug it in, or switch back with POST /v1/usb hid"
+            }
+          },
+          "queue_full": {
+            "status": 429,
+            "description": "一次超过 512 个动作，或队列剩余放不下这批（容量 4096 项，text 按字符计）。分批发，或等 done_seq 跟上；长序列改用时间线",
+            "x-en": {
+              "description": "More than 512 actions at once, or the queue cannot fit the batch (4096 items, text counts per character). Send in batches or wait for done_seq to catch up; use a timeline for long sequences"
+            }
+          }
+        }
+      }
+    },
+    "/v1/hid/arm": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_arm",
+        "summary": "解锁 HID 输出（租约；到期自动上锁、松开所有键），再调就是续期",
+        "description": "网络来源（主机、网页、Agent）的输出要先解锁。租约 seconds 秒（1–600，省略 60）；再调就是续期，剩余时间改为新值。到期自动上锁：清掉网络来源排着的项、松开所有键，GET /v1/hid 的 stopped 记 lease。长序列由主机自己按时续期；主机崩溃或断网，最多一个租约后设备停下并松手",
+        "x-en": {
+          "summary": "Arm HID output (lease; disarms and releases all keys on expiry). Call again to renew",
+          "description": "Output from the network source (host, web app, agent) must be armed first. The lease lasts seconds (1–600, default 60); calling again renews it and replaces the time left. On expiry the device disarms: it drops queued network-source items, releases all keys, and GET /v1/hid reports stopped.why = lease. Hosts running long sequences renew the lease themselves; if the host crashes or loses the network, the device stops and releases within one lease"
+        },
+        "x-only": "kernel",
+        "x-risk": "keys",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HidArmRequest"
+              },
+              "examples": {
+                "arm_60": {
+                  "summary": "解锁 60 秒",
+                  "x-en": {
+                    "summary": "Arm for 60 s"
+                  },
+                  "value": {
+                    "seconds": 60
+                  }
+                },
+                "renew_300": {
+                  "summary": "续期到 300 秒",
+                  "description": "解锁中再调就是续期：剩余时间改为 300 秒",
+                  "x-en": {
+                    "summary": "Renew to 300 s",
+                    "description": "Calling while armed renews: the time left becomes 300 s"
+                  },
+                  "value": {
+                    "seconds": 300
+                  }
+                },
+                "omit_seconds": {
+                  "summary": "省略 seconds（60 秒）",
+                  "x-en": {
+                    "summary": "Omit seconds (60 s)"
+                  },
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已解锁",
+            "x-en": {
+              "description": "Armed"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidArmReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_seconds": {
+            "status": 400,
+            "description": "seconds 不是 1–600 的整数，或请求体不是 JSON 对象。改成 {\"seconds\":60}",
+            "x-en": {
+              "description": "seconds is not an integer in 1–600, or the body is not a JSON object. Use {\"seconds\":60}"
+            },
+            "example": "arm_60"
+          }
+        }
+      }
+    },
+    "/v1/hid/disarm": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_disarm",
+        "summary": "急停并上锁",
+        "description": "急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人按一下 BOOT 或重启应用恢复）。stopped 记 host。立即生效（不等队列，实测约 20 毫秒）。空闲时调用是正常收尾，屏幕不弹停止面板",
+        "x-en": {
+          "summary": "Emergency stop and disarm",
+          "description": "Emergency stop: clears the queue (network and app sources), releases all keys and mouse buttons, disarms, and pauses the app source (a press of BOOT or restarting the app resumes it). stopped.why = host. Takes effect at once without waiting for the queue (about 20 ms measured). Calling it while idle is a normal wrap-up; the screen shows no stop panel"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "已停下并上锁",
+            "x-en": {
+              "description": "Stopped and disarmed"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      }
+    },
+    "/v1/hid/timeline": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_timeline",
+        "summary": "时间线（6 字节记录，按理想时刻准时执行）",
+        "description": "唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play",
+        "x-en": {
+          "summary": "Timeline (6-byte records, executed at their scheduled times)",
+          "description": "The only execution format; new features go here only. The upper layer decides what to send in each frame and when; the device executes frames on their scheduled times: a record runs at the previous record's scheduled time plus dt, at least 4 ms after the previous frame; when more than 20 ms behind schedule it re-schedules from now instead of bursting to catch up. A batch is 1–4096 records, read whole and checked record by record; it is queued only if all are valid. Release the keys you press (or end with release_all). Signing is as usual; X-Stick-Sha256 is the hash of the binary body. Host: stick.hidtl.encode / from_actions, stick hid-play"
+        },
+        "x-only": "kernel",
+        "x-risk": "keys",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "description": "批次标签",
+            "x-en": {
+              "description": "Batch tag"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/HidTag"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/HidTimelineBody"
+              },
+              "examples": {
+                "combo_alt_a": {
+                  "summary": "组合键 Alt+A",
+                  "description": "按下 A（修饰位 0x04 = alt），30 毫秒后松开",
+                  "x-en": {
+                    "summary": "Shortcut Alt+A",
+                    "description": "Press A (modifier bits 0x04 = alt), release 30 ms later"
+                  },
+                  "value": "000001040400 1e0002040000",
+                  "x-records": [
+                    {
+                      "dt": 0,
+                      "op": "key_down",
+                      "a": 4,
+                      "b": 4,
+                      "c": 0
+                    },
+                    {
+                      "dt": 30,
+                      "op": "key_up",
+                      "a": 4,
+                      "b": 0,
+                      "c": 0
+                    }
+                  ]
+                },
+                "abs_click": {
+                  "summary": "绝对指针移到主屏中心并单击",
+                  "description": "X、Y 都是 16384（0x4000）；左键键位 1",
+                  "x-en": {
+                    "summary": "Click the center of the primary display",
+                    "description": "X and Y are both 16384 (0x4000); left button bit 1"
+                  },
+                  "value": "000009004000 00000a004000 140004010000 280005010000",
+                  "x-records": [
+                    {
+                      "dt": 0,
+                      "op": "abs_x",
+                      "a": 0,
+                      "b": 64,
+                      "c": 0
+                    },
+                    {
+                      "dt": 0,
+                      "op": "moveto",
+                      "a": 0,
+                      "b": 64,
+                      "c": 0
+                    },
+                    {
+                      "dt": 20,
+                      "op": "btn_down",
+                      "a": 1,
+                      "b": 0,
+                      "c": 0
+                    },
+                    {
+                      "dt": 40,
+                      "op": "btn_up",
+                      "a": 1,
+                      "b": 0,
+                      "c": 0
+                    }
+                  ]
+                },
+                "media": {
+                  "summary": "多媒体键",
+                  "description": "音量加（Consumer 0xE9），30 毫秒后松开",
+                  "x-en": {
+                    "summary": "Media key",
+                    "description": "Volume up (consumer 0xE9), released 30 ms later"
+                  },
+                  "value": "000008e90000 1e0008000000",
+                  "x-records": [
+                    {
+                      "dt": 0,
+                      "op": "consumer",
+                      "a": 233,
+                      "b": 0,
+                      "c": 0
+                    },
+                    {
+                      "dt": 30,
+                      "op": "consumer",
+                      "a": 0,
+                      "b": 0,
+                      "c": 0
+                    }
+                  ]
+                },
+                "release_all": {
+                  "summary": "全部松开",
+                  "description": "松开所有键、鼠标键与多媒体键（stick hid-release 发的就是这一条）",
+                  "x-en": {
+                    "summary": "Release everything",
+                    "description": "Releases all keys, mouse buttons and media keys (what stick hid-release sends)"
+                  },
+                  "value": "000007000000",
+                  "x-records": [
+                    {
+                      "dt": 0,
+                      "op": "release_all",
+                      "a": 0,
+                      "b": 0,
+                      "c": 0
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已入队",
+            "x-en": {
+              "description": "Queued"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidQueued"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_action": {
+            "status": 400,
+            "description": "体长不是 6 的倍数或为 0，或某条记录不合法（message 写「第 N 条记录：原因」）。整批没有入队；主机用 stick.hidtl.check 先查",
+            "x-en": {
+              "description": "The body length is 0 or not a multiple of 6, or a record is invalid (message gives the record number and reason). Nothing was queued; check on the host with stick.hidtl.check"
+            },
+            "example": "combo_alt_a"
+          },
+          "bad_args": {
+            "status": 400,
+            "description": "带了 wait（已取消：等执行完查 GET /v1/hid 的 done_seq），或 tag 不是 1–32 个 A-Z a-z 0-9 _ . : -",
+            "x-en": {
+              "description": "wait was given (removed: check done_seq in GET /v1/hid to wait for completion), or tag is not 1–32 of A-Z a-z 0-9 _ . : -"
+            }
+          },
+          "too_large": {
+            "status": 413,
+            "description": "超过 4096 条（24576 字节）。分批发，或放到 TF 卡上用 POST /v1/hid/play_file 播",
+            "x-en": {
+              "description": "More than 4096 records (24576 bytes). Send in batches, or put it on the microSD card and use POST /v1/hid/play_file"
+            }
+          },
+          "hid_locked": {
+            "status": 403,
+            "description": "没解锁或租约已到期：先 POST /v1/hid/arm",
+            "x-en": {
+              "description": "Not armed, or the lease expired: POST /v1/hid/arm first"
+            }
+          },
+          "not_mounted": {
+            "status": 503,
+            "description": "电脑没枚举这个设备（没插、电脑睡眠，或 USB 模式是 serial）。插好，或 POST /v1/usb 改回 hid",
+            "x-en": {
+              "description": "The computer has not enumerated the device (unplugged, asleep, or USB mode is serial). Plug it in, or switch back with POST /v1/usb hid"
+            }
+          },
+          "queue_full": {
+            "status": 429,
+            "description": "队列剩余放不下这批（容量 4096 项）。等 done_seq 跟上再发",
+            "x-en": {
+              "description": "The queue cannot fit the batch (4096 items). Wait for done_seq to catch up"
+            }
+          }
+        }
+      }
+    },
+    "/v1/hid/play_file": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_play_file",
+        "summary": "从 TF 卡边读边播时间线文件",
+        "description": "从 TF 卡上的时间线文件边读边播，适合大宏。文件内容同 POST /v1/hid/timeline 的体（没有文件头），1 条到 16 MB。先整文件校验（超过 1 秒先回 state=checking，再查 GET 等它变成 playing 或 stopped），再按批送进队列。要先解锁，长文件照常续租约。同一时间只播一个",
+        "x-en": {
+          "summary": "Stream a timeline file from the microSD card",
+          "description": "Streams a timeline file from the microSD card; suited to large macros. The file holds the same records as the POST /v1/hid/timeline body (no header), from 1 record to 16 MB. The whole file is validated first (if that takes over 1 s the reply is state=checking; poll GET until playing or stopped), then fed to the queue in batches. Arm first and keep renewing the lease for long files. One file plays at a time"
+        },
+        "x-only": "kernel",
+        "x-risk": "keys",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HidPlayFileRequest"
+              },
+              "examples": {
+                "play": {
+                  "summary": "播一个文件",
+                  "x-en": {
+                    "summary": "Play a file"
+                  },
+                  "value": {
+                    "path": "/stick/macros/a.tl"
+                  }
+                },
+                "play_tagged": {
+                  "summary": "带批次标签",
+                  "description": "tag 显示在监视页与 GET /v1/hid 的 batch 里",
+                  "x-en": {
+                    "summary": "With a batch tag",
+                    "description": "tag shows on the monitor screen and in batch of GET /v1/hid"
+                  },
+                  "value": {
+                    "path": "/stick/macros/a.tl",
+                    "tag": "nightly"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已开播或正在校验",
+            "x-en": {
+              "description": "Playing, or still validating"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidPlayFileReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_args": {
+            "status": 400,
+            "description": "没写 path，或 tag 不对。写成 {\"path\":\"/stick/macros/a.tl\"}",
+            "x-en": {
+              "description": "path is missing, or tag is invalid. Write {\"path\":\"/stick/macros/a.tl\"}"
+            },
+            "example": "play"
+          },
+          "bad_path": {
+            "status": 400,
+            "description": "path 不合规矩：要以 / 开头、≤ 160 字节，不含 .. // \\ : * ? \" < > | 与控制字符",
+            "x-en": {
+              "description": "Invalid path: it must start with /, be ≤ 160 bytes, and contain no .. // \\ : * ? \" < > | or control characters"
+            },
+            "example": "play"
+          },
+          "not_found": {
+            "status": 404,
+            "description": "卡上没有这个文件。先 stick sd put 放上去",
+            "x-en": {
+              "description": "No such file on the card. Upload it with stick sd put"
+            }
+          },
+          "is_dir": {
+            "status": 409,
+            "description": "这是目录，要写文件路径",
+            "x-en": {
+              "description": "This is a folder; give a file path"
+            }
+          },
+          "bad_action": {
+            "status": 400,
+            "description": "文件为空、长度不是 6 的倍数、超过 16 MB，或某条记录不合法（message 写原因）",
+            "x-en": {
+              "description": "The file is empty, not a multiple of 6 bytes, over 16 MB, or has an invalid record (message says why)"
+            }
+          },
+          "busy": {
+            "status": 409,
+            "description": "正在播另一个文件。先 POST /v1/hid/play_file/stop",
+            "x-en": {
+              "description": "Another file is playing. POST /v1/hid/play_file/stop first"
+            }
+          },
+          "hid_locked": {
+            "status": 403,
+            "description": "没解锁或租约已到期：先 POST /v1/hid/arm",
+            "x-en": {
+              "description": "Not armed, or the lease expired: POST /v1/hid/arm first"
+            }
+          },
+          "not_mounted": {
+            "status": 503,
+            "description": "电脑没枚举这个设备（没插、电脑睡眠，或 USB 模式是 serial）。插好，或 POST /v1/usb 改回 hid",
+            "x-en": {
+              "description": "The computer has not enumerated the device (unplugged, asleep, or USB mode is serial). Plug it in, or switch back with POST /v1/usb hid"
+            }
+          },
+          "no_card": {
+            "status": 503,
+            "description": "没插卡或卡挂不上（不是 FAT）",
+            "x-en": {
+              "description": "No card, or the card cannot be mounted (not FAT)"
+            }
+          },
+          "sd_busy": {
+            "status": 503,
+            "description": "卡正被别的请求占着。稍后再试",
+            "x-en": {
+              "description": "The card is busy with another request. Try again later"
+            }
+          },
+          "no_mem": {
+            "status": 503,
+            "description": "播放任务没起来（设备内存不足）。重启设备",
+            "x-en": {
+              "description": "The playback task did not start (out of memory). Restart the device"
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "get_v1_hid_play_file",
+        "summary": "卡上时间线的播放状态",
+        "description": "最近一次播放的进度与结论。播完 state 为 done；中途停下为 stopped，why 写原因",
+        "x-en": {
+          "summary": "Playback state of the card timeline",
+          "description": "Progress and outcome of the most recent playback. state is done when finished, or stopped with why when it stopped part way"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "播放状态",
+            "x-en": {
+              "description": "Playback state"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidPlayStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      }
+    },
+    "/v1/hid/play_file/stop": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_play_file_stop",
+        "summary": "停播",
+        "description": "停播：清掉还没执行的、松开全部，不上锁（租约照旧）。没在播也回成功",
+        "x-en": {
+          "summary": "Stop playback",
+          "description": "Stops playback: drops what has not run and releases everything, without disarming (the lease continues). Succeeds even when nothing is playing"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "已停播",
+            "x-en": {
+              "description": "Stopped"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      }
+    },
+    "/v1/monitor": {
+      "get": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "get_v1_monitor",
+        "summary": "监视页状态（屏幕右边：名字、模式、第几步、进度）",
+        "description": "监视页是否在显示、右边的状态由谁设的、还剩几秒",
+        "x-en": {
+          "summary": "Monitor screen state (right side: name, mode, step, progress)",
+          "description": "Whether the monitor screen is shown, who set the status on its right side, and how long it has left"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "监视页状态",
+            "x-en": {
+              "description": "Monitor screen state"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitorReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      },
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_monitor",
+        "summary": "设监视页状态（整体替换）",
+        "description": "设监视页右边的状态（整体替换，字段都可省）。主机设的带 ttl_s（省略 60 秒），到期自动清；与应用的 monitor.set 后设的覆盖先设的。{\"clear\":true} 清掉。只改屏幕，不发任何输入",
+        "x-en": {
+          "summary": "Set the monitor screen state (replaces it)",
+          "description": "Sets the status on the right side of the monitor screen (replaces it; every field is optional). A host-set status carries ttl_s (default 60 s) and clears itself on expiry; between this and an app's monitor.set, the later one wins. {\"clear\":true} clears it. Only changes the screen; sends no input"
+        },
+        "x-only": "kernel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorSetRequest"
+              },
+              "examples": {
+                "running": {
+                  "summary": "运行中",
+                  "description": "单次任务进行到第 3 步，进度 43%，120 秒后自动清掉",
+                  "x-en": {
+                    "summary": "Running",
+                    "description": "A one-off task at step 3, 43% done, clearing itself after 120 s. Chinese values: 填单 = fill in a form, 单次 = once, 第 3 步 / 共 7 步 = step 3 of 7"
+                  },
+                  "value": {
+                    "name": "填单",
+                    "mode": "单次",
+                    "source": "Agent",
+                    "state": "running",
+                    "line1": "第 3 步 / 共 7 步",
+                    "progress": 43,
+                    "ttl_s": 120
+                  }
+                },
+                "error": {
+                  "summary": "出错",
+                  "description": "出错时一直显示停止面板，下面两行用 line1 / line2",
+                  "x-en": {
+                    "summary": "Error",
+                    "description": "An error keeps the stop panel shown, with line1 / line2 below it. Chinese values: 找不到保存按钮 = Save button not found, 单击 BOOT 重试 = click BOOT to retry"
+                  },
+                  "value": {
+                    "name": "填单",
+                    "state": "error",
+                    "line1": "找不到保存按钮",
+                    "line2": "单击 BOOT 重试"
+                  }
+                },
+                "clear": {
+                  "summary": "清掉",
+                  "x-en": {
+                    "summary": "Clear"
+                  },
+                  "value": {
+                    "clear": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已设",
+            "x-en": {
+              "description": "Set"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_args": {
+            "status": 400,
+            "description": "有不认识的字段、类型不对、超长或越界（message 写哪个）",
+            "x-en": {
+              "description": "Unknown field, wrong type, too long or out of range (message says which)"
+            },
+            "example": "running"
+          },
+          "bad_json": {
+            "status": 400,
+            "description": "请求体不是 JSON 对象",
+            "x-en": {
+              "description": "The body is not a JSON object"
+            },
+            "example": "running"
+          }
+        }
+      }
+    },
+    "/v1/usb": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_usb",
+        "summary": "USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）",
+        "description": "USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口",
+        "x-en": {
+          "summary": "USB mode hid / serial; restarts after replying (no keyboard or mouse in serial)",
+          "description": "Saves the USB mode and restarts about 0.5 s after replying. hid (default): keyboard, mouse, media keys and absolute pointer, with no USB serial; serial: no HID, keeps the USB serial console for debugging. The rescue firmware always uses serial"
+        },
+        "x-only": "kernel",
+        "x-risk": "reboot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsbModeRequest"
+              },
+              "examples": {
+                "hid": {
+                  "summary": "键盘鼠标",
+                  "x-en": {
+                    "summary": "Keyboard and mouse"
+                  },
+                  "value": {
+                    "mode": "hid"
+                  }
+                },
+                "serial": {
+                  "summary": "USB 串口",
+                  "description": "重启后没有键盘鼠标，要改回得经 Wi-Fi 再调一次",
+                  "x-en": {
+                    "summary": "USB serial",
+                    "description": "After the restart there is no keyboard or mouse; switch back over Wi-Fi"
+                  },
+                  "value": {
+                    "mode": "serial"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已保存，即将重启",
+            "x-en": {
+              "description": "Saved; restarting"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsbModeReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_mode": {
+            "status": 400,
+            "description": "mode 只能是 hid 或 serial",
+            "x-en": {
+              "description": "mode must be hid or serial"
+            },
+            "example": "hid"
+          },
+          "nvs": {
+            "status": 500,
+            "description": "存储写入失败。重试；仍失败看 stick logs",
+            "x-en": {
+              "description": "Saving failed. Retry; if it persists, check stick logs"
+            }
+          }
+        }
+      }
+    },
+    "/v1/apps": {
+      "get": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "get_v1_apps",
+        "summary": "应用列表、在跑的、自启动、内存",
+        "x-en": {
+          "summary": "Apps, the running app, start on boot, memory"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/start": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_apps_start",
+        "summary": "启动应用（宏播放器是 macro）",
+        "x-en": {
+          "summary": "Start an app (the macro player is macro)"
+        },
+        "x-only": "kernel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "id": "macro"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/stop": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_apps_stop",
+        "summary": "停当前应用，回主页",
+        "x-en": {
+          "summary": "Stop the current app and return home"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/auto": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_apps_auto",
+        "summary": "设 / 取消开机自启动（id 为 null 取消）",
+        "x-en": {
+          "summary": "Set or clear start on boot (id null clears)"
+        },
+        "x-only": "kernel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "id": "macro"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/delete": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_apps_delete",
+        "summary": "删应用目录（不删它的数据目录）",
+        "x-en": {
+          "summary": "Delete an app folder (keeps its data folder)"
+        },
+        "x-only": "kernel",
+        "x-risk": "data",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "id": "hello"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/msg": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_apps_msg",
+        "summary": "发消息给在跑的应用；宏播放器：select / run / stop / reload",
+        "x-en": {
+          "summary": "Message the running app; macro player: select / run / stop / reload"
+        },
+        "x-only": "kernel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "data": {
+                      "cmd": "stop"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/apps/events": {
+      "get": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "get_v1_apps_events",
+        "summary": "应用发的事件（app.emit）",
+        "x-en": {
+          "summary": "Events emitted by apps (app.emit)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "只要这个序号之后的",
+            "x-en": {
+              "description": "Only entries after this sequence number"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "required": false,
+            "description": "最多几条",
+            "x-en": {
+              "description": "Max entries"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/eval": {
+      "post": {
+        "tags": [
+          "应用与宏"
+        ],
+        "operationId": "post_v1_eval",
+        "summary": "在应用的 Lua 状态里跑一段代码（能调 hid，小心）",
+        "x-en": {
+          "summary": "Run code in the app’s Lua state (can call hid; take care)"
+        },
+        "x-only": "kernel",
+        "x-risk": "keys",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "code": "return sys.heap()",
+                    "timeout_ms": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/fs/list": {
+      "get": {
+        "tags": [
+          "存储区文件"
+        ],
+        "operationId": "get_v1_fs_list",
+        "summary": "列目录（宏在 /data/macro）",
+        "x-en": {
+          "summary": "List a folder (macros are in /data/macro)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "目录，如 /data/macro",
+            "x-en": {
+              "description": "Folder, e.g. /data/macro"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/fs": {
+      "get": {
+        "tags": [
+          "存储区文件"
+        ],
+        "operationId": "get_v1_fs",
+        "summary": "读文件",
+        "x-en": {
+          "summary": "Read a file"
+        },
+        "x-only": "kernel",
+        "x-resp": "text",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件，如 /data/macro/_current.json",
+            "x-en": {
+              "description": "File, e.g. /data/macro/_current.json"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件内容",
+            "x-en": {
+              "description": "File content"
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "存储区文件"
+        ],
+        "operationId": "put_v1_fs",
+        "summary": "写文件（≤ 2 MB，自动建目录，先写临时文件再改名）",
+        "x-en": {
+          "summary": "Write a file (≤ 2 MB; creates folders; writes a temp file, then renames)"
+        },
+        "x-only": "kernel",
+        "x-risk": "data",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件",
+            "x-en": {
+              "description": "File"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "存储区文件"
+        ],
+        "operationId": "delete_v1_fs",
+        "summary": "删文件；recursive=1 连目录删",
+        "x-en": {
+          "summary": "Delete a file; recursive=1 deletes folders"
+        },
+        "x-only": "kernel",
+        "x-risk": "data",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件或目录",
+            "x-en": {
+              "description": "File or folder"
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "required": false,
+            "description": "1 = 连目录删",
+            "x-en": {
+              "description": "1 = also delete folders"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sd/list": {
+      "get": {
+        "tags": [
+          "TF 卡"
+        ],
+        "operationId": "get_v1_sd_list",
+        "summary": "列卡上的目录（最多 256 项）",
+        "x-en": {
+          "summary": "List a folder on the card (up to 256 entries)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "目录，如 /stick",
+            "x-en": {
+              "description": "Folder, e.g. /stick"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sd": {
+      "get": {
+        "tags": [
+          "TF 卡"
+        ],
+        "operationId": "get_v1_sd",
+        "summary": "读卡上的文件（一次 ≤ 1 MB，offset / length 分段）",
+        "x-en": {
+          "summary": "Read a file on the card (≤ 1 MB per request; use offset / length)"
+        },
+        "x-only": "kernel",
+        "x-resp": "text",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件",
+            "x-en": {
+              "description": "File"
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "起点",
+            "x-en": {
+              "description": "Start offset"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "length",
+            "in": "query",
+            "required": false,
+            "description": "长度",
+            "x-en": {
+              "description": "Length"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件内容",
+            "x-en": {
+              "description": "File content"
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "TF 卡"
+        ],
+        "operationId": "put_v1_sd",
+        "summary": "分块写卡上的文件（offset=0 新建，final=1 收尾改名）",
+        "x-en": {
+          "summary": "Write a card file in chunks (offset=0 creates, final=1 finishes and renames)"
+        },
+        "x-only": "kernel",
+        "x-risk": "data",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件",
+            "x-en": {
+              "description": "File"
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "description": "偏移",
+            "x-en": {
+              "description": "Offset"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "final",
+            "in": "query",
+            "required": false,
+            "description": "1 = 最后一块",
+            "x-en": {
+              "description": "1 = last chunk"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TF 卡"
+        ],
+        "operationId": "delete_v1_sd",
+        "summary": "删卡上的文件；recursive=1 连目录删（卡上原有的东西别删）",
+        "x-en": {
+          "summary": "Delete a card file; recursive=1 deletes folders (leave existing card contents alone)"
+        },
+        "x-only": "kernel",
+        "x-risk": "data",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "文件或目录",
+            "x-en": {
+              "description": "File or folder"
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "required": false,
+            "description": "1 = 连目录删",
+            "x-en": {
+              "description": "1 = also delete folders"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/snap": {
+      "get": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "get_v1_snap",
+        "summary": "截屏：320×172 RGB565 原始像素",
+        "x-en": {
+          "summary": "Screenshot: 320×172 raw RGB565 pixels"
+        },
+        "x-resp": "rgb565",
+        "responses": {
+          "200": {
+            "description": "RGB565 小端原始像素",
+            "x-en": {
+              "description": "Raw RGB565 little-endian pixels"
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ui": {
+      "get": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "get_v1_ui",
+        "summary": "界面对象树（坐标、文字）",
+        "x-en": {
+          "summary": "UI object tree (coordinates, text)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "app / top / all",
+            "x-en": {
+              "description": "app / top / all"
+            },
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ui/preview": {
+      "get": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "get_v1_ui_preview",
+        "summary": "整屏样张预览的状态",
+        "x-en": {
+          "summary": "Full-screen mockup preview state"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "put_v1_ui_preview",
+        "summary": "整屏显示一张 320×172 样张（RGB565）",
+        "x-en": {
+          "summary": "Show a 320×172 mockup full screen (RGB565)"
+        },
+        "x-only": "kernel",
+        "parameters": [
+          {
+            "name": "seconds",
+            "in": "query",
+            "required": false,
+            "description": "显示几秒（1–600）",
+            "x-en": {
+              "description": "Seconds to show (1–600)"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "delete_v1_ui_preview",
+        "summary": "撤掉样张预览",
+        "x-en": {
+          "summary": "Remove the mockup preview"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ota": {
+      "post": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "post_v1_ota",
+        "summary": "写签名固件镜像（stick deploy 用）",
+        "x-en": {
+          "summary": "Write a signed firmware image (used by stick deploy)"
+        },
+        "x-risk": "reboot",
+        "parameters": [
+          {
+            "name": "slot",
+            "in": "query",
+            "required": true,
+            "description": "kernel / rescue",
+            "x-en": {
+              "description": "kernel / rescue"
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reboot",
+            "in": "query",
+            "required": false,
+            "description": "1 = 写完重启",
+            "x-en": {
+              "description": "1 = restart after writing"
+            },
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ota/confirm": {
+      "post": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "post_v1_ota_confirm",
+        "summary": "确认待确认的内核",
+        "x-en": {
+          "summary": "Confirm the pending kernel"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ota/rollback": {
+      "post": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "post_v1_ota_rollback",
+        "summary": "切到另一个内核槽并重启",
+        "x-en": {
+          "summary": "Switch to the other kernel slot and restart"
+        },
+        "x-risk": "reboot",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/boot": {
+      "post": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "post_v1_boot",
+        "summary": "切引导分区后重启",
+        "x-en": {
+          "summary": "Switch the boot partition and restart"
+        },
+        "x-risk": "reboot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "target": "rescue"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/crash": {
+      "get": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "get_v1_crash",
+        "summary": "崩溃转储原文（stick crash --decode 解）",
+        "x-en": {
+          "summary": "Raw crash dump (decode with stick crash --decode)"
+        },
+        "x-resp": "binary",
+        "responses": {
+          "200": {
+            "description": "二进制内容",
+            "x-en": {
+              "description": "Binary content"
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "更新与引导"
+        ],
+        "operationId": "delete_v1_crash",
+        "summary": "清除崩溃转储",
+        "x-en": {
+          "summary": "Clear the crash dump"
+        },
+        "x-risk": "data",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/debug/status": {
+      "post": {
+        "tags": [
+          "调试与演练"
+        ],
+        "operationId": "post_v1_debug_status",
+        "summary": "注入一条状态，看系统页 / 提示条 / 图标",
+        "x-en": {
+          "summary": "Inject a status to check the system screen, banner and icons"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "id": "IDENTIFY",
+                    "op": "event"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/debug/net_drop": {
+      "post": {
+        "tags": [
+          "调试与演练"
+        ],
+        "operationId": "post_v1_debug_net_drop",
+        "summary": "故障注入：断网 N 秒后自动重连（这个网页也会断）",
+        "x-en": {
+          "summary": "Fault injection: drop the network for N s, then reconnect (this page drops too)"
+        },
+        "x-risk": "offline",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "seconds": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/debug/crash": {
+      "post": {
+        "tags": [
+          "调试与演练"
+        ],
+        "operationId": "post_v1_debug_crash",
+        "summary": "故障注入：约 0.5 秒后崩溃重启",
+        "x-en": {
+          "summary": "Fault injection: crash and restart after about 0.5 s"
+        },
+        "x-risk": "reboot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "examples": {
+                "example": {
+                  "summary": "示例",
+                  "x-en": {
+                    "summary": "Example"
+                  },
+                  "value": {
+                    "kind": "panic"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "stickHmac": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "每台设备一把 32 字节密钥（配对得到：POST /v1/pair 后人单击 BOOT 允许，或 USB 串口 key 命令）。每个请求：\n1. 取 nonce：`GET /v1/nonce`（60 秒有效，用一次作废），或用上一个鉴权回复头 `X-Stick-Nonce` 附送的。\n2. 头 `X-Stick-Sha256: <请求体 SHA-256，小写十六进制>`，空体也要发。\n3. 头 `Authorization: Stick <nonce>:<mac>`，mac = 小写十六进制 HMAC-SHA256(密钥, \"stick-v1\\n\" + 方法 + \"\\n\" + URI + \"\\n\" + nonce + \"\\n\" + 体哈希)。方法大写，URI 是请求行里原样的路径加查询串。\n主机 Python 用 `stick.client.Client` 自动签名；curl 做不了。",
+        "x-en": {
+          "description": "Each device has one 32-byte key (obtained by pairing: POST /v1/pair and a click on BOOT to allow, or the key command over USB serial). For every request:\n1. Get a nonce: `GET /v1/nonce` (valid 60 s, single use), or take the one in the `X-Stick-Nonce` header of the previous authenticated reply.\n2. Header `X-Stick-Sha256: <SHA-256 of the body, lowercase hex>`, sent even for an empty body.\n3. Header `Authorization: Stick <nonce>:<mac>`, where mac = lowercase hex HMAC-SHA256(key, \"stick-v1\\n\" + method + \"\\n\" + URI + \"\\n\" + nonce + \"\\n\" + body hash). The method is uppercase; the URI is the path and query string exactly as in the request line.\nIn Python, `stick.client.Client` signs requests for you; curl cannot."
+        }
+      }
+    },
+    "responses": {
+      "Ok": {
+        "description": "成功",
+        "x-en": {
+          "description": "Success"
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Ok"
+            }
+          }
+        }
+      },
+      "Error": {
+        "description": "失败：error 是错误代码",
+        "x-en": {
+          "description": "Failure: error is the error code"
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Ok": {
+        "title": "成功",
+        "description": "成功的回复；各接口另有字段",
+        "x-en": {
+          "title": "Success",
+          "description": "Successful reply; endpoints add their own fields"
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          }
+        }
+      },
+      "Error": {
+        "title": "失败",
+        "description": "失败的回复（HTTP 状态码 4xx / 5xx）",
+        "x-en": {
+          "title": "Failure",
+          "description": "Failure reply (HTTP status 4xx / 5xx)"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "error",
+          "message"
+        ],
+        "properties": {
+          "ok": {
+            "const": false,
+            "description": "总是 false",
+            "x-en": {
+              "description": "Always false"
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "错误代码（见各接口的 x-errors 与 components.x-errors），程序以它为准",
+            "x-en": {
+              "description": "Error code (see x-errors of each endpoint and components.x-errors); programs go by this"
+            }
+          },
+          "message": {
+            "type": "string",
+            "description": "给人看的说明（中文，不随界面语言变）",
+            "x-en": {
+              "description": "Human-readable detail (Chinese, independent of the UI language)"
+            }
+          }
+        }
+      },
+      "HidMods": {
+        "description": "修饰键，随这一键一起按下，如 [\"ctrl\",\"shift\"]",
+        "x-en": {
+          "description": "Modifiers pressed together with this key, e.g. [\"ctrl\",\"shift\"]"
+        },
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ModName"
+        }
+      },
+      "HidAction": {
+        "title": "动作",
+        "description": "一个动作是一个对象，只写下面一种写法；tap 与 down 可以另带 mods。帧与帧之间至少 8 毫秒",
+        "x-en": {
+          "title": "Action",
+          "description": "An action is an object with exactly one of the forms below; tap and down may add mods. Frames are at least 8 ms apart"
+        },
+        "oneOf": [
+          {
+            "title": "单击键",
+            "description": "按下再松开（两帧）。带 mods 时修饰键随按下一起生效：组合键写 {\"tap\":\"A\",\"mods\":[\"alt\"]}",
+            "x-en": {
+              "title": "Tap a key",
+              "description": "Press and release (two frames). With mods, the modifiers apply to the press: write a shortcut as {\"tap\":\"A\",\"mods\":[\"alt\"]}"
+            },
+            "type": "object",
+            "required": [
+              "tap"
+            ],
+            "properties": {
+              "tap": {
+                "$ref": "#/components/schemas/KeyName",
+                "description": "键名",
+                "x-en": {
+                  "description": "Key name"
+                }
+              },
+              "mods": {
+                "$ref": "#/components/schemas/HidMods"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "按住键",
+            "description": "按下不松开，之后用 up 松开。同时按住的普通键最多 6 个，超了那个忽略",
+            "x-en": {
+              "title": "Hold a key",
+              "description": "Press without releasing; release later with up. At most 6 non-modifier keys can be held at once; extra ones are ignored"
+            },
+            "type": "object",
+            "required": [
+              "down"
+            ],
+            "properties": {
+              "down": {
+                "$ref": "#/components/schemas/KeyName",
+                "description": "键名",
+                "x-en": {
+                  "description": "Key name"
+                }
+              },
+              "mods": {
+                "$ref": "#/components/schemas/HidMods"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "松开键",
+            "description": "松开一个键；\"all\" 松开全部键",
+            "x-en": {
+              "title": "Release a key",
+              "description": "Release one key; \"all\" releases every key"
+            },
+            "type": "object",
+            "required": [
+              "up"
+            ],
+            "properties": {
+              "up": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/KeyName"
+                  },
+                  {
+                    "const": "all",
+                    "description": "全部松开",
+                    "x-en": {
+                      "description": "Release all keys"
+                    }
+                  }
+                ],
+                "description": "键名，或 all",
+                "x-en": {
+                  "description": "Key name, or all"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "打字",
+            "description": "按美式布局逐字打出：每个字符按下、松开各一帧，要 Shift 的自动带上。占队列的项数按字符计",
+            "x-en": {
+              "title": "Type text",
+              "description": "Types character by character with the US layout: one press frame and one release frame per character, adding Shift where needed. Counts one queue item per character"
+            },
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "$ref": "#/components/schemas/HidText"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "移动鼠标",
+            "description": "相对移动 [dx, dy]，向右、向下为正",
+            "x-en": {
+              "title": "Move the mouse",
+              "description": "Relative move [dx, dy]; right and down are positive"
+            },
+            "type": "object",
+            "required": [
+              "move"
+            ],
+            "properties": {
+              "move": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "$ref": "#/components/schemas/HidMoveDelta"
+                },
+                "description": "[dx, dy]",
+                "x-en": {
+                  "description": "[dx, dy]"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "单击鼠标键",
+            "description": "按下再松开",
+            "x-en": {
+              "title": "Click a mouse button",
+              "description": "Press and release"
+            },
+            "type": "object",
+            "required": [
+              "click"
+            ],
+            "properties": {
+              "click": {
+                "$ref": "#/components/schemas/MouseButton",
+                "description": "鼠标键",
+                "x-en": {
+                  "description": "Mouse button"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "按住鼠标键",
+            "description": "按下不松开（拖动用），之后用 release 松开",
+            "x-en": {
+              "title": "Press a mouse button",
+              "description": "Press without releasing (for dragging); release later with release"
+            },
+            "type": "object",
+            "required": [
+              "press"
+            ],
+            "properties": {
+              "press": {
+                "$ref": "#/components/schemas/MouseButton",
+                "description": "鼠标键",
+                "x-en": {
+                  "description": "Mouse button"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "松开鼠标键",
+            "description": "松开按住的鼠标键",
+            "x-en": {
+              "title": "Release a mouse button",
+              "description": "Release a held mouse button"
+            },
+            "type": "object",
+            "required": [
+              "release"
+            ],
+            "properties": {
+              "release": {
+                "$ref": "#/components/schemas/MouseButton",
+                "description": "鼠标键",
+                "x-en": {
+                  "description": "Mouse button"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "竖向滚轮",
+            "description": "正数向上滚，负数向下滚",
+            "x-en": {
+              "title": "Vertical wheel",
+              "description": "Positive scrolls up, negative scrolls down"
+            },
+            "type": "object",
+            "required": [
+              "wheel"
+            ],
+            "properties": {
+              "wheel": {
+                "$ref": "#/components/schemas/HidWheelSteps"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "横向滚轮",
+            "description": "正数向右滚，负数向左滚",
+            "x-en": {
+              "title": "Horizontal wheel",
+              "description": "Positive scrolls right, negative scrolls left"
+            },
+            "type": "object",
+            "required": [
+              "hwheel"
+            ],
+            "properties": {
+              "hwheel": {
+                "$ref": "#/components/schemas/HidWheelSteps"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "多媒体键",
+            "description": "单击一次多媒体键（按下再松开）",
+            "x-en": {
+              "title": "Media key",
+              "description": "Click a media key once (press and release)"
+            },
+            "type": "object",
+            "required": [
+              "media"
+            ],
+            "properties": {
+              "media": {
+                "$ref": "#/components/schemas/MediaName",
+                "description": "多媒体键名",
+                "x-en": {
+                  "description": "Media key name"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "title": "停顿",
+            "description": "停顿若干毫秒再执行下一个动作（不发帧）",
+            "x-en": {
+              "title": "Pause",
+              "description": "Wait some milliseconds before the next action (sends nothing)"
+            },
+            "type": "object",
+            "required": [
+              "wait"
+            ],
+            "properties": {
+              "wait": {
+                "$ref": "#/components/schemas/HidWaitMs"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "HidActionsRequest": {
+        "title": "动作批次",
+        "description": "一批动作。顶层只认 actions 与 tag；以前的 wait 已取消（带了回 400 bad_args），等执行完查 GET /v1/hid 的 done_seq",
+        "x-en": {
+          "title": "Action batch",
+          "description": "A batch of actions. Only actions and tag are accepted at the top level; the former wait was removed (sending it returns 400 bad_args). To wait for completion, check done_seq in GET /v1/hid"
+        },
+        "type": "object",
+        "required": [
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/HidActionList"
+          },
+          "tag": {
+            "$ref": "#/components/schemas/HidTag"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HidQueued": {
+        "title": "已入队",
+        "description": "整批已入队（还没执行完）",
+        "x-en": {
+          "title": "Queued",
+          "description": "The whole batch is queued (not yet executed)"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "seq",
+          "queued"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "这一批的序号；GET /v1/hid 的 done_seq 不小于它就是执行完（或已丢弃）",
+            "x-en": {
+              "description": "Batch sequence number; the batch is finished (or dropped) once done_seq in GET /v1/hid is at least this"
+            }
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "占队列的项数（text 按字符计，时间线按记录计）",
+            "x-en": {
+              "description": "Queue items taken (text counts per character, timelines per record)"
+            }
+          }
+        }
+      },
+      "HidArmRequest": {
+        "title": "解锁",
+        "description": "请求体可省（省略按 60 秒）",
+        "x-en": {
+          "title": "Arm",
+          "description": "The body is optional (defaults to 60 s)"
+        },
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 60,
+            "description": "租约秒数，1–600",
+            "x-en": {
+              "description": "Lease in seconds, 1–600"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HidArmReply": {
+        "title": "已解锁",
+        "description": "租约已开始或续期",
+        "x-en": {
+          "title": "Armed",
+          "description": "The lease started or was renewed"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "armed_left_s"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "armed_left_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "description": "租约剩余秒数",
+            "x-en": {
+              "description": "Seconds left on the lease"
+            }
+          }
+        }
+      },
+      "HidState": {
+        "title": "HID 状态",
+        "description": "HID 输出的整体状态",
+        "x-en": {
+          "title": "HID state",
+          "description": "Overall state of HID output"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "usb",
+          "mounted",
+          "armed",
+          "armed_left_s",
+          "app_allowed",
+          "app_paused",
+          "active",
+          "queue",
+          "queue_max",
+          "sent",
+          "last_seq",
+          "done_seq",
+          "leds",
+          "held",
+          "batch",
+          "stopped"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "usb": {
+            "type": "string",
+            "enum": [
+              "hid",
+              "serial"
+            ],
+            "description": "USB 模式（POST /v1/usb）",
+            "x-en": {
+              "description": "USB mode (POST /v1/usb)"
+            }
+          },
+          "mounted": {
+            "type": "boolean",
+            "description": "电脑已枚举这个设备（插着、没睡眠；serial 模式恒为 false）",
+            "x-en": {
+              "description": "The computer has enumerated the device (plugged in, awake; always false in serial mode)"
+            }
+          },
+          "armed": {
+            "type": "boolean",
+            "description": "网络来源已解锁",
+            "x-en": {
+              "description": "The network source is armed"
+            }
+          },
+          "armed_left_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "租约剩余秒数，没解锁为 0",
+            "x-en": {
+              "description": "Seconds left on the lease; 0 when disarmed"
+            }
+          },
+          "app_allowed": {
+            "type": "boolean",
+            "description": "应用来源开着（在跑的应用有 hid 权限）",
+            "x-en": {
+              "description": "The app source is open (the running app has the hid permission)"
+            }
+          },
+          "app_paused": {
+            "type": "boolean",
+            "description": "急停暂停了应用来源，等人按一下 BOOT 恢复",
+            "x-en": {
+              "description": "An emergency stop paused the app source; a press of BOOT resumes it"
+            }
+          },
+          "active": {
+            "type": "boolean",
+            "description": "正在输出（队列空 300 毫秒后变回 false）",
+            "x-en": {
+              "description": "Output in progress (turns false 300 ms after the queue empties)"
+            }
+          },
+          "queue": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "队列里待执行的项数",
+            "x-en": {
+              "description": "Items waiting in the queue"
+            }
+          },
+          "queue_max": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "队列容量",
+            "x-en": {
+              "description": "Queue capacity"
+            }
+          },
+          "sent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "开机以来执行完的项数（text 按字符计）",
+            "x-en": {
+              "description": "Items executed since boot (text counts per character)"
+            }
+          },
+          "last_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "最近入队那一批的序号",
+            "x-en": {
+              "description": "Sequence number of the most recently queued batch"
+            }
+          },
+          "done_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "seq 不大于它的批次都已执行完或已丢弃",
+            "x-en": {
+              "description": "Every batch with seq up to this is finished or dropped"
+            }
+          },
+          "leds": {
+            "type": "object",
+            "description": "电脑设的键盘灯",
+            "x-en": {
+              "description": "Keyboard LEDs set by the computer"
+            },
+            "required": [
+              "num",
+              "caps",
+              "scroll"
+            ],
+            "properties": {
+              "num": {
+                "type": "boolean",
+                "description": "Num Lock",
+                "x-en": {
+                  "description": "Num Lock"
+                }
+              },
+              "caps": {
+                "type": "boolean",
+                "description": "Caps Lock",
+                "x-en": {
+                  "description": "Caps Lock"
+                }
+              },
+              "scroll": {
+                "type": "boolean",
+                "description": "Scroll Lock",
+                "x-en": {
+                  "description": "Scroll Lock"
+                }
+              }
+            }
+          },
+          "held": {
+            "type": "object",
+            "description": "电脑端当前按着的",
+            "x-en": {
+              "description": "What the computer currently sees held"
+            },
+            "required": [
+              "keys",
+              "buttons",
+              "consumer"
+            ],
+            "properties": {
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "description": "按着的键（用途码，含修饰键 0xE0–0xE7；见 KeyName 的 x-codes）",
+                "x-en": {
+                  "description": "Held keys (usage codes, modifiers 0xE0–0xE7 included; see x-codes of KeyName)"
+                }
+              },
+              "buttons": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31,
+                "description": "按着的鼠标键位（见 MouseButton 的 x-bits）",
+                "x-en": {
+                  "description": "Held mouse button bits (see x-bits of MouseButton)"
+                }
+              },
+              "consumer": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1023,
+                "description": "按着的多媒体用途码，0 = 没有",
+                "x-en": {
+                  "description": "Held consumer usage code, 0 = none"
+                }
+              }
+            }
+          },
+          "batch": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "正在执行的批次，空闲为 null",
+            "x-en": {
+              "description": "Batch being executed; null when idle"
+            },
+            "required": [
+              "seq",
+              "tag",
+              "started_ms",
+              "done",
+              "count"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "批次序号",
+                "x-en": {
+                  "description": "Batch sequence number"
+                }
+              },
+              "tag": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "批次标签，没带为 null",
+                "x-en": {
+                  "description": "Batch tag; null if none"
+                }
+              },
+              "started_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "开始执行时的设备开机毫秒",
+                "x-en": {
+                  "description": "Device uptime in ms when it started"
+                }
+              },
+              "done": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "已执行的项数",
+                "x-en": {
+                  "description": "Items executed"
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "这一批的项数",
+                "x-en": {
+                  "description": "Items in the batch"
+                }
+              }
+            }
+          },
+          "stopped": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "最近一次停下，没停过为 null",
+            "x-en": {
+              "description": "The most recent stop; null if none"
+            },
+            "required": [
+              "why",
+              "ms"
+            ],
+            "properties": {
+              "why": {
+                "type": "string",
+                "enum": [
+                  "boot",
+                  "host",
+                  "lease",
+                  "usb"
+                ],
+                "description": "boot 按 BOOT 急停，host 主机 disarm，lease 租约到期，usb USB 断开",
+                "x-en": {
+                  "description": "boot = BOOT emergency stop, host = host disarm, lease = lease expired, usb = USB disconnected"
+                }
+              },
+              "ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "停下时的设备开机毫秒",
+                "x-en": {
+                  "description": "Device uptime in ms when it stopped"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HidPlayFileRequest": {
+        "title": "播卡上的时间线",
+        "description": "卡上时间线文件的路径与批次标签",
+        "x-en": {
+          "title": "Play a card timeline",
+          "description": "Path of the timeline file on the card and the batch tag"
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 160,
+            "pattern": "^/",
+            "x-max-bytes": 160,
+            "description": "卡上的文件路径，以 / 开头、相对卡根，≤ 160 字节，规则同 /v1/sd，如 /stick/macros/a.tl",
+            "x-en": {
+              "description": "File path on the card, starting with / from the card root, ≤ 160 bytes, same rules as /v1/sd, e.g. /stick/macros/a.tl"
+            }
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HidTag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "批次标签，省略或 null 为 sdplay",
+            "x-en": {
+              "description": "Batch tag; sdplay when omitted or null"
+            }
+          }
+        }
+      },
+      "HidPlayFileReply": {
+        "title": "开播",
+        "description": "校验完开始送料，或大文件还在校验",
+        "x-en": {
+          "title": "Playback started",
+          "description": "Validated and feeding, or a large file is still being checked"
+        },
+        "oneOf": [
+          {
+            "title": "开始播放",
+            "description": "整文件校验通过，已开始送进队列",
+            "x-en": {
+              "title": "Playing",
+              "description": "The whole file passed validation and is being fed to the queue"
+            },
+            "type": "object",
+            "required": [
+              "ok",
+              "records",
+              "duration_ms"
+            ],
+            "properties": {
+              "ok": {
+                "const": true,
+                "description": "总是 true",
+                "x-en": {
+                  "description": "Always true"
+                }
+              },
+              "records": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "记录条数",
+                "x-en": {
+                  "description": "Number of records"
+                }
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "预计时长（毫秒）",
+                "x-en": {
+                  "description": "Estimated duration in ms"
+                }
+              }
+            }
+          },
+          {
+            "title": "还在校验",
+            "description": "校验超过 1 秒先回；再查 GET /v1/hid/play_file 等它变成 playing 或 stopped",
+            "x-en": {
+              "title": "Checking",
+              "description": "Returned when validation takes over 1 s; poll GET /v1/hid/play_file until it becomes playing or stopped"
+            },
+            "type": "object",
+            "required": [
+              "ok",
+              "state",
+              "records"
+            ],
+            "properties": {
+              "ok": {
+                "const": true,
+                "description": "总是 true",
+                "x-en": {
+                  "description": "Always true"
+                }
+              },
+              "state": {
+                "const": "checking",
+                "description": "正在整文件校验",
+                "x-en": {
+                  "description": "Validating the whole file"
+                }
+              },
+              "records": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "记录条数",
+                "x-en": {
+                  "description": "Number of records"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "HidPlayStatus": {
+        "title": "卡上时间线的播放状态",
+        "description": "最近一次播放的状态",
+        "x-en": {
+          "title": "Card timeline playback state",
+          "description": "State of the most recent playback"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "state",
+          "path",
+          "src",
+          "tag",
+          "records",
+          "sent",
+          "done",
+          "duration_ms",
+          "elapsed_ms",
+          "why",
+          "message"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "checking",
+              "playing",
+              "done",
+              "stopped"
+            ],
+            "description": "idle 开机后还没播过，checking 整文件校验中，playing 播放中，done 播完，stopped 中途停下",
+            "x-en": {
+              "description": "idle = nothing played since boot, checking = validating the file, playing, done = finished, stopped = stopped part way"
+            }
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "卡上的路径",
+            "x-en": {
+              "description": "Path on the card"
+            }
+          },
+          "src": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "net",
+              "app",
+              null
+            ],
+            "description": "谁开播的：net 主机，app 应用",
+            "x-en": {
+              "description": "Who started it: net = host, app = an app"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "批次标签",
+            "x-en": {
+              "description": "Batch tag"
+            }
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "记录条数",
+            "x-en": {
+              "description": "Number of records"
+            }
+          },
+          "sent": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已交给 HID 队列的条数",
+            "x-en": {
+              "description": "Records handed to the HID queue"
+            }
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已执行完的条数（按批次算，最多落后一批）",
+            "x-en": {
+              "description": "Records executed (counted per batch, at most one batch behind)"
+            }
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "预计时长（毫秒）",
+            "x-en": {
+              "description": "Estimated duration in ms"
+            }
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "开始送料以来的毫秒",
+            "x-en": {
+              "description": "Milliseconds since feeding started"
+            }
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "stop",
+              "flushed",
+              "locked",
+              "not_mounted",
+              "sd_read",
+              "file_changed",
+              "bad_action",
+              null
+            ],
+            "description": "停下的原因：stop 主机停播，flushed 急停或租约到期清了队列，locked 闸门关了，not_mounted 电脑断开，sd_read 读卡出错，file_changed 文件被改，bad_action 某条记录不合法",
+            "x-en": {
+              "description": "Why it stopped: stop = host stop, flushed = queue cleared by an emergency stop or lease expiry, locked = output gate closed, not_mounted = computer disconnected, sd_read = card read error, file_changed = file modified, bad_action = invalid record"
+            }
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "细节，bad_action 时是「第 N 条记录：原因」",
+            "x-en": {
+              "description": "Detail; for bad_action, the record number and reason"
+            }
+          }
+        }
+      },
+      "MonitorStatus": {
+        "title": "监视页状态",
+        "description": "监视页右边显示的内容",
+        "x-en": {
+          "title": "Monitor screen status",
+          "description": "What the right side of the monitor screen shows"
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "mode",
+          "source",
+          "title",
+          "line1",
+          "line2",
+          "state",
+          "progress"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "状态栏左边的名字，空则显示设备编号",
+            "x-en": {
+              "description": "Name on the left of the status bar; device ID when empty"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "description": "胶囊里的模式，如 单次、LOOP",
+            "x-en": {
+              "description": "Mode in the pill, e.g. once or LOOP"
+            }
+          },
+          "source": {
+            "type": "string",
+            "description": "胶囊右边的来源",
+            "x-en": {
+              "description": "Source to the right of the pill"
+            }
+          },
+          "title": {
+            "type": "string",
+            "description": "大字标题，空则按 state 显示",
+            "x-en": {
+              "description": "Large title; follows state when empty"
+            }
+          },
+          "line1": {
+            "type": "string",
+            "description": "第一行说明",
+            "x-en": {
+              "description": "First line"
+            }
+          },
+          "line2": {
+            "type": "string",
+            "description": "第二行说明（进度管下方）",
+            "x-en": {
+              "description": "Second line (below the progress bar)"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "running",
+              "stopped",
+              "error"
+            ],
+            "description": "状态：就绪、运行中、已停止、出错",
+            "x-en": {
+              "description": "State: ready, running, stopped, error"
+            }
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "进度 0–100，null 不画进度管",
+            "x-en": {
+              "description": "Progress 0–100; null hides the bar"
+            }
+          }
+        }
+      },
+      "MonitorSetRequest": {
+        "title": "设监视页",
+        "description": "整体替换，字段都可省；{\"clear\":true} 清掉。字段长度按 UTF-8 字节算",
+        "x-en": {
+          "title": "Set the monitor screen",
+          "description": "Replaces the whole status; every field is optional. {\"clear\":true} clears it. Lengths are UTF-8 bytes"
+        },
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 48,
+            "x-max-bytes": 48,
+            "description": "状态栏左边的名字，≤ 48 字节",
+            "x-en": {
+              "description": "Status bar name, ≤ 48 bytes"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "maxLength": 12,
+            "x-max-bytes": 12,
+            "description": "胶囊里的模式，≤ 12 字节",
+            "x-en": {
+              "description": "Mode in the pill, ≤ 12 bytes"
+            }
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 24,
+            "x-max-bytes": 24,
+            "description": "来源，≤ 24 字节",
+            "x-en": {
+              "description": "Source, ≤ 24 bytes"
+            }
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 48,
+            "x-max-bytes": 48,
+            "description": "大字标题，≤ 48 字节；省略按 state 显示",
+            "x-en": {
+              "description": "Large title, ≤ 48 bytes; follows state when omitted"
+            }
+          },
+          "line1": {
+            "type": "string",
+            "maxLength": 48,
+            "x-max-bytes": 48,
+            "description": "第一行，≤ 48 字节",
+            "x-en": {
+              "description": "First line, ≤ 48 bytes"
+            }
+          },
+          "line2": {
+            "type": "string",
+            "maxLength": 48,
+            "x-max-bytes": 48,
+            "description": "第二行，≤ 48 字节",
+            "x-en": {
+              "description": "Second line, ≤ 48 bytes"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "running",
+              "stopped",
+              "error"
+            ],
+            "default": "running",
+            "description": "状态，省略 running；stopped / error 时一直显示停止面板",
+            "x-en": {
+              "description": "State, running when omitted; stopped / error keep the stop panel shown"
+            }
+          },
+          "progress": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "进度 0–100（四舍五入），null 或省略不画进度管",
+            "x-en": {
+              "description": "Progress 0–100 (rounded); null or omitted hides the bar"
+            }
+          },
+          "ttl_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600,
+            "default": 60,
+            "description": "几秒后自动清掉，1–3600",
+            "x-en": {
+              "description": "Seconds until it clears itself, 1–3600"
+            }
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "true = 清掉（不论谁设的），其它字段不看",
+            "x-en": {
+              "description": "true clears it (whoever set it); other fields are ignored"
+            }
+          }
+        }
+      },
+      "MonitorReply": {
+        "title": "监视页",
+        "description": "监视页是否显示与右边的状态",
+        "x-en": {
+          "title": "Monitor screen",
+          "description": "Whether the monitor screen is shown and its status"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "visible",
+          "owner",
+          "ttl_s",
+          "status"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "visible": {
+            "type": "boolean",
+            "description": "监视页正在显示",
+            "x-en": {
+              "description": "The monitor screen is shown"
+            }
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "app",
+              "host",
+              null
+            ],
+            "description": "谁设的状态：app 应用（monitor.set），host 主机；没设为 null",
+            "x-en": {
+              "description": "Who set the status: app (monitor.set) or host; null when unset"
+            }
+          },
+          "ttl_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "主机设的状态还剩几秒，应用设的或没设为 null",
+            "x-en": {
+              "description": "Seconds left on a host-set status; null for app-set or unset"
+            }
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonitorStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前状态，没设为 null",
+            "x-en": {
+              "description": "Current status; null when unset"
+            }
+          }
+        }
+      },
+      "UsbModeRequest": {
+        "title": "USB 模式",
+        "description": "要切换到的 USB 模式",
+        "x-en": {
+          "title": "USB mode",
+          "description": "USB mode to switch to"
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "hid",
+              "serial"
+            ],
+            "description": "hid 键盘鼠标（默认），serial USB 串口控制台（没有 HID）",
+            "x-en": {
+              "description": "hid = keyboard and mouse (default), serial = USB serial console (no HID)"
+            }
+          }
+        }
+      },
+      "UsbModeReply": {
+        "title": "已保存",
+        "description": "已存下，回复后约 0.5 秒重启",
+        "x-en": {
+          "title": "Saved",
+          "description": "Saved; restarts about 0.5 s after replying"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "usb"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "usb": {
+            "type": "string",
+            "enum": [
+              "hid",
+              "serial"
+            ],
+            "description": "重启后的 USB 模式",
+            "x-en": {
+              "description": "USB mode after the restart"
+            }
+          }
+        }
+      },
+      "KeyName87": {
+        "description": "标准 87 键（无小键盘键盘：主键区、F1–F12、PrtSc / ScrLk / Pause、编辑区 6 键、方向键、8 个修饰键与菜单键）。主机工具与 SDK 默认只认这些。不分大小写，这里列规范写法；x-codes 是 USB 键盘用途码（时间线 key_down / key_up 的 a）",
+        "x-en": {
+          "description": "Standard 87-key set (TKL: main block, F1–F12, PrtSc / ScrLk / Pause, 6 editing keys, arrows, 8 modifiers and Menu). Host tools and the SDK accept only these by default. Case-insensitive; the canonical spelling is listed. x-codes are USB keyboard usage codes (field a of timeline key_down / key_up)"
+        },
+        "type": "string",
+        "enum": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "E",
+          "F",
+          "G",
+          "H",
+          "I",
+          "J",
+          "K",
+          "L",
+          "M",
+          "N",
+          "O",
+          "P",
+          "Q",
+          "R",
+          "S",
+          "T",
+          "U",
+          "V",
+          "W",
+          "X",
+          "Y",
+          "Z",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "0",
+          "ENTER",
+          "ESC",
+          "BACKSPACE",
+          "TAB",
+          "SPACE",
+          "MINUS",
+          "EQUAL",
+          "LBRACKET",
+          "RBRACKET",
+          "BACKSLASH",
+          "SEMICOLON",
+          "QUOTE",
+          "GRAVE",
+          "COMMA",
+          "PERIOD",
+          "SLASH",
+          "CAPSLOCK",
+          "F1",
+          "F2",
+          "F3",
+          "F4",
+          "F5",
+          "F6",
+          "F7",
+          "F8",
+          "F9",
+          "F10",
+          "F11",
+          "F12",
+          "PRINTSCREEN",
+          "SCROLLLOCK",
+          "PAUSE",
+          "INSERT",
+          "HOME",
+          "PGUP",
+          "DELETE",
+          "END",
+          "PGDN",
+          "RIGHT",
+          "LEFT",
+          "DOWN",
+          "UP",
+          "MENU",
+          "LCTRL",
+          "LSHIFT",
+          "LALT",
+          "LGUI",
+          "RCTRL",
+          "RSHIFT",
+          "RALT",
+          "RGUI"
+        ],
+        "x-case-insensitive": true,
+        "x-codes": {
+          "A": 4,
+          "B": 5,
+          "C": 6,
+          "D": 7,
+          "E": 8,
+          "F": 9,
+          "G": 10,
+          "H": 11,
+          "I": 12,
+          "J": 13,
+          "K": 14,
+          "L": 15,
+          "M": 16,
+          "N": 17,
+          "O": 18,
+          "P": 19,
+          "Q": 20,
+          "R": 21,
+          "S": 22,
+          "T": 23,
+          "U": 24,
+          "V": 25,
+          "W": 26,
+          "X": 27,
+          "Y": 28,
+          "Z": 29,
+          "1": 30,
+          "2": 31,
+          "3": 32,
+          "4": 33,
+          "5": 34,
+          "6": 35,
+          "7": 36,
+          "8": 37,
+          "9": 38,
+          "0": 39,
+          "ENTER": 40,
+          "ESC": 41,
+          "BACKSPACE": 42,
+          "TAB": 43,
+          "SPACE": 44,
+          "MINUS": 45,
+          "EQUAL": 46,
+          "LBRACKET": 47,
+          "RBRACKET": 48,
+          "BACKSLASH": 49,
+          "SEMICOLON": 51,
+          "QUOTE": 52,
+          "GRAVE": 53,
+          "COMMA": 54,
+          "PERIOD": 55,
+          "SLASH": 56,
+          "CAPSLOCK": 57,
+          "F1": 58,
+          "F2": 59,
+          "F3": 60,
+          "F4": 61,
+          "F5": 62,
+          "F6": 63,
+          "F7": 64,
+          "F8": 65,
+          "F9": 66,
+          "F10": 67,
+          "F11": 68,
+          "F12": 69,
+          "PRINTSCREEN": 70,
+          "SCROLLLOCK": 71,
+          "PAUSE": 72,
+          "INSERT": 73,
+          "HOME": 74,
+          "PGUP": 75,
+          "DELETE": 76,
+          "END": 77,
+          "PGDN": 78,
+          "RIGHT": 79,
+          "LEFT": 80,
+          "DOWN": 81,
+          "UP": 82,
+          "MENU": 101,
+          "LCTRL": 224,
+          "LSHIFT": 225,
+          "LALT": 226,
+          "LGUI": 227,
+          "RCTRL": 228,
+          "RSHIFT": 229,
+          "RALT": 230,
+          "RGUI": 231
+        },
+        "x-generated": "stick.apispec"
+      },
+      "KeyNameExtended": {
+        "description": "扩展键：设备认，但前台程序一般不响应，只给自检与演练用。主机工具要加 --extended / extended=True，SDK 计划要写 \"keyset\": \"full\"；设备与时间线不区分",
+        "x-en": {
+          "description": "Extended keys: the device accepts them, but foreground programs usually ignore them; for self-tests and drills only. Host tools need --extended / extended=True and SDK plans need \"keyset\": \"full\"; the device and timelines make no distinction"
+        },
+        "type": "string",
+        "enum": [
+          "NUMLOCK",
+          "F13",
+          "F14",
+          "F15",
+          "F16",
+          "F17",
+          "F18",
+          "F19",
+          "F20",
+          "F21",
+          "F22",
+          "F23",
+          "F24"
+        ],
+        "x-case-insensitive": true,
+        "x-codes": {
+          "NUMLOCK": 83,
+          "F13": 104,
+          "F14": 105,
+          "F15": 106,
+          "F16": 107,
+          "F17": 108,
+          "F18": 109,
+          "F19": 110,
+          "F20": 111,
+          "F21": 112,
+          "F22": 113,
+          "F23": 114,
+          "F24": 115
+        },
+        "x-generated": "stick.apispec"
+      },
+      "KeyName": {
+        "description": "键名。设备认全表：标准 87 键（KeyName87）加扩展键（KeyNameExtended）。不分大小写",
+        "x-en": {
+          "description": "Key name. The device accepts the full table: the standard 87-key set (KeyName87) plus extended keys (KeyNameExtended). Case-insensitive"
+        },
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/KeyName87"
+          },
+          {
+            "$ref": "#/components/schemas/KeyNameExtended"
+          }
+        ],
+        "x-keysets": {
+          "87": "KeyName87",
+          "full": "KeyName"
+        },
+        "x-generated": "stick.apispec"
+      },
+      "ModName": {
+        "description": "修饰名：ctrl shift alt gui 是左边的（gui = Windows 键 / Command），r 开头是右边的。不分大小写；x-bits 是修饰位（时间线 key_down 的 b）",
+        "x-en": {
+          "description": "Modifier name: ctrl shift alt gui are the left ones (gui = Windows / Command key), the r-prefixed ones are on the right. Case-insensitive; x-bits are modifier bits (field b of timeline key_down)"
+        },
+        "type": "string",
+        "enum": [
+          "ctrl",
+          "shift",
+          "alt",
+          "gui",
+          "rctrl",
+          "rshift",
+          "ralt",
+          "rgui"
+        ],
+        "x-case-insensitive": true,
+        "x-bits": {
+          "ctrl": 1,
+          "shift": 2,
+          "alt": 4,
+          "gui": 8,
+          "rctrl": 16,
+          "rshift": 32,
+          "ralt": 64,
+          "rgui": 128
+        },
+        "x-generated": "stick.apispec"
+      },
+      "MouseButton": {
+        "description": "鼠标键。不分大小写；x-bits 是键位（时间线 btn_down / btn_up 的 a）",
+        "x-en": {
+          "description": "Mouse button. Case-insensitive; x-bits are button bits (field a of timeline btn_down / btn_up)"
+        },
+        "type": "string",
+        "enum": [
+          "left",
+          "right",
+          "middle",
+          "back",
+          "forward"
+        ],
+        "x-case-insensitive": true,
+        "x-bits": {
+          "left": 1,
+          "right": 2,
+          "middle": 4,
+          "back": 8,
+          "forward": 16
+        },
+        "x-generated": "stick.apispec"
+      },
+      "MediaName": {
+        "description": "多媒体键（Consumer 页）。不分大小写；x-codes 是 Consumer 用途码（时间线 consumer 的 a | b << 8）",
+        "x-en": {
+          "description": "Media key (consumer page). Case-insensitive; x-codes are consumer usage codes (a | b << 8 of timeline consumer)"
+        },
+        "type": "string",
+        "enum": [
+          "volume_up",
+          "volume_down",
+          "mute",
+          "play_pause",
+          "next",
+          "prev",
+          "stop",
+          "brightness_up",
+          "brightness_down"
+        ],
+        "x-case-insensitive": true,
+        "x-codes": {
+          "volume_up": 233,
+          "volume_down": 234,
+          "mute": 226,
+          "play_pause": 205,
+          "next": 181,
+          "prev": 182,
+          "stop": 183,
+          "brightness_up": 111,
+          "brightness_down": 112
+        },
+        "x-generated": "stick.apispec"
+      },
+      "HidTag": {
+        "description": "批次标签：1–32 个 A-Z a-z 0-9 _ . : -。只用于对照（GET /v1/hid 的 batch、监视页的来源），不参与执行",
+        "x-en": {
+          "description": "Batch tag: 1–32 of A-Z a-z 0-9 _ . : -. For matching only (batch in GET /v1/hid, the source on the monitor screen); does not affect execution"
+        },
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "pattern": "^[A-Za-z0-9_.:-]{1,32}$",
+        "x-generated": "stick.apispec"
+      },
+      "HidText": {
+        "description": "要打的字：ASCII 可打印字符与 \\n \\t，按美式布局，1–256 个。中文等非 ASCII 打不出",
+        "x-en": {
+          "description": "Text to type: printable ASCII plus \\n and \\t, US layout, 1–256 characters. Non-ASCII text (such as Chinese) cannot be typed"
+        },
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[ -~\\t\\n]+$",
+        "x-generated": "stick.apispec"
+      },
+      "HidMoveDelta": {
+        "description": "相对位移（鼠标计数，受系统鼠标加速影响），±2000 以内；超过 ±127 的设备自动拆成多帧",
+        "x-en": {
+          "description": "Relative movement (mouse counts, subject to pointer acceleration), within ±2000; the device splits values beyond ±127 into several frames"
+        },
+        "type": "integer",
+        "minimum": -2000,
+        "maximum": 2000,
+        "x-generated": "stick.apispec"
+      },
+      "HidWheelSteps": {
+        "description": "滚轮格数，±127",
+        "x-en": {
+          "description": "Wheel steps, ±127"
+        },
+        "type": "integer",
+        "minimum": -127,
+        "maximum": 127,
+        "x-generated": "stick.apispec"
+      },
+      "HidWaitMs": {
+        "description": "停顿毫秒数，0–5000",
+        "x-en": {
+          "description": "Pause in milliseconds, 0–5000"
+        },
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5000,
+        "x-generated": "stick.apispec"
+      },
+      "HidActionList": {
+        "description": "动作列表，按顺序执行，1–512 个。整批先全部校验：有一个不对就一个都不入队",
+        "x-en": {
+          "description": "Actions, executed in order, 1–512. The whole batch is checked first: if one is invalid, none is queued"
+        },
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 512,
+        "items": {
+          "$ref": "#/components/schemas/HidAction"
+        },
+        "x-generated": "stick.apispec"
+      },
+      "HidTimelineBody": {
+        "description": "时间线：6 字节记录首尾相接，没有文件头，1–4096 条。每条小端 u16 dt、u8 op、u8 a、i8 b、i8 c：dt 是距上一条的毫秒数（0–5000），op 见 x-ops，没用到的字段必须为 0。帧间隔不小于 4 毫秒（不足的设备顺延）",
+        "x-en": {
+          "description": "Timeline: 6-byte records back to back, no header, 1–4096 records. Each is little-endian u16 dt, u8 op, u8 a, i8 b, i8 c: dt is milliseconds after the previous record (0–5000), op is listed in x-ops, and unused fields must be 0. Frames are at least 4 ms apart (the device delays shorter gaps)"
+        },
+        "type": "string",
+        "contentMediaType": "application/octet-stream",
+        "x-record-size": 6,
+        "x-records-max": 4096,
+        "x-dt-max": 5000,
+        "x-frame-min-ms": 4,
+        "x-abs-max": 32767,
+        "x-consumer-max": 1023,
+        "x-ops": {
+          "nop": {
+            "code": 0,
+            "description": "不发帧，只占时间（dt）。a b c 为 0",
+            "x-en": {
+              "description": "Sends nothing; only takes time (dt). a b c are 0"
+            }
+          },
+          "key_down": {
+            "code": 1,
+            "description": "按下：a 键盘用途码（见 KeyName 的 x-codes，含修饰键 0xE0–0xE7），b 修饰位（按 u8 读，见 ModName 的 x-bits）",
+            "x-en": {
+              "description": "Key down: a = keyboard usage code (x-codes of KeyName, modifiers 0xE0–0xE7 included), b = modifier bits (read as u8, x-bits of ModName)"
+            }
+          },
+          "key_up": {
+            "code": 2,
+            "description": "松开：a 用途码，0 = 全部松开",
+            "x-en": {
+              "description": "Key up: a = usage code, 0 releases all keys"
+            }
+          },
+          "move": {
+            "code": 3,
+            "description": "鼠标相对移动：b dx、c dy（±127）",
+            "x-en": {
+              "description": "Relative mouse move: b = dx, c = dy (±127)"
+            }
+          },
+          "btn_down": {
+            "code": 4,
+            "description": "鼠标键按下：a 键位（1–0x1F，见 MouseButton 的 x-bits）",
+            "x-en": {
+              "description": "Mouse button down: a = button bits (1–0x1F, x-bits of MouseButton)"
+            }
+          },
+          "btn_up": {
+            "code": 5,
+            "description": "鼠标键松开：a 键位",
+            "x-en": {
+              "description": "Mouse button up: a = button bits"
+            }
+          },
+          "wheel": {
+            "code": 6,
+            "description": "滚轮：b 竖向（正 = 向上）、c 横向（正 = 向右），±127",
+            "x-en": {
+              "description": "Wheel: b = vertical (positive scrolls up), c = horizontal (positive scrolls right), ±127"
+            }
+          },
+          "release_all": {
+            "code": 7,
+            "description": "松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧，占 8 毫秒）",
+            "x-en": {
+              "description": "Release all keys, mouse buttons and media keys (one keyboard, mouse and consumer frame each; takes 8 ms)"
+            }
+          },
+          "consumer": {
+            "code": 8,
+            "description": "多媒体键：a 低 8 位、b（按 u8 读）高 8 位，Consumer 用途码 0–0x3FF（见 MediaName 的 x-codes）；0 = 松开。按住直到下一条 consumer",
+            "x-en": {
+              "description": "Media key: a = low 8 bits, b (read as u8) = high 8 bits of the consumer usage code 0–0x3FF (x-codes of MediaName); 0 releases. Held until the next consumer record"
+            }
+          },
+          "abs_x": {
+            "code": 9,
+            "description": "绝对指针 X：a 低 8 位、b（按 u8 读）高 8 位，0–32767；不发帧，等下一条 moveto",
+            "x-en": {
+              "description": "Absolute pointer X: a = low 8 bits, b (read as u8) = high 8 bits, 0–32767; sends nothing until the next moveto"
+            }
+          },
+          "moveto": {
+            "code": 10,
+            "description": "绝对指针 Y（编码同 abs_x），发一帧移到 (X, Y)；0–32767 铺满主显示器",
+            "x-en": {
+              "description": "Absolute pointer Y (encoded like abs_x); sends one frame moving to (X, Y). 0–32767 spans the primary display"
+            }
+          }
+        },
+        "x-generated": "stick.apispec"
+      }
+    },
+    "x-errors": {
+      "auth_required": {
+        "status": 401,
+        "description": "没带 Authorization 或 X-Stick-Sha256，或格式不对。照 stickHmac 的规则签名",
+        "x-en": {
+          "description": "Authorization or X-Stick-Sha256 is missing or malformed. Sign as described in stickHmac"
+        }
+      },
+      "bad_nonce": {
+        "status": 401,
+        "description": "nonce 无效、已用过或过期（60 秒）。用这个回复头里的 X-Stick-Nonce 立即重发",
+        "x-en": {
+          "description": "The nonce is invalid, used or expired (60 s). Resend at once with the X-Stick-Nonce of this reply"
+        }
+      },
+      "bad_mac": {
+        "status": 401,
+        "description": "签名不符：密钥不对，或签名用的方法、URI（含查询串）、体哈希与实际请求不一致",
+        "x-en": {
+          "description": "Signature mismatch: wrong key, or the signed method, URI (with query string) or body hash differs from the actual request"
+        }
+      },
+      "unpaired": {
+        "status": 403,
+        "description": "设备还没配对、没有密钥：先 POST /v1/pair，或用 USB 串口的 key 命令",
+        "x-en": {
+          "description": "The device is not paired and has no key: POST /v1/pair first, or use the key command over USB serial"
+        }
+      },
+      "body_mismatch": {
+        "status": 400,
+        "description": "请求体的 SHA-256 与 X-Stick-Sha256 不符：体在签名后被改过，或哈希算错",
+        "x-en": {
+          "description": "The body's SHA-256 does not match X-Stick-Sha256: the body changed after signing, or the hash is wrong"
+        }
+      },
+      "bad_body": {
+        "status": 400,
+        "description": "请求体没收完整（连接中断或 Content-Length 不对）。重发",
+        "x-en": {
+          "description": "The body arrived incomplete (connection dropped or wrong Content-Length). Resend"
+        }
+      },
+      "too_large": {
+        "status": 413,
+        "description": "请求体超过这个接口的上限",
+        "x-en": {
+          "description": "The body exceeds this endpoint's limit"
+        }
+      },
+      "not_found": {
+        "status": 404,
+        "description": "路径不存在（message 是路径）；只在内核的接口在恢复固件里也回这个",
+        "x-en": {
+          "description": "No such path (message is the path); kernel-only endpoints return this in the rescue firmware"
+        }
+      },
+      "no_memory": {
+        "status": 500,
+        "description": "设备内存不足。稍后重试",
+        "x-en": {
+          "description": "The device is out of memory. Try again later"
+        }
+      }
+    }
+  }
+}
