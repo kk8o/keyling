@@ -76,6 +76,13 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 **12-01 晚实测（keyling.dev 线上安装页，双语发布包 0.1.0-77248583，全新安装）**：刷完开机直接进配网；手机配网时配网页的中文 / English 切换带着屏幕一起换（设备语言随之存成 English）。配网后运行 kernel_a（valid）、kernel_b 空，开机过 60 秒不回滚，开机原因 poweron；构建号内核 b6ee5a25、恢复固件 0f9f1de4。`stick pair --wifi` 单击 BOOT 配对成功。日志「存储区已挂载」「字库已载入 4 档」；`/fonts/cjk.ttf`、应用 clock / hello / macro、示例宏「画图测试」（是当前宏，宏播放器没自动启动：开机自启记在 NVS，擦除后要重新打开）、设备网页 1.0.0+f44bc785、`llms.txt` 与 wheel 都在；TF 卡原有内容不受影响。时区回到默认 Asia/Shanghai，`stick tz` 同步。第 6 项：经 Wi-Fi `stick deploy` 上 kernel_b 并确认（23 秒），`stick rollback` 回到 kernel_a（valid），通过。屏幕中英切换截屏正常。至此第 1–3、5、6 项与配对都通过；未测：跑示例宏（会往电脑上按键）、只更新固件时「原来在 kernel_b」的情况。
 
+**12-02 实测（keyling.dev 线上安装页，发布包 0.1.0-19fd8f0d = 内核 4ca641dd / 恢复固件 4a5325e8，官方密钥，Chrome）**：清单 6 项全部通过。
+
+- 只更新固件（第 5 项，设备原来跑在 **kernel_b**）：刷完开机进 kernel_a（valid），kernel_b 显示 undefined（otadata 第二份留空，旧内核还在），开机过 60 秒不回滚；Wi-Fi 4 秒自动连上，记住的 2 个网络、配对、应用、自启、当前宏、时区都在。「原来在 kernel_b」这一情况补上了。
+- 全新安装（第 1–3 项）：开机进配网，手机配网（强制门户自动弹出配网页）后运行 kernel_a（valid）、kernel_b 空，过 60 秒不回滚；日志「存储区已挂载」「字库已载入 4 档」，没有格式化；`/fonts/cjk.ttf`、应用 clock / hello / macro、示例宏「画图测试」、设备网页 1.0.0+e0cf48c0、`llms.txt`、`llms.en.txt` 与 wheel 都能取到。宏播放器没自启、时区回 Asia/Shanghai，与 12-01 一样（都记在 NVS，擦除后要重设）。配网期间日志有一条 `httpd_accept_conn: error in accept (23)`（连接数满，手机门户探测并发），之后正常。
+- 第 4 项：`stick pair --wifi` 单击 BOOT 配对成功；`stick macro run 画图测试` 在主屏 1920×1080、输入法英文下 33 秒跑完，画图里鹈鹕骑自行车与英文句子完整。
+- 第 6 项：经 Wi-Fi `stick deploy` 把本机构建 2fbd6690 推上 kernel_b 并确认（16.5 秒，时区自动同步），`stick rollback` 回到 kernel_a（valid）。
+
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
 ## 5. 签名与信任
