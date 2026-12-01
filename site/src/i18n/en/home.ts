@@ -94,7 +94,7 @@ export default {
       rescue: { name: 'Rescue firmware', alt: 'Rescue firmware home screen: the status bar shows rescue mode, waiting for a kernel', text: 'Where the device lands if the kernel won’t start. It stays online, ready for a reinstall.' },
       boot: { name: 'Boot', alt: 'Boot screen: Keyling logo, press BOOT for rescue, kernel 0.1.0', text: 'Press BOOT in the first 2 seconds to go straight to the rescue firmware.' },
     },
-    note: 'Screens are drawn at their actual 320×172 pixels with the same design values as the firmware. Device IDs and addresses are examples.',
+    note: 'Screens are drawn at their actual 320×172 pixels with the same design values as the firmware. Device IDs and addresses are examples. The screen can also be switched to Chinese.',
   },
   demo: {
     eyebrow: 'In action',

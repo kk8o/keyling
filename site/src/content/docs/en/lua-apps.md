@@ -70,7 +70,7 @@ The command returns the start result, recent logs, and events emitted by the app
 
 - All of an app's code runs serially in a single task: top level, timer callbacks, button callbacks, message callbacks. Callbacks never run concurrently, so you don't need locks.
 - After the top level finishes, the app keeps running and does its work in callbacks. There is no `sleep`; to wait, use `timer.after`.
-- If a callback throws, the app enters an error state: all timers stop, the UI stays as it was, and the screen shows **App error** (「应用出错」). Restart the app to recover.
+- If a callback throws, the app enters an error state: all timers stop, the UI stays as it was, and the screen shows **App error**. Restart the app to recover.
 
 | Limit | Value |
 |---|---|

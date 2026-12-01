@@ -29,7 +29,7 @@ Apps on the device are a separate source. An app must declare the `hid` permissi
 ## Emergency stop
 
 ![Stop panel: host emergency stop, keys released](/assets/img/screens/stopped.png "The screen after an emergency stop")
-![Toast: HID emergency stop](/assets/img/screens/toast.png "On other screens, a toast reports it")
+![Toast: Emergency stop](/assets/img/screens/toast.png "On other screens, a toast reports it")
 
 **Pressing BOOT during output, or while armed, is an emergency stop.**
 

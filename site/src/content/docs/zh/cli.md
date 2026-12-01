@@ -92,6 +92,7 @@ stick boot kernel
 | `stick reboot` | 重启 |
 | `stick snap [out.png]` | 截取设备屏幕，存成 PNG |
 | `stick tz [时区名]` | 设备时区设成本机时区，或指定的 IANA 时区；`--show` 只查看 |
+| `stick lang [语言]` | 设备屏幕的语言设成 `zh` 中文或 `en` 英文，立即生效；不带参数只查看 |
 | `stick button` | BOOT 键事件；`-f` 持续跟踪，`--wait` 等下一次手势 |
 
 ## Wi-Fi

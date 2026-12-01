@@ -18,7 +18,7 @@ The computer and the device must be on the same local network.
 
 ## 1. Install in the browser
 
-> **Note** The web installer is currently in beta. Booting straight into the kernel after flashing has not yet been verified on real hardware. If the screen shows **Rescue mode** (「恢复模式」) after step 4, see the end of this section.
+> **Note** The web installer is currently in beta. Both clean install and update firmware only have been verified on real hardware: after flashing, the device boots straight into the kernel and does not roll back. If the screen shows **Rescue mode** after step 4, see the end of this section.
 
 1. Open [/en/install](/en/install) in Chrome or Edge.
 2. **Hold down the BOOT button while plugging the board into a USB port on your computer** to enter download mode. The BOOT button is on the side at the USB plug end: on the right when the screen faces up and the plug points up.
@@ -34,7 +34,7 @@ The two install options:
 
 Use **Clean install** for a new board. For later upgrades, use **Update firmware only**; see [Updates and recovery](/en/docs/update-recovery).
 
-If, after you plug it back in, the screen shows **Rescue mode** and the home screen says **Waiting for kernel push** (「等待推送内核」), the device has stopped in the rescue firmware instead of booting the kernel. Please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues); developers can follow the [Rescue firmware](/en/docs/update-recovery#rescue-firmware) section of Updates and recovery.
+If, after you plug it back in, the screen shows **Rescue mode** and the home screen says **Waiting for kernel push**, the device has stopped in the rescue firmware instead of booting the kernel. Please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues); developers can follow the [Rescue firmware](/en/docs/update-recovery#rescue-firmware) section of Updates and recovery.
 
 ## 2. Set up Wi-Fi
 
@@ -44,7 +44,7 @@ When the device has no remembered Wi-Fi networks, it opens its setup hotspot at 
 
 1. Scan the QR code with your phone, or join the hotspot manually.
 2. Open `http://192.168.4.1/` in your phone's browser. The page does not open automatically; you have to open it yourself.
-3. Choose your Wi-Fi network, enter the password and tap **Connect** (「连接」).
+3. Choose your Wi-Fi network, enter the password and tap **Connect**.
 4. The page shows the connection progress. Once connected, the screen shows the IP address, and the device's hotspot closes after 10 seconds.
 
 The device has to switch channels while connecting, so your phone may briefly drop off the hotspot. This is normal. For failure reasons and fixes, see [Wi-Fi setup and networking](/en/docs/wifi).

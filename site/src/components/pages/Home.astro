@@ -3,7 +3,7 @@
 import Base from '../../layouts/Base.astro';
 import { href, t, fmt, type Locale } from '../../i18n';
 import { loadRelease, versionLabel } from '../../lib/release.mjs';
-import { codeBlock } from '../../lib/markdown.mjs';
+import { codeBlock, screenSrc } from '../../lib/markdown.mjs';
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;
@@ -68,7 +68,7 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
         <rect x="92" y="36" width="366" height="212" rx="20" fill="var(--board)" stroke="var(--board-2)" stroke-width="1.5"/>
         <rect x="108" y="48" width="336" height="188" rx="14" fill="#05070B"/>
         <!-- 屏幕 320×172：监视页，按真实像素画的界面（site/tools/gen_screens.py） -->
-        <image href="/assets/img/screens/monitor.png" x="116" y="56" width="320" height="172" clip-path="url(#scr-clip)" preserveAspectRatio="none"/>
+        <image href={screenSrc('/assets/img/screens/monitor.png', locale)} x="116" y="56" width="320" height="172" clip-path="url(#scr-clip)" preserveAspectRatio="none"/>
       </svg>
       <figcaption>
         <ul class="legend">
@@ -189,7 +189,7 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
     </div>
     <ul class="screens">
       {SCREENS.map(([k, file]) => (
-        <li><figure><img src={`/assets/img/screens/${file}.png`} width="320" height="172" alt={T.screens.items[k].alt} loading="lazy" decoding="async"><figcaption><b>{T.screens.items[k].name}</b><span>{T.screens.items[k].text}</span></figcaption></figure></li>
+        <li><figure><img src={screenSrc(`/assets/img/screens/${file}.png`, locale)} width="320" height="172" alt={T.screens.items[k].alt} loading="lazy" decoding="async"><figcaption><b>{T.screens.items[k].name}</b><span>{T.screens.items[k].text}</span></figcaption></figure></li>
       ))}
     </ul>
     <p class="screens-note">{T.screens.note}</p>
@@ -212,7 +212,7 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
         <h3>{T.demo.sideTitle}</h3>
         <p>{T.demo.sideText}</p>
         <figure class="screen-shot">
-          <img src="/assets/img/screens/real-macro-running.png" width="320" height="172" alt={T.demo.screenAlt} loading="lazy" decoding="async">
+          <img src={screenSrc('/assets/img/screens/real-macro-running.png', locale)} width="320" height="172" alt={T.demo.screenAlt} loading="lazy" decoding="async">
           <figcaption>{T.demo.screenCaption}</figcaption>
         </figure>
         <a class="more" href={H('/docs/macros')}>{T.demo.more}<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>

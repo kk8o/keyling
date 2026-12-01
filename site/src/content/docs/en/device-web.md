@@ -48,7 +48,7 @@ Notes:
 | **Home** (「首页」) | Device card: address, firmware version, Wi-Fi, microSD card. Current macro and run state. The prompt for connecting an agent. Shortcuts |
 | **Macros** (「宏」) | Macros in two groups, device and microSD card; create, edit, set as current, test run, copy, move, import, export, delete |
 | **API** (「接口」) | Docs for every HTTP endpoint, searchable, with live requests and responses |
-| **Settings** | Saved Wi-Fi networks, macro player start on boot, this browser's pairing, time and time zone, device and firmware info, find device, restart |
+| **Settings** | Saved Wi-Fi networks, macro player start on boot, this browser's pairing, time and time zone, screen language, device and firmware info, find device, restart |
 | **Help** (「说明」) | How to use the device, BOOT gesture table, safety notes, changing networks, what to do when something goes wrong |
 
 ### Home
@@ -84,6 +84,7 @@ For the protocol, see [HTTP API](/en/docs/http-api).
 | Macro player | Toggle start on boot. When on, as soon as the device powers up, clicking BOOT runs the current macro |
 | Pairing | View or remove this browser's pairing |
 | Time and time zone | View the device time; set the device time zone to match this computer |
+| Screen language (「屏幕语言」) | Show the device screen in Chinese or English; takes effect immediately |
 | Device and firmware | Version and state of each firmware slot, web app version, memory; **Find device** (「找设备」) flashes the device's light; **Restart** (「重启」) |
 
 Firmware cannot be updated from the device web app; see [Updates and recovery](/en/docs/update-recovery).

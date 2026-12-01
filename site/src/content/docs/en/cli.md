@@ -92,6 +92,7 @@ If you have paired only one device, you can omit all of these. The MCP server `s
 | `stick reboot` | Reboot |
 | `stick snap [out.png]` | Capture the device screen as a PNG |
 | `stick tz [timezone]` | Set the device time zone to this computer's, or to the given IANA time zone; `--show` only displays it |
+| `stick lang [language]` | Set the device screen language: `zh` for Chinese, `en` for English; takes effect immediately. Without an argument, only shows it |
 | `stick button` | BOOT button events; `-f` follows continuously, `--wait` waits for the next gesture |
 
 ## Wi-Fi

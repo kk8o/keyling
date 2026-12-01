@@ -31,7 +31,7 @@ Without a development environment, update the firmware with **Update firmware on
 | Update firmware only | Wi-Fi, pairing key, apps, macros | Nothing |
 | Clean install | Nothing | Everything: Wi-Fi, pairing key, apps, macros |
 
-> **Note** The web installer is currently in beta. Booting straight into the kernel after flashing has not yet been verified on a real device.
+> **Note** The web installer is currently in beta. Both clean install and update firmware only have been verified on real hardware: after flashing, the device boots straight into the kernel and does not roll back.
 
 After the update, the device boots from kernel A. Firmware cannot be updated from the device web app.
 
@@ -50,7 +50,7 @@ The device only accepts images signed with the same key as the **currently runni
 ## Dual slots and automatic rollback
 
 ![Receiving an update: 62%, writing kernel B](/assets/img/screens/ota.png "Receiving an update")
-![Boot screen: press BOOT to enter recovery](/assets/img/screens/boot.png "The 2-second boot prompt")
+![Boot screen: Press BOOT for rescue](/assets/img/screens/boot.png "The 2-second boot prompt")
 
 A kernel update never overwrites the running version:
 
@@ -59,7 +59,7 @@ A kernel update never overwrites the running version:
 3. Only when the host confirms it within 60 seconds is the new version marked valid.
 4. If it is not confirmed within 60 seconds, or it crashes and restarts during that time, the bootloader automatically goes back to the previous version.
 
-After a rollback, the screen shows **Rolled back** (「已回滚」) and the indicator light flashes red.
+After a rollback, the screen shows **Rolled back** and the indicator light flashes red.
 
 A confirmed version does not need confirming again on later boots.
 
@@ -69,16 +69,16 @@ A confirmed version does not need confirming again on later boots.
 |---|---|
 | A new kernel is not confirmed | Automatic rollback to the previous kernel; if there is no usable previous kernel, the device falls back to rescue firmware |
 | The kernel crashes 3 times in a row | Automatic switch to rescue firmware. The count resets after 30 seconds of stable running |
-| You press BOOT within the 2 seconds the boot screen shows **Press BOOT to enter recovery** (「按 BOOT 进入恢复」) | Switch to rescue firmware |
+| You press BOOT within the 2 seconds the boot screen shows **Press BOOT for rescue** | Switch to rescue firmware |
 | None of the above works | Hold BOOT while plugging in USB to enter download mode, then reinstall |
 
 ## Rescue firmware
 
-![Rescue firmware home: rescue mode, waiting for a kernel](/assets/img/screens/rescue.png "Rescue firmware home screen")
+![Rescue firmware home: Rescue mode, Waiting for kernel push](/assets/img/screens/rescue.png "Rescue firmware home screen")
 
 While the device runs rescue firmware:
 
-- The status bar shows **Rescue mode** (「恢复模式」), the home screen reads **Waiting for kernel** (「等待推送内核」), and the indicator light slowly flashes amber.
+- The status bar shows **Rescue mode**, the home screen reads **Waiting for kernel push**, and the indicator light slowly flashes amber.
 - Wi-Fi, Wi-Fi setup, logs, and receiving kernel updates work.
 - There is no keyboard and mouse, no apps, no macros, no device web app, and no pairing over Wi-Fi with the BOOT button.
 - The USB serial port is always available.

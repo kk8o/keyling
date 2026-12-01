@@ -29,6 +29,13 @@ export function pngSize(file) {
     return b.readUInt32BE(12) === 0x49484452 ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
   } catch { return null; }
 }
+/** 设备屏幕图按语言取：英文页用 screens/en/ 里的同名图（英文界面），没有的（应用的真机截屏）回落到中文那张。 */
+export function screenSrc(href, locale = 'zh') {
+  if (locale === 'zh' || !href.startsWith('/assets/img/screens/')) return href;
+  const alt = href.replace('/assets/img/screens/', `/assets/img/screens/${locale}/`);
+  return fs.existsSync(path.join(PUBLIC, alt.slice(1))) ? alt : href;
+}
+
 export const publicPng = (href) => (href.startsWith('/assets/') ? pngSize(path.join(PUBLIC, href.slice(1))) : null);
 
 // ---------------------------------------------------------------- 代码块
@@ -147,7 +154,7 @@ export function renderMarkdown(md, { file = '', locale = 'zh' } = {}) {
         const imgs = tokens.filter((t) => t.type === 'image');
         const others = tokens.filter((t) => t.type !== 'image' && t.type !== 'br' && !(t.type === 'text' && !t.text.trim()));
         if (!imgs.length || others.length) return `<p>${this.parser.parseInline(tokens)}</p>\n`;
-        return `<div class="shots">${imgs.map((t) => shotFigure(t, notes, L)).join('')}</div>\n`;
+        return `<div class="shots">${imgs.map((t) => shotFigure({ ...t, href: screenSrc(t.href, locale) }, notes, L)).join('')}</div>\n`;
       },
       blockquote({ tokens }) {
         const body = this.parser.parse(tokens);

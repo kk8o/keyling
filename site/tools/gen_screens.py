@@ -9,18 +9,24 @@
 
 设备屏幕的图一律放大 2 倍（最近邻，不糊），页面上按一半尺寸显示，高分屏下仍是清晰的像素。
 
+英文页（/en/）用英文界面的样张，放 screens/en/（同名文件）；官网按语言取，en/ 里没有的（真机截屏：
+应用与宏的画面，文字由应用决定）回落到中文那张。默认两种语言都生成；`--lang zh|en` 只生成一种。
+
 用法（仓库根目录；要有 out/fonts 里的源字体与 out/ui 的截屏）：
     uv run --project host python site/tools/gen_screens.py
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "site" / "public" / "assets" / "img" / "screens"
+LANG = sys.argv[sys.argv.index("--lang") + 1] if "--lang" in sys.argv else None
+BASE = ROOT / "site" / "public" / "assets" / "img" / "screens"
+OUT = BASE / "en" if LANG == "en" else BASE
 SCALE = 2
 BAR = 24   # 状态栏高度
 
@@ -51,7 +57,7 @@ def up(im: Image.Image) -> Image.Image:
 
 
 def mockups() -> int:
-    sys.argv = [sys.argv[0], "--crystal"]            # ui_mockup 在导入时看这个开关
+    sys.argv = [sys.argv[0], "--crystal", "--lang", LANG or "zh"]   # ui_mockup 在导入时看这些开关
     sys.path.insert(0, str(ROOT / "tools"))
     import ui_mockup as mk
 
@@ -99,10 +105,19 @@ def real() -> int:
 
 
 def main() -> None:
+    if LANG not in (None, "zh", "en"):
+        raise SystemExit("--lang 只认 zh / en")
     OUT.mkdir(parents=True, exist_ok=True)
+    if LANG == "en":                                  # 英文只出样张；真机截屏是应用的画面，回落到中文那张
+        a = mockups()
+        total = sum(f.stat().st_size for f in OUT.glob("*.png"))
+        print(f"英文样张 {a} 张 → {OUT.relative_to(ROOT)}（共 {total // 1024} KB）")
+        return
     a, b = mockups(), real()
     total = sum(f.stat().st_size for f in [*OUT.glob("*.png"), OUT.parent / "demo-pelican.png"] if f.is_file())
     print(f"样张 {a} 张、真机与示例 {b} 张 → {OUT.relative_to(ROOT)}（共 {total // 1024} KB）")
+    if LANG is None:                                  # ui_mockup 导入时定语言，英文版另起一个进程
+        subprocess.run([sys.executable, __file__, "--lang", "en"], check=True)
 
 
 if __name__ == "__main__":

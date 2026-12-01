@@ -85,7 +85,7 @@ These take priority over apps and cannot be changed.
 |---|---|---|
 | During output, or while the network source is armed | Press | **Emergency stop**: the moment the button goes down, clears the queue, releases all keys and mouse buttons, and disarms, without waiting for gesture detection |
 | While a pairing request is shown | Click / double-click | Allow / deny |
-| Within the 2 seconds the boot screen shows **Press BOOT to enter recovery** (「按 BOOT 进入恢复」) | Press | Enters rescue firmware |
+| Within the 2 seconds the boot screen shows **Press BOOT for rescue** | Press | Enters rescue firmware |
 | Before plugging in USB | Hold, then plug in | Enters the chip's download mode, for installing firmware and unbricking |
 
 The emergency-stop press does not count as a click, does not count as allowing or denying a pairing, and does not enter Wi-Fi setup no matter how long you hold it. After an emergency stop, press BOOT once more to restore the app's output access; only that press is handled as a normal gesture.

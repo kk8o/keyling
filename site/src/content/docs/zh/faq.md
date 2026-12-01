@@ -31,7 +31,7 @@ order: 300
 
 ### 刷完显示「恢复模式」
 
-设备进了恢复固件，没有进入内核。在线安装目前是测试版，「刷完直接进入内核」尚未在真机上验证。处理办法见 [更新与恢复](/docs/update-recovery)，并请到 [GitHub Issues](https://github.com/kk8o/keyling/issues) 反馈。
+设备进了恢复固件，没有进入内核。在线安装目前是测试版；在真机上，全新安装与只更新固件刷完都直接进入内核，正常不会这样。处理办法见 [更新与恢复](/docs/update-recovery)，并请到 [GitHub Issues](https://github.com/kk8o/keyling/issues) 反馈。
 
 ### 能不能用别的开发板
 

@@ -31,7 +31,7 @@ The device is still in download mode after writing finishes. Unplug it and plug 
 
 ### The screen shows Rescue mode after flashing
 
-**Rescue mode** (「恢复模式」) means the device booted into the rescue firmware instead of the kernel. The web installer is currently in beta, and booting straight into the kernel after flashing has not yet been verified on real hardware. For what to do, see [Updates and recovery](/en/docs/update-recovery), and please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues).
+**Rescue mode** means the device booted into the rescue firmware instead of the kernel. The web installer is currently in beta; on real hardware, both clean install and update firmware only boot straight into the kernel after flashing, so this should not happen. For what to do, see [Updates and recovery](/en/docs/update-recovery), and please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues).
 
 ### Can I use a different board
 
@@ -54,7 +54,7 @@ The official firmware supports only the Waveshare ESP32-S3-LCD-1.47. The screen,
 
 ### The screen shows Offline
 
-**Not connected** (「未联网」) means the device is not connected to Wi-Fi. Hold BOOT for 5 seconds to enter Wi-Fi setup and choose a network again.
+**Not connected** in place of the IP address, or **Offline** on the right of the home screen, means the device is not connected to Wi-Fi. Hold BOOT for 5 seconds to enter Wi-Fi setup and choose a network again.
 
 ### My Wi-Fi isn't listed during setup
 
@@ -70,7 +70,7 @@ The device switches channels when it connects to the router, which kicks your ph
 
 ### I entered Wi-Fi setup but don't want to change networks
 
-On the setup page, tap **Keep current network, close hotspot** (「不换了，关掉热点」), or hold BOOT on the device for 5 seconds again. If you do nothing, the device returns to a remembered network on its own after a while.
+On the setup page, tap **Keep current network, close hotspot**, or hold BOOT on the device for 5 seconds again. If you do nothing, the device returns to a remembered network on its own after a while.
 
 ### The device's IP address changed
 
