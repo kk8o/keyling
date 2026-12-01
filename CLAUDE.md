@@ -4,7 +4,7 @@
 
 仓库 keyling（GitHub kk8o/keyling，公开，MIT）：根目录是硬件层，`sdk/` 是软件层（见 sdk/README.md），`site/` 是官网静态页。
 
-微雪 ESP32-S3-LCD-1.47 的本地开发环境与设备程序管理系统。设计见 docs/design.md，接口见 docs/interfaces.md，Lua 应用见 docs/lua.md，改动前先读。各阶段实测记录：docs/m0.md、m1.md、m2-m4.md。换电脑见 docs/new-machine.md。
+微雪 ESP32-S3-LCD-1.47 的本地开发环境与设备程序管理系统。设计见 docs/design.md，接口见 docs/interfaces.md，Lua 应用见 docs/lua.md，改动前先读。各阶段实测记录：docs/m0.md、m1.md、m2-m4.md。换电脑见 docs/new-machine.md（只在本地，不进 git）。
 
 ## 环境
 

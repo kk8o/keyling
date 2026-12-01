@@ -6,6 +6,8 @@ __pycache__/
 *.pyc
 /out/
 /secrets/
+# 换电脑说明（含本机迁移细节），只留本地
+/docs/new-machine.md
 .venv/
 /web/node_modules/
 /web/dist/
