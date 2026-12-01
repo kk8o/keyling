@@ -170,7 +170,7 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
         <div class="win-bar" aria-hidden="true"><i></i><i></i><i></i><span>http://192.168.1.50</span></div>
         {WEB_TABS.map((k) => (
           <figure role="tabpanel" id={`wp-${k}`} aria-labelledby={`wt-${k}`}>
-            <a href={`/assets/img/web/${k}.png`} title={T.web.fullSize}><img src={`/assets/img/web/${k}.png`} width="1440" height="900" alt={T.web.pages[k].alt} loading="lazy" decoding="async"></a>
+            <a href={screenSrc(`/assets/img/web/${k}.png`, locale)} title={T.web.fullSize}><img src={screenSrc(`/assets/img/web/${k}.png`, locale)} width="1440" height="900" alt={T.web.pages[k].alt} loading="lazy" decoding="async"></a>
             <figcaption><b>{T.web.pages[k].name}</b>{T.web.pages[k].text}</figcaption>
           </figure>
         ))}

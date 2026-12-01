@@ -7,7 +7,7 @@
 - 语气：与中文一致，短句、陈述、少形容词。用第二人称 you，不用 we。标题用 Sentence case（只首字母大写），不用 Title Case。
 - 产品名 **Keyling**（英文页不写「键灵」）。代号 `stick`、`stick-xxxxxx`、`X-Stick-*`、`_stick._tcp` 原样保留。
 - 命令、路径、JSON 字段、错误代码、代码块里的内容一律不译；代码块里的中文注释译成英文；示例数据里的中文（如宏名「画图测试」）保留并在正文里给出英文释义。
-- 设备屏幕（12-01 起）有中英两套界面，英文页的屏幕截图用英文版（`screens/en/`，`site/tools/gen_screens.py` 生成），写屏幕上的文字直接用英文名加粗。设备网页目前只有中文：写网页上的文字时用英文名加粗，第一次出现时在半角括号里给出中文原文，如 **Settings** (「设置」)，之后只用英文名。英文名都用下面「界面文字」一节定好的。
+- 设备屏幕（12-01 起）有中英两套界面，英文页的屏幕截图用英文版（`screens/en/`，`site/tools/gen_screens.py` 生成），写屏幕上的文字直接用英文名加粗。设备网页（12-01 起）也有中英两套，写网页上的文字直接用英文名加粗，不再在括号里给中文原文。英文名都用下面「界面文字」一节定好的。
 - 站内链接：中文页 `/docs/xxx` → 英文页 `/en/docs/xxx`；`/install` → `/en/install`；首页 `/` → `/en/`。图片路径不变（`/assets/...`）。外部链接不变。
 - 页内锚点：英文标题的锚点按 github-slugger 规则生成（全小写、空格变连字符、去掉标点），链接到别的英文文档的小节时照此写。
 - 提示框：`> **提示**` → `> **Tip**`，`> **注意**` → `> **Note**`，`> **警告**` → `> **Warning**`。
@@ -177,3 +177,28 @@
 | 滚轮 上 / 滚轮 下 / 绝对定位 / 移动 | Wheel up / Wheel down / Absolute / Moving |
 | 主机急停 · 键已松开（停止面板） | Host · Keys released（原因只写来源：BOOT / Host / Lease / USB） |
 | 队列已清空 / 主机没有续租约 | Queue cleared / Host didn't renew lease |
+
+### 设备网页（2026-12-01 起有英文版）
+
+顶栏右边 English / 中文 切换；配对后连设备屏幕一起换。窄屏放不下时可用更短的词（如宏列表的「设为当前」窄屏写 **Select**）。
+
+| 中文 | 英文 |
+|---|---|
+| 首页 / 宏 / 接口 / 设置 / 说明 / 编辑宏 | Home / Macros / API / Settings / Help / Edit macro |
+| 配对（按钮） / 已配对 / 离线 / 在线 | Pair / Paired / Offline / Online |
+| 配对这个浏览器 / 取消这个浏览器的配对 | Pair this browser / Unpair this browser |
+| 要配对 / 先配对 / 只在内核 | Pairing required / Pair first / Kernel only |
+| 当前宏 / BOOT 未生效 / 宏播放器 / 开机自动启动 | Current macro / BOOT inactive / Macro player / Start on boot |
+| 接入 Agent / 常用 / 网页工具 | Connect an agent / Shortcuts / Web app |
+| 新建 / 编辑 / 设为当前 / 试运行 / 复制一份 / 导入 / 导出 / 删除 | New / Edit / Set as current / Test run / Duplicate / Import / Export / Delete |
+| 移到 TF 卡 / 移回设备 / 没插 TF 卡 | Move to microSD / Move to device / No microSD card |
+| 积木 / 手写 / 看 JSON / 收起 JSON | Blocks / Handwritten / View JSON / Hide JSON |
+| 按键 / 打字 / 按住 / 松开 / 等待 / 重复 / 移到 / 移动 / 点击 / 滚轮 | Key / Type / Key down / Key up / Wait / Repeat / Move to / Move / Click / Scroll |
+| 按住鼠标 / 松开鼠标 / 左键 / 右键 / 中键 / 后退键 / 前进键 | Mouse down / Mouse up / Left / Right / Middle / Back / Forward |
+| 单击 / 双击 / 三击 / 录键 / 放进重复 / 移出重复 | Single / Double / Triple / Record key / Wrap in repeat / Move out of repeat |
+| 一轮约 / 步数 / 毫秒 | Run time / Steps / ms |
+| 添加网络 / 忘记 / 网络名称 / 上次连上 | Add network / Forget / Network name / Last connected |
+| 时间与时区 / 设备时间 / 设备时区 / 还没校时 | Time and time zone / Device time / Time zone / Not synced yet |
+| 设备与固件 / 内核 / 恢复固件 / 内存 / 找设备 / 重启 | Device and firmware / Kernel / Rescue firmware / Memory / Find device / Restart |
+| 请求体 / 发送 / 我知道 | Request body / Send / I understand |
+| 复制（到剪贴板） / 已复制 / 已保存 / 已删除 / 已忘记 | Copy / Copied / Saved / Deleted / Forgotten |

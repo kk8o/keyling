@@ -20,7 +20,7 @@ The full protocol is on GitHub in [docs/interfaces.md](https://github.com/kk8o/k
 
 ![The API page: pick an endpoint on the left, send a request and see the response on the right](/assets/img/web/api.png "The API page of the device web app")
 
-The **API** (「接口」) page of the device web app lists every endpoint, at `http://<device-address>/#/api`. Select an endpoint to read its description, fill in parameters, and send it live; the browser handles signing. Endpoints that press keys, reboot the device, or change data require you to tick a confirmation box before sending.
+The **API** page of the device web app lists every endpoint, at `http://<device-address>/#/api`. Select an endpoint to read its description, fill in parameters, and send it live; the browser handles signing. Endpoints that press keys, reboot the device, or change data require you to tick a confirmation box before sending.
 
 ## Pairing
 

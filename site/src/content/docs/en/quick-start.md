@@ -54,22 +54,22 @@ The device has to switch channels while connecting, so your phone may briefly dr
 ![Pairing request: a 4-digit number, click BOOT to allow](/assets/img/screens/pair.png "The pairing request on the screen")
 
 1. On your computer, open the address shown on the device screen in a browser, for example `http://192.168.1.50`. You can also use `http://stick-xxxxxx.local/`.
-2. Click **Pair** (「配对」) in the top-right corner. The page shows a 4-digit number.
+2. Click **Pair** in the top-right corner. The page shows a 4-digit number.
 3. The device screen shows a pairing request with the same number. Check that they match, then **click BOOT** to allow. A double-click denies. The request is valid for 30 seconds.
 
 An unpaired browser can only view status; editing macros and calling the API both require pairing first.
 
 ## 4. Your first macro
 
-1. Go to the **Macros** (「宏」) page and click **New** (「新建」).
-2. Enter a macro name, for example `hello`. Add a **Type** (「打字」) block and set its text to `hello`.
-3. Click **Save** (「保存」), go back to the macro list, and click **Set as current** (「设为当前」) on this macro.
+1. Go to the **Macros** page and click **New**.
+2. Enter a macro name, for example `hello`. Add a **Type** block and set its text to `hello`.
+3. Click **Save**, go back to the macro list, and click **Set as current** on this macro.
 4. On your computer, open Notepad, bring it to the foreground, and switch your input method to English.
 5. **Click the BOOT button on the device**. `hello` appears in Notepad.
 
 While the macro runs, an amber outline appears around the edges of the screen, along with the macro name and progress.
 
-> **Tip** If the page says the macro player is not running (「宏播放器没在运行」), click **Start** (「启动」). To have the device ready as soon as it powers on, click **Start on boot** (「开机自动启动」).
+> **Tip** If the page says the macro player is not running, click **Start**. To have the device ready as soon as it powers on, click **Start on boot**.
 
 > **Warning** Keystrokes go to whichever window is in the foreground. Switch to the window you want to control before running. Pressing BOOT at any time triggers an emergency stop and releases all keys immediately.
 

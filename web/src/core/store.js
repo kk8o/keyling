@@ -1,8 +1,15 @@
 // 全站共享状态与轮询：设备信息每 5 秒、监视页状态每 1 秒（已配对时）；页面隐藏时停（docs/web.md 第 4 节）。
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api.js';
+import { _setCur } from './i18n.js';
 
-export const S = { info: null, mon: null, apps: null, online: true, paired: !!api.getKey(), toast: null };
+// 网页语言（core/i18n.js）：这个浏览器选过就用它（localStorage），没选过跟设备（/v1/info 的 lang），设备没说就看浏览器语言
+export const LANG_LS = 'stick.lang';
+export function savedLang() { try { const v = localStorage.getItem(LANG_LS); return v === 'zh' || v === 'en' ? v : null; } catch { return null; } }
+const browserLang = () => (((navigator.languages && navigator.languages[0]) || navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+
+export const S = { info: null, mon: null, apps: null, online: true, paired: !!api.getKey(), toast: null, lang: savedLang() || browserLang() };
+_setCur(S.lang);
 
 /** 宏播放器的状态：'running' 在跑（单击 BOOT 有效）/ 'stopped' 装了没跑 / 'missing' 没装 / null 还不知道 */
 export function playerState(apps) {
@@ -13,7 +20,20 @@ export function playerState(apps) {
 }
 const subs = new Set();
 
-export function set(patch) { Object.assign(S, patch); subs.forEach(f => f()); }
+export function set(patch) {
+  if ('lang' in patch && patch.lang !== S.lang) _setCur(patch.lang);
+  Object.assign(S, patch);
+  subs.forEach(f => f());
+}
+
+/** 顶栏换语言：记在这个浏览器里；已配对时设备屏幕一起换（POST /v1/lang）。
+ *  返回 'both'（网页与设备都换了）、'web'（没配对，只换网页）或设备回的错误。 */
+export async function setLang(lang) {
+  try { localStorage.setItem(LANG_LS, lang); } catch { /* 隐私模式：这次照样换，只是不记住 */ }
+  set({ lang });
+  if (!S.paired) return 'web';
+  try { await api.postJSON('/v1/lang', { lang }); return 'both'; } catch (e) { return e; }
+}
 
 /** 订阅整个状态（小站点，够用） */
 export function useStore() {
@@ -30,7 +50,11 @@ async function tick() {
   timer = null;
   if (document.hidden) return;
   try {
-    if (n % 5 === 0 || !S.info) set({ info: await api.info(), online: true });
+    if (n % 5 === 0 || !S.info) {
+      const info = await api.info();
+      const follow = !savedLang() && (info.lang === 'zh' || info.lang === 'en') && info.lang !== S.lang;
+      set(follow ? { info, online: true, lang: info.lang } : { info, online: true });
+    }
     if (S.paired) set({ mon: await api.monitor().catch(e => (e.code === 'no_key' ? null : S.mon)) });
     if (S.paired && (n % 5 === 0 || !S.apps)) set({ apps: await api.getJSON('/v1/apps').catch(() => S.apps) });   // 宏播放器在不在跑
   } catch (e) {

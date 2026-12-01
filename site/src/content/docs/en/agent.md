@@ -19,7 +19,7 @@ The hardware layer only sends actions out on time. When an agent needs to "click
 ![The Connect an agent card on the device web app's home page](/assets/img/web/home.png "The Connect an agent card on the home page: copy the text and send it to your agent")
 
 1. Open the device web app's home page in a browser; see [Device web app](/en/docs/device-web).
-2. On the **Connect an agent** (「接入 Agent」) card, click **Copy** (「复制」) and send the prompt to your agent.
+2. On the **Connect an agent** card, click **Copy** and send the prompt to your agent.
 3. The agent reads `http://<device-address>/llms.txt`, installs the tools itself and requests pairing.
 4. When the pairing request appears on the device screen, check the number and click BOOT.
 

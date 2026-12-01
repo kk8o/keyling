@@ -1,7 +1,9 @@
-// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、时区、屏幕语言、设备与固件（找设备、重启）。
+// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、时区、设备与固件（找设备、重启）。
+// 网页与设备屏幕的语言在顶栏切换（main.js），这里不重复。
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText, kb, uptime } from '../core/ui.js';
 import { useStore, set, toast } from '../core/store.js';
+import { L } from '../core/i18n.js';
 import * as api from '../core/api.js';
 
 // 常用时区：IANA → POSIX TZ（设备只认 POSIX 串；表外的用命令行 stick tz，它从 tzdata 取）
@@ -19,7 +21,7 @@ const TZ = {
 
 function Confirm({ title, text, ok, danger = true, onOk, onClose }) {
   return html`<${Sheet} onClose=${onClose}><h2>${title}</h2><p class="dim" style="font-size:14px">${text}</p>
-    <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn ghost" onClick=${onClose}>取消</button>
+    <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn ghost" onClick=${onClose}>${L('取消', 'Cancel')}</button>
     <button class=${'btn' + (danger ? ' danger' : '')} onClick=${() => { onClose(); onOk(); }}>${ok}</button></div><//>`;
 }
 
@@ -30,30 +32,33 @@ function Wifi({ setDlg }) {
   const [pw, setPw] = useState('');
   const load = () => api.getJSON('/v1/wifi').then(setW, e => toast(errText(e), 'err'));
   useEffect(load, []);
-  const when = t => t ? new Date(t * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
-  const forget = n => setDlg({ title: `忘记「${n}」？`, ok: '忘记',
-    text: n === w.current ? '现在连着的就是它：先连着，掉线后不会再自动连回来。' : '之后在它附近不会自动连上，要重新配网。',
-    onOk: () => api.postJSON('/v1/wifi/forget', { ssid: n }).then(() => { toast('已忘记'); load(); }, e => toast(errText(e), 'err')) });
+  const when = t => t ? new Date(t * 1000).toLocaleString(L('zh-CN', 'en-GB'), { month: L('2-digit', 'short'), day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const forget = n => setDlg({ title: L(`忘记「${n}」？`, `Forget “${n}”?`), ok: L('忘记', 'Forget'),
+    text: n === w.current ? L('现在连着的就是它：先连着，掉线后不会再自动连回来。', 'This is the current network. The device stays connected for now but won’t reconnect after it drops.')
+      : L('之后在它附近不会自动连上，要重新配网。', 'The device won’t join it automatically again. You’ll need Wi-Fi setup to reconnect.'),
+    onOk: () => api.postJSON('/v1/wifi/forget', { ssid: n }).then(() => { toast(L('已忘记', 'Forgotten')); load(); }, e => toast(errText(e), 'err')) });
   const submit = () => {
-    if (!ssid.trim()) return toast('请输入网络名称', 'err');
-    if (pw && (pw.length < 8 || pw.length > 64)) return toast('密码要 8–64 位（开放网络留空）', 'err');
-    setDlg({ title: `换到「${ssid.trim()}」？`, ok: '连接', danger: false,
-      text: '设备会断开现在的网络去连它，这个网页会断开。连上后用新地址打开（屏幕上有 IP）；连不上设备会回到记住的网络。设备只支持 2.4 GHz。',
-      onOk: () => api.postJSON('/v1/wifi', { ssid: ssid.trim(), pass: pw }).then(() => { toast('已提交，设备正在换网络'); setAdd(false); setPw(''); },
+    if (!ssid.trim()) return toast(L('请输入网络名称', 'Enter a network name'), 'err');
+    if (pw && (pw.length < 8 || pw.length > 64)) return toast(L('密码要 8–64 位（开放网络留空）', 'Password must be 8–64 characters. Leave empty for open networks.'), 'err');
+    setDlg({ title: L(`换到「${ssid.trim()}」？`, `Switch to “${ssid.trim()}”?`), ok: L('连接', 'Connect'), danger: false,
+      text: L('设备会断开现在的网络去连它，这个网页会断开。连上后用新地址打开（屏幕上有 IP）；连不上设备会回到记住的网络。设备只支持 2.4 GHz。',
+        'The device leaves the current network to join this one, and this page will disconnect. Once connected, open the new address shown on the screen. If it fails, the device returns to a saved network. 2.4 GHz only.'),
+      onOk: () => api.postJSON('/v1/wifi', { ssid: ssid.trim(), pass: pw }).then(() => { toast(L('已提交，设备正在换网络', 'Sent. The device is switching networks.')); setAdd(false); setPw(''); },
         e => toast(errText(e), 'err')) });
   };
   return html`<div class="card"><div class="row"><${Icon} n="wifi" /><h2 class="grow">Wi-Fi</h2>
-      <button class="btn sm ghost" onClick=${() => setAdd(!add)}><${Icon} n="plus" />添加网络</button></div>
-    <p class="dim" style="font-size:13px;margin:6px 0 0">设备最多记住 ${w?.max || 3} 个网络，换地方时自动连上记住过的。</p>
-    ${!w ? html`<div class="empty">读取中…</div>` : html`<div class="list" style="margin-top:12px">
+      <button class="btn sm ghost" onClick=${() => setAdd(!add)}><${Icon} n="plus" />${L('添加网络', 'Add network')}</button></div>
+    <p class="dim" style="font-size:13px;margin:6px 0 0">${L(`设备最多记住 ${w?.max || 3} 个网络，换地方时自动连上记住过的。`,
+      `The device saves up to ${w?.max || 3} networks and joins a saved one automatically when in range.`)}</p>
+    ${!w ? html`<div class="empty">${L('读取中…', 'Loading…')}</div>` : html`<div class="list" style="margin-top:12px">
       ${w.networks.length ? w.networks.map(n => html`<div class=${'item' + (n.ssid === w.current ? ' cur' : '')}>
-        <div class="grow"><div class="row"><b class="ell">${n.ssid}</b>${n.ssid === w.current && html`<span class="tag ok">连着</span>`}</div>
-          <div class="meta">上次连上 ${when(n.last_ok)}${n.channel ? ` · 信道 ${n.channel}` : ''}</div></div>
-        <button class="btn sm ghost" onClick=${() => forget(n.ssid)}>忘记</button></div>`)
-        : html`<div class="empty">没有记住的网络</div>`}</div>`}
-    ${add && html`<div style="margin-top:12px"><div class="field"><label>网络名称</label><input value=${ssid} maxlength="32" onInput=${e => setSsid(e.target.value)} /></div>
-      <div class="field"><label>密码（开放网络留空）</label><input type="password" value=${pw} maxlength="64" onInput=${e => setPw(e.target.value)} /></div>
-      <div class="row" style="margin-top:12px"><button class="btn sm" onClick=${submit}>连接</button><button class="btn sm ghost" onClick=${() => setAdd(false)}>取消</button></div></div>`}
+        <div class="grow"><div class="row"><b class="ell">${n.ssid}</b>${n.ssid === w.current && html`<span class="tag ok">${L('连着', 'Connected')}</span>`}</div>
+          <div class="meta">${L('上次连上', 'Last connected')} ${when(n.last_ok)}${n.channel ? L(` · 信道 ${n.channel}`, ` · Channel ${n.channel}`) : ''}</div></div>
+        <button class="btn sm ghost" onClick=${() => forget(n.ssid)}>${L('忘记', 'Forget')}</button></div>`)
+        : html`<div class="empty">${L('没有记住的网络', 'No saved networks')}</div>`}</div>`}
+    ${add && html`<div style="margin-top:12px"><div class="field"><label>${L('网络名称', 'Network name')}</label><input value=${ssid} maxlength="32" onInput=${e => setSsid(e.target.value)} /></div>
+      <div class="field"><label>${L('密码（开放网络留空）', 'Password (empty for open networks)')}</label><input type="password" value=${pw} maxlength="64" onInput=${e => setPw(e.target.value)} /></div>
+      <div class="row" style="margin-top:12px"><button class="btn sm" onClick=${submit}>${L('连接', 'Connect')}</button><button class="btn sm ghost" onClick=${() => setAdd(false)}>${L('取消', 'Cancel')}</button></div></div>`}
   </div>`;
 }
 
@@ -63,22 +68,30 @@ function Player() {
   useEffect(load, []);
   const has = apps?.apps?.some(a => a.id === 'macro');
   const on = apps?.auto === 'macro';
-  const toggle = () => api.postJSON('/v1/apps/auto', { id: on ? null : 'macro' }).then(() => { toast(on ? '已取消开机启动' : '开机自动启动宏播放器'); load(); }, e => toast(errText(e), 'err'));
-  return html`<div class="card"><div class="row"><${Icon} n="macro" /><h2 class="grow">宏播放器</h2>
-      ${has && html`<button class=${'switch' + (on ? ' on' : '')} title="开机启动" onClick=${toggle} />`}</div>
-    <p class="dim" style="font-size:13px;margin:6px 0 0">${!apps ? '读取中…' : !has ? '设备上还没装宏播放器：stick push apps/macro。'
-      : `开机自动启动：${on ? '开' : '关'}。开着时设备一通电，单击 BOOT 就能运行当前宏。${apps.running === 'macro' ? '现在在运行。' : apps.running ? `现在在跑的是 ${apps.running}。` : ''}`}</p></div>`;
+  const toggle = () => api.postJSON('/v1/apps/auto', { id: on ? null : 'macro' })
+    .then(() => { toast(on ? L('已取消开机启动', 'Start on boot turned off') : L('开机自动启动宏播放器', 'Macro player will start on boot')); load(); }, e => toast(errText(e), 'err'));
+  const running = !apps ? '' : apps.running === 'macro' ? L('现在在运行。', 'Running now.')
+    : apps.running ? L(`现在在跑的是 ${apps.running}。`, `Currently running: ${apps.running}.`) : '';
+  return html`<div class="card"><div class="row"><${Icon} n="macro" /><h2 class="grow">${L('宏播放器', 'Macro player')}</h2>
+      ${has && html`<button class=${'switch' + (on ? ' on' : '')} title=${L('开机启动', 'Start on boot')} onClick=${toggle} />`}</div>
+    <p class="dim" style="font-size:13px;margin:6px 0 0">${!apps ? L('读取中…', 'Loading…')
+      : !has ? L('设备上还没装宏播放器：stick push apps/macro。', 'The macro player isn’t installed. Run stick push apps/macro.')
+      : on ? L(`开机自动启动：开。设备一通电，单击 BOOT 就能运行当前宏。${running}`, `Start on boot: on. Once powered, click BOOT to run the current macro. ${running}`)
+      : L(`开机自动启动：关。${running}`, `Start on boot: off. ${running}`)}</p></div>`;
 }
 
 function Pairing() {
   const s = useStore();
   const [ask, setAsk] = useState(false);
-  return html`<div class="card"><div class="row"><${Icon} n="key" /><h2 class="grow">配对</h2>
-      ${s.paired && html`<button class="btn sm ghost" onClick=${() => setAsk(true)}>取消这个浏览器的配对</button>`}</div>
-    <p class="dim" style="font-size:13px;margin:6px 0 0">${s.paired ? '这个浏览器已配对，能改宏、调接口。' : '这个浏览器还没配对。'}
-      设备只有一把配对密钥：浏览器、Agent、命令行（secrets/devices.json）用的都是它。网页或 Agent 申请时，人在设备上单击 BOOT 允许。</p>
-    ${ask && html`<${Confirm} title="取消这个浏览器的配对？" text="只删掉这个浏览器里存的密钥，设备和别的电脑不受影响。之后要再配对。" ok="取消配对"
-      onOk=${() => { api.setKey(null); set({ paired: false, mon: null }); toast('已取消配对'); }} onClose=${() => setAsk(false)} />`}</div>`;
+  return html`<div class="card"><div class="row"><${Icon} n="key" /><h2 class="grow">${L('配对', 'Pairing')}</h2>
+      ${s.paired && html`<button class="btn sm ghost" onClick=${() => setAsk(true)}>${L('取消这个浏览器的配对', 'Unpair this browser')}</button>`}</div>
+    <p class="dim" style="font-size:13px;margin:6px 0 0">${s.paired ? L('这个浏览器已配对，能改宏、调接口。', 'This browser is paired and can edit macros and call the API. ') : L('这个浏览器还没配对。', 'This browser isn’t paired. ')}
+      ${L('设备只有一把配对密钥：浏览器、Agent、命令行（secrets/devices.json）用的都是它。网页或 Agent 申请时，人在设备上单击 BOOT 允许。',
+        'The device has a single pairing key, shared by browsers, agents and the command line (secrets/devices.json). When the web app or an agent requests it, click BOOT on the device to allow.')}</p>
+    ${ask && html`<${Confirm} title=${L('取消这个浏览器的配对？', 'Unpair this browser?')}
+      text=${L('只删掉这个浏览器里存的密钥，设备和别的电脑不受影响。之后要再配对。', 'Only the key stored in this browser is removed; the device and other computers are not affected. You’ll need to pair again.')}
+      ok=${L('取消配对', 'Unpair')}
+      onOk=${() => { api.setKey(null); set({ paired: false, mon: null }); toast(L('已取消配对', 'Unpaired')); }} onClose=${() => setAsk(false)} />`}</div>`;
 }
 
 function TimeZone() {
@@ -87,58 +100,50 @@ function TimeZone() {
   const load = () => api.getJSON('/v1/time').then(setT, e => toast(errText(e), 'err'));
   useEffect(load, []);
   const same = t && t.zone === zone;
-  const apply = () => api.postJSON('/v1/time', { tz: TZ[zone], zone }).then(r => { setT(r); toast(`时区已设为 ${zone}`); }, e => toast(errText(e), 'err'));
-  return html`<div class="card"><div class="row"><${Icon} n="guide" /><h2 class="grow">时间与时区</h2></div>
-    ${!t ? html`<div class="empty">读取中…</div>` : html`
-      <div class="kv" style="margin-top:8px"><span>设备时间</span><span>${t.local || '还没校时'}</span></div>
-      <div class="kv"><span>设备时区</span><span>${t.zone || '—'} <code class="faint">${t.tz}</code></span></div>
-      <div class="kv"><span>这台电脑</span><span>${zone}</span></div>
-      ${same ? html`<p class="ok" style="font-size:13px">和这台电脑一致。</p>`
-        : TZ[zone] ? html`<button class="btn sm" style="margin-top:10px" onClick=${apply}>设为 ${zone}</button>`
-        : html`<p class="dim" style="font-size:13px">网页里没有 ${zone} 的规则，用命令行 <code>stick tz</code> 设（它从本机时区库取）。</p>`}`}</div>`;
-}
-
-const LANGS = { zh: '中文', en: 'English' };
-
-function Lang() {
-  const [l, setL] = useState(null);
-  useEffect(() => { api.getJSON('/v1/lang').then(setL, e => { setL(false); toast(errText(e), 'err'); }); }, []);
-  const pick = k => k !== l.lang && api.postJSON('/v1/lang', { lang: k }).then(r => { setL(r); toast(`屏幕语言：${LANGS[k]}`); }, e => toast(errText(e), 'err'));
-  return html`<div class="card"><div class="row"><${Icon} n="text" /><h2 class="grow">屏幕语言</h2>
-      ${l && html`<span class="seg">${(l.langs || Object.keys(LANGS)).map(k => html`<button class=${k === l.lang ? 'on' : ''} onClick=${() => pick(k)}>${LANGS[k] || k}</button>`)}</span>`}</div>
-    <p class="dim" style="font-size:13px;margin:6px 0 0">${l ? '设备屏幕的系统界面，改了立即生效；应用自己的文字不变。' : l === false ? '读取失败，固件可能太旧。' : '读取中…'}</p></div>`;
+  const apply = () => api.postJSON('/v1/time', { tz: TZ[zone], zone }).then(r => { setT(r); toast(L(`时区已设为 ${zone}`, `Time zone set to ${zone}`)); }, e => toast(errText(e), 'err'));
+  return html`<div class="card"><div class="row"><${Icon} n="guide" /><h2 class="grow">${L('时间与时区', 'Time and time zone')}</h2></div>
+    ${!t ? html`<div class="empty">${L('读取中…', 'Loading…')}</div>` : html`
+      <div class="kv" style="margin-top:8px"><span>${L('设备时间', 'Device time')}</span><span>${t.local || L('还没校时', 'Not synced yet')}</span></div>
+      <div class="kv"><span>${L('设备时区', 'Time zone')}</span><span>${t.zone || '—'} <code class="faint">${t.tz}</code></span></div>
+      <div class="kv"><span>${L('这台电脑', 'This computer')}</span><span>${zone}</span></div>
+      ${same ? html`<p class="ok" style="font-size:13px">${L('和这台电脑一致。', 'Matches this computer.')}</p>`
+        : TZ[zone] ? html`<button class="btn sm" style="margin-top:10px" onClick=${apply}>${L(`设为 ${zone}`, `Set to ${zone}`)}</button>`
+        : html`<p class="dim" style="font-size:13px">${L(html`网页里没有 ${zone} 的规则，用命令行 <code>stick tz</code> 设（它从本机时区库取）。`,
+          html`The web app has no rule for ${zone}. Use <code>stick tz</code> on the command line; it reads the local time zone database.`)}</p>`}`}</div>`;
 }
 
 function Device({ setDlg }) {
   const { info } = useStore();
   if (!info) return null;
   const ota = info.ota || {};
-  const slotTxt = sl => sl.state === 'empty' ? '空' : `${sl.version || ''} ${(sl.build || '').slice(0, 8)} · ${sl.state}`;
+  const slotTxt = sl => sl.state === 'empty' ? L('空', 'Empty') : `${sl.version || ''} ${(sl.build || '').slice(0, 8)} · ${sl.state}`;
   const act = (uri, msg) => api.postJSON(uri).then(() => toast(msg), e => toast(errText(e), 'err'));
-  return html`<div class="card"><div class="row"><${Icon} n="set" /><h2 class="grow">设备与固件</h2>
-      <button class="btn sm ghost" onClick=${() => act('/v1/identify', '设备在闪灯')}>找设备</button>
-      <button class="btn sm ghost" onClick=${() => setDlg({ title: '重启设备？', text: '十几秒后回来；在跑的宏会停下。', ok: '重启',
-        onOk: () => act('/v1/reboot', '正在重启') })}>重启</button></div>
+  return html`<div class="card"><div class="row"><${Icon} n="set" /><h2 class="grow">${L('设备与固件', 'Device and firmware')}</h2>
+      <button class="btn sm ghost" onClick=${() => act('/v1/identify', L('设备在闪灯', 'The device is flashing'))}>${L('找设备', 'Find device')}</button>
+      <button class="btn sm ghost" onClick=${() => setDlg({ title: L('重启设备？', 'Restart the device?'),
+        text: L('十几秒后回来；在跑的宏会停下。', 'It’s back in 10–20 seconds. A running macro will stop.'), ok: L('重启', 'Restart'),
+        onOk: () => act('/v1/reboot', L('正在重启', 'Restarting')) })}>${L('重启', 'Restart')}</button></div>
     <div style="margin-top:8px">
-      <div class="kv"><span>设备</span><span>${info.id} · ${info.mode === 'rescue' ? '恢复固件' : '内核'} · 运行 ${uptime(info.uptime_ms)}</span></div>
-      <div class="kv"><span>固件</span><span>${info.fw?.version} · <code>${(info.fw?.build || '').slice(0, 16)}</code></span></div>
-      ${(ota.slots || []).map(sl => html`<div class="kv"><span>${sl.label}${sl.label === ota.running ? '（运行中）' : ''}</span><span>${slotTxt(sl)}</span></div>`)}
-      <div class="kv"><span>网页工具</span><span>${info.www ? info.www.version : '—'}</span></div>
-      <div class="kv"><span>内存</span><span>内部 ${kb(info.heap?.internal_free)} · PSRAM ${kb(info.heap?.psram_free)}</span></div>
+      <div class="kv"><span>${L('设备', 'Device')}</span><span>${info.id} · ${info.mode === 'rescue' ? L('恢复固件', 'Rescue firmware') : L('内核', 'Kernel')} · ${L('运行', 'up')} ${uptime(info.uptime_ms)}</span></div>
+      <div class="kv"><span>${L('固件', 'Firmware')}</span><span>${info.fw?.version} · <code>${(info.fw?.build || '').slice(0, 16)}</code></span></div>
+      ${(ota.slots || []).map(sl => html`<div class="kv"><span>${sl.label}${sl.label === ota.running ? L('（运行中）', ' (running)') : ''}</span><span>${slotTxt(sl)}</span></div>`)}
+      <div class="kv"><span>${L('网页工具', 'Web app')}</span><span>${info.www ? info.www.version : '—'}</span></div>
+      <div class="kv"><span>${L('内存', 'Memory')}</span><span>${L('内部', 'Internal')} ${kb(info.heap?.internal_free)} · PSRAM ${kb(info.heap?.psram_free)}</span></div>
     </div>
-    <p class="faint" style="font-size:12px;margin:10px 0 0">更新固件用命令行 <code>stick deploy</code>（镜像要签名）。</p></div>`;
+    <p class="faint" style="font-size:12px;margin:10px 0 0">${L(html`更新固件用命令行 <code>stick deploy</code>（镜像要签名）。`,
+      html`To update firmware, use <code>stick deploy</code>. Images must be signed.`)}</p></div>`;
 }
 
 export default function Settings({ pair }) {
   const s = useStore();
   const [dlg, setDlg] = useState(null);
-  return html`<h1 style="margin-bottom:16px">设置</h1>
-    ${!s.paired && html`<div class="note" style="margin-bottom:14px"><${Icon} n="key" cls="warn" /><span class="grow">配对后才能看和改设置。</span>
-      <button class="btn sm" onClick=${pair}>配对</button></div>`}
+  return html`<h1 style="margin-bottom:16px">${L('设置', 'Settings')}</h1>
+    ${!s.paired && html`<div class="note" style="margin-bottom:14px"><${Icon} n="key" cls="warn" /><span class="grow">${L('配对后才能看和改设置。', 'Pair to view and change settings.')}</span>
+      <button class="btn sm" onClick=${pair}>${L('配对', 'Pair')}</button></div>`}
     <div class="stack">
       ${s.paired && html`<${Wifi} setDlg=${setDlg} /><${Player} />`}
       <${Pairing} />
-      ${s.paired && html`<${TimeZone} /><${Lang} /><${Device} setDlg=${setDlg} />`}
+      ${s.paired && html`<${TimeZone} /><${Device} setDlg=${setDlg} />`}
     </div>
     ${dlg && html`<${Confirm} ...${dlg} onClose=${() => setDlg(null)} />`}`;
 }

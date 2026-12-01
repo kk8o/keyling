@@ -13,8 +13,8 @@ A macro is a JSON file stored on the device that describes a series of keyboard 
 
 Macros are run by an app on the device, the **macro player**. The player must be running for a BOOT click to work:
 
-- When the device web app's home page or macro list says the macro player is not running (「宏播放器没在运行」), click **Start** (「启动」).
-- Turn on **Start on boot** (「开机自动启动」) in **Settings** (「设置」) so the device is ready as soon as it powers on.
+- When the device web app's home page or macro list says the macro player is not running, click **Start**.
+- Turn on **Start on boot** in **Settings** so the device is ready as soon as it powers on.
 
 ## BOOT controls
 
@@ -43,29 +43,29 @@ While a macro runs, the screen shows the monitor screen: macro name, mode, which
 
 ![Block editor: a column of blocks, with mode, step count, recording and test run on the right](/assets/img/web/edit.png "Block editor: the sample macro 填单 (Fill form)")
 
-On the **Macros** (「宏」) page of the device web app, click **New** (「新建」), or click **Edit** (「编辑」) on an existing macro.
+On the **Macros** page of the device web app, click **New**, or click **Edit** on an existing macro.
 
 | Block | Effect |
 |---|---|
-| **Key** (「按键」) | Tap a key or key combination, such as `ctrl+shift+s`. Click **Record key** (「录键」) to capture it by pressing it |
-| **Type** (「打字」) | Type a string of English text and symbols |
-| **Hold** / **Release** (「按住」/「松开」) | Hold down or release a key |
-| **Wait** (「等待」) | Wait a number of milliseconds; can be set to a random range |
-| **Move to** (「移到」) | Move the mouse to a position on the primary display, as a percentage |
-| **Move** (「移动」) | Move the mouse by a number of pixels, relative to where it is |
-| **Click** (「点击」) | Left, right or middle button; single, double or triple click |
-| **Hold mouse** / **Release mouse** (「按住鼠标」/「松开鼠标」) | Following moves carry the button with them, for dragging and drawing lines |
-| **Scroll** (「滚轮」) | Scroll a number of notches; positive is up |
-| **Repeat** (「重复」) | Repeat the blocks inside it a number of times; can be nested 4 levels deep |
+| **Key** | Tap a key or key combination, such as `ctrl+shift+s`. Click **Record key** to capture it by pressing it |
+| **Type** | Type a string of English text and symbols |
+| **Key down** / **Key up** | Hold down or release a key |
+| **Wait** | Wait a number of milliseconds; can be set to a random range |
+| **Move to** | Move the mouse to a position on the primary display, as a percentage |
+| **Move** | Move the mouse by a number of pixels, relative to where it is |
+| **Click** | Left, right or middle button; single, double or triple click |
+| **Mouse down** / **Mouse up** | Following moves carry the button with them, for dragging and drawing lines |
+| **Scroll** | Scroll a number of notches; positive is up |
+| **Repeat** | Repeat the blocks inside it a number of times; can be nested 4 levels deep |
 
 Each block can have a name, which is shown on the device screen when that step runs.
 
 Other features:
 
-- **Record** (「录制」): click **Start** (「开始」) and press keys on the page to generate blocks automatically. Typeable characters are merged into **Type** blocks, everything else becomes **Key** blocks, and pauses longer than 0.3 seconds insert **Wait** blocks. Key combinations the browser reserves for itself cannot be recorded; add them by hand.
+- **Record**: click **Start** and press keys on the page to generate blocks automatically. Typeable characters are merged into **Type** blocks, everything else becomes **Key** blocks, and pauses longer than 0.3 seconds insert **Wait** blocks. Key combinations the browser reserves for itself cannot be recorded; add them by hand.
 - **Right panel**: mode, step count, approximate time per round, and error count.
 - **Validation**: invalid blocks are marked in red, and a macro with errors cannot be saved.
-- **Test run** (「试运行」): save first; the page counts down 3 seconds, then runs the macro once without changing the current macro.
+- **Test run**: save first; the page counts down 3 seconds, then runs the macro once without changing the current macro.
 - **Export / import**: a macro is exported as a JSON file and imported on the macro list page.
 - **Save conflicts**: if someone else changed the macro after you opened it, the page lets you load their version, save yours as a copy, or overwrite.
 
@@ -75,12 +75,12 @@ Other features:
 
 | Action | Description |
 |---|---|
-| **Set as current** (「设为当前」) | Choose which macro a BOOT click runs |
+| **Set as current** | Choose which macro a BOOT click runs |
 | **Test run** | Count down 3 seconds, then run it once without changing the current macro |
-| **Duplicate** (「复制一份」) | Copy it under a new name |
-| **Move to microSD card** / **Move back to device** (「移到 TF 卡」/「移回设备」) | Move between device storage and the microSD card |
-| **Export JSON** (「导出 JSON」) | Download to your computer |
-| **Delete** (「删除」) | Cannot be undone |
+| **Duplicate** | Copy it under a new name |
+| **Move to microSD** / **Move to device** | Move between device storage and the microSD card |
+| **Export JSON** | Download to your computer |
+| **Delete** | Cannot be undone |
 
 In the web app, the current macro must be stored on the device, so that BOOT keeps working with the microSD card removed. That is why the current macro cannot be moved to the card or deleted directly: set another macro as current first.
 
@@ -144,7 +144,7 @@ For long sequences that need millisecond-accurate timing, use a timeline; see th
 
 The microSD card can hold two kinds of files:
 
-**Macros on the card.** Same format as macros on the device. They live in `/stick/data/macro/` on the card and are listed in the **microSD card** (「TF 卡」) group of the macro list. The card is a good place for backups and long recordings.
+**Macros on the card.** Same format as macros on the device. They live in `/stick/data/macro/` on the card and are listed in the **microSD card** group of the macro list. The card is a good place for backups and long recordings.
 
 **Timeline files.** The timeline is the device's low-level execution format: each record is 6 bytes and carries a precise time interval. Large timelines go on the card, and the device plays them while reading, without going through the network; a single file can be up to 16 MB. Timelines are generated by programs, not edited in the block editor.
 

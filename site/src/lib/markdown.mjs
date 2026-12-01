@@ -29,10 +29,11 @@ export function pngSize(file) {
     return b.readUInt32BE(12) === 0x49484452 ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
   } catch { return null; }
 }
-/** 设备屏幕图按语言取：英文页用 screens/en/ 里的同名图（英文界面），没有的（应用的真机截屏）回落到中文那张。 */
+/** 设备屏幕图与设备网页图按语言取：英文页用 screens/en/、web/en/ 里的同名图（英文界面），没有的（应用的真机截屏）回落到中文那张。 */
 export function screenSrc(href, locale = 'zh') {
-  if (locale === 'zh' || !href.startsWith('/assets/img/screens/')) return href;
-  const alt = href.replace('/assets/img/screens/', `/assets/img/screens/${locale}/`);
+  const m = /^\/assets\/img\/(screens|web)\//.exec(href);
+  if (locale === 'zh' || !m) return href;
+  const alt = href.replace(m[0], `${m[0]}${locale}/`);
   return fs.existsSync(path.join(PUBLIC, alt.slice(1))) ? alt : href;
 }
 

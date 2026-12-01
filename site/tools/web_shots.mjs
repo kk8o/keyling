@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // 给官网截设备网页的图：起假设备（site/tools/shots_fake.py，身份是占位值）与本地网页服务（web/tools/dev.mjs），
-// 用无头 Edge / Chrome 经 DevTools 协议按桌面显示器的尺寸（1440×900）逐页截图，存到 site/public/assets/img/web/。
+// 用无头 Edge / Chrome 经 DevTools 协议按桌面显示器的尺寸（1440×900）逐页截图，存到 site/public/assets/img/web/（英文版在 web/en/）。
 // 只用 Node 内置模块（Node 22 起自带 WebSocket）。浏览器用临时的用户目录，不碰你自己的浏览器资料。
 //
-// 用法（仓库根目录，先 `stick www build`）：node site/tools/web_shots.mjs
+// 用法（仓库根目录，先 `stick www build`）：node site/tools/web_shots.mjs [--lang zh|en]（不写就中英各出一套）
 //   环境变量 BROWSER 可指定浏览器的可执行文件。
 import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const OUT = path.join(REPO, 'site', 'public', 'assets', 'img', 'web');
+const OUT_ZH = path.join(REPO, 'site', 'public', 'assets', 'img', 'web');
 const KEY = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';   // 只给本机的假设备用
 const FAKE_PORT = 8790, WEB_PORT = 8780, CDP_PORT = 9377;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
@@ -23,12 +23,12 @@ const TIMEZONE = 'Asia/Shanghai';   // 与假设备的时区一致：设置页�
 // 按桌面显示器的尺寸截一屏（1440×900；要 1920×1080 改 DESKTOP 即可，但内容只占中间一半，缩小后字太小）。名字、地址、截之前在页面里跑的脚本（可省）；
 // 个别要别的尺寸的写 w / h / scale / mobile，maxH 是页面比视口长时最多截多高
 const DESKTOP = { w: 1440, h: 900 };
-const SHOTS = [
+const shotsFor = (en) => [
   { name: 'home', hash: '#/home' },
   { name: 'macros', hash: '#/macros' },
-  { name: 'edit', hash: `#/edit/fs/${encodeURIComponent('填单')}` },
+  { name: 'edit', hash: `#/edit/fs/${encodeURIComponent(en ? 'Fill form' : '填单')}` },   // 示例宏见 shots_fake.py
   { name: 'api', hash: '#/api',
-    js: "[...document.querySelectorAll('button')].find(b => b.textContent.includes('发送'))?.click()" },
+    js: `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${en ? 'Send' : '发送'}'))?.click()` },
   { name: 'settings', hash: '#/settings' },
   { name: 'guide', hash: '#/guide' },
 ];
@@ -96,7 +96,9 @@ async function cdp(wsUrl) {
   return { send, evaluate, close: () => ws.close() };
 }
 
-async function main() {
+async function shoot(lang) {
+  const en = lang === 'en';
+  const OUT = en ? path.join(OUT_ZH, 'en') : OUT_ZH;
   if (!fs.existsSync(path.join(REPO, 'web', 'dist', 'manifest.json'))) throw new Error('web/dist 不在：先 stick www build');
   fs.mkdirSync(OUT, { recursive: true });
   for (const port of [FAKE_PORT, WEB_PORT, CDP_PORT]) {
@@ -104,7 +106,7 @@ async function main() {
   }
 
   // 1. 假设备（装好宏播放器与示例宏后打印 ready）
-  const fake = run('uv', ['run', '--project', 'host', 'python', 'site/tools/shots_fake.py', '--port', String(FAKE_PORT), '--key', KEY]);
+  const fake = run('uv', ['run', '--project', 'host', 'python', 'site/tools/shots_fake.py', '--port', String(FAKE_PORT), '--key', KEY, '--lang', lang]);
   let err = '';
   fake.stderr.on('data', (d) => { err += d; });
   await new Promise((ok, bad) => {
@@ -131,9 +133,10 @@ async function main() {
   // 4. 先开一次页面，把配对密钥写进这个浏览器（相当于已经配对）
   await page.send('Page.navigate', { url: `${WEB}/` });
   await sleep(1500);
-  await page.evaluate(`localStorage.setItem('stick.key', '${KEY}')`);
+  await page.evaluate(`localStorage.setItem('stick.key', '${KEY}'); localStorage.setItem('stick.lang', '${lang}')`);
 
-  for (const shot of SHOTS) {
+  console.log(`-- ${lang} → ${path.relative(REPO, OUT)}`);
+  for (const shot of shotsFor(en)) {
     const s = { ...DESKTOP, ...shot };
     const scale = s.scale || SCALE;
     const metrics = (height) => page.send('Emulation.setDeviceMetricsOverride', { width: s.w, height, deviceScaleFactor: scale, mobile: !!s.mobile });
@@ -155,6 +158,16 @@ async function main() {
   cleanup();
   await sleep(500);
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+
+async function main() {
+  const i = process.argv.indexOf('--lang');
+  const langs = i > 0 ? [process.argv[i + 1]] : ['zh', 'en'];
+  for (const lang of langs) {
+    if (!['zh', 'en'].includes(lang)) throw new Error(`--lang 只认 zh / en：${lang}`);
+    await shoot(lang);
+    await sleep(1500);   // 等上一轮的进程树退干净、端口放出来
+  }
 }
 
 main().then(() => process.exit(0), (e) => { console.error(`失败：${e.message}`); process.exit(1); });

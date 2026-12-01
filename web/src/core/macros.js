@@ -1,6 +1,7 @@
 // 宏数据：设备 /data/macro/、卡上 /stick/data/macro/，当前宏 /data/macro/_current.json（docs/web.md 第 7 节）。
 // "_" 开头的文件与 kv.json（播放器的 kv 存储）不是宏。
 import * as api from './api.js';
+import { L } from './i18n.js';
 
 export const FS_DIR = '/data/macro', SD_DIR = '/stick/data/macro', CURRENT = '/data/macro/_current.json';
 export const PLAYER = 'macro';
@@ -23,7 +24,7 @@ export async function readMacro(where, name) {
 
 export async function writeMacro(where, name, doc) {
   const text = JSON.stringify(doc, null, 1);
-  if (new TextEncoder().encode(text).length > 16384) throw new api.ApiError('too_large', '宏文件超过 16 KB');
+  if (new TextEncoder().encode(text).length > 16384) throw new api.ApiError('too_large', L('宏文件超过 16 KB', 'Macro file is over 16 KB'));
   return (where === 'sd' ? api.sdPut : api.fsPut)(pathOf(where, name), text);
 }
 
@@ -81,8 +82,8 @@ export async function waitCurrent(where, name, timeoutMs = 3000) {
   return false;
 }
 
-/** 新名字：重名就加「副本」「副本 2」… */
+/** 新名字：重名就加「副本」「副本 2」…（英文 copy、copy 2） */
 export function freeName(base, taken) {
   if (!taken.includes(base)) return base;
-  for (let i = 1; ; i++) { const n = `${base} 副本${i > 1 ? ' ' + i : ''}`; if (!taken.includes(n)) return n; }
+  for (let i = 1; ; i++) { const n = `${base} ${L('副本', 'copy')}${i > 1 ? ' ' + i : ''}`; if (!taken.includes(n)) return n; }
 }

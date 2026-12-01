@@ -78,7 +78,7 @@ export default {
       settings: { name: 'Settings', alt: 'Settings page: Wi-Fi, macro player, pairing, time and time zone, device and firmware', text: 'Saved Wi-Fi networks, macro player start on boot, pairing, time zone and firmware info.' },
       guide: { name: 'Help', alt: 'Help page: what the device is, the BOOT gesture table, macros and safety notes', text: 'BOOT gestures, macro rules and safety notes, always at hand on the device.' },
     },
-    note: 'Captured in a 1440×900 desktop window; click an image to view it full size. Device IDs, addresses and Wi-Fi names are examples. The web app is currently in Chinese only.',
+    note: 'Captured in a 1440×900 desktop window; click an image to view it full size. Device IDs, addresses and Wi-Fi names are examples.',
   },
   screens: {
     eyebrow: 'Device screen',

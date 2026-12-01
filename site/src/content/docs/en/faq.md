@@ -86,7 +86,7 @@ The router assigned a new address. Go by what the screen shows; to keep it fixed
 
 ### The browser says the pairing key is wrong
 
-This message (「配对密钥不对」) means the device's key has changed, for example after a clean install or after pairing again over the USB serial port. Pair this browser again.
+The message **Pairing key mismatch. Pair again.** means the device's key has changed, for example after a clean install or after pairing again over the USB serial port. Pair this browser again.
 
 ### Can several browsers or computers be used at the same time
 
@@ -109,8 +109,8 @@ Keyling sends keystrokes to whichever window is in the foreground. Bring the tar
 
 ### The mouse position is wrong
 
-- The **Move to** (「移到」) block in macros and the absolute pointer map only to the computer's **primary display**.
-- **Move** (「移动」) is relative, so the actual distance depends on the computer's mouse acceleration settings. Use **Move to** for precise positioning.
+- The **Move to** block in macros and the absolute pointer map only to the computer's **primary display**.
+- **Move** is relative, so the actual distance depends on the computer's mouse acceleration settings. Use **Move to** for precise positioning.
 - To work by coordinates on a secondary display, use the [software-layer SDK](/en/docs/sdk).
 
 ### Can I use F13–F24 or the numeric keypad
@@ -125,8 +125,8 @@ The device remembers which keys the computer sees as held. After it reconnects t
 
 ### Clicking BOOT does nothing
 
-- The macro player is not running. Open the device web app; the home page will say so. Click **Start** (「启动」). You can turn on starting it at boot in **Settings** (「设置」).
-- No current macro is selected. On the **Macros** (「宏」) page, click **Set as current** (「设为当前」) on a macro.
+- The macro player is not running. Open the device web app; the home page will say so. Click **Start**. You can turn on starting it at boot in **Settings**.
+- No current macro is selected. On the **Macros** page, click **Set as current** on a macro.
 - An agent or the CLI has armed output: pressing BOOT is then an emergency stop, and the macro player doesn't receive the click.
 - You just triggered an emergency stop: press BOOT once more to resume; clicks after that run the macro.
 - A click takes effect 0.3 seconds after release, so that it can be told apart from a double-click.

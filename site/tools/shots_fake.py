@@ -61,27 +61,90 @@ SAMPLES = [
     ]),
 ]
 
+# 英文页截图用的示例宏（--lang en）：同样的步骤，名字、备注、标签换成英文
+SAMPLES_EN = [
+    ("Save and close", "once", "Save the current document, wait half a second, then close the window.", "fs", [
+        {"key": "ctrl+s", "label": "Save"},
+        {"wait": 500},
+        {"key": "alt+f4", "label": "Close window"},
+    ]),
+    ("Fill form", "loop", "Fills one row per run: name and ID, then Enter to the next row. Put the cursor in the first cell first.", "fs", [
+        {"type": "Zhang San", "label": "Name"},
+        {"key": "tab"},
+        {"type": "A-1024", "label": "ID"},
+        {"key": "tab"},
+        {"repeat": 3, "label": "Three options", "steps": [
+            {"key": "space"},
+            {"key": "tab"},
+        ]},
+        {"key": "enter", "label": "Next row"},
+        {"wait": [800, 1500], "label": "Wait for page"},
+    ]),
+    ("Screenshot to clipboard", "once", "Win+Shift+S, select the whole screen.", "fs", [
+        {"key": "gui+shift+s", "label": "Snipping tool"},
+        {"wait": 600},
+        {"moveto": [2, 4]},
+        {"press": "left"},
+        {"moveto": [98, 96], "label": "Select"},
+        {"release": "left"},
+    ]),
+    ("Weekly report", "once", "A long macro kept on the microSD card.", "sd", [
+        {"key": "gui+r"},
+        {"wait": 500},
+        {"type": "excel\n", "label": "Open spreadsheet"},
+        {"wait": 3000},
+        {"repeat": 12, "label": "Row by row", "steps": [
+            {"key": "down"},
+            {"key": "ctrl+c"},
+            {"wait": 200},
+        ]},
+    ]),
+]
+PAINT_EN = {"name": "Paint test",
+            "note": "Demo and regression test: opens Paint, draws a pelican riding a bicycle, colors the beak orange, "
+                    "writes a line of English. Needs a 1920×1080 primary display at 100% and an English input method.",
+            "labels": {"写字": "Write text", "打开画图": "Open Paint", "最大化": "Maximize", "涂鸟嘴": "Color the beak",
+                       "画车架": "Draw frame", "画车轮": "Draw wheels", "画鹈鹕": "Draw pelican"}}
+CURRENT = {"zh": "填单", "en": "Fill form"}
 
-def seed(url: str, key: bytes) -> None:
+
+def _relabel(steps: list, names: dict) -> None:
+    for st in steps:
+        if st.get("label") in names:
+            st["label"] = names[st["label"]]
+        if "steps" in st:
+            _relabel(st["steps"], names)
+
+
+def seed(url: str, key: bytes, lang: str = "zh") -> None:
     c = Client(url, key, timeout=10)
     ops.push(c, "apps/macro", start=True, settle=0.2)             # 宏播放器装上并启动
     ops.auto(c, macro.APP_ID)                                     # 开机自动启动
-    webops.macro_put(c, file=str(ROOT / "examples" / "macros" / "画图测试.json"), write_back=False)   # 不改仓库里的文件
-    for name, mode, note, where, steps in SAMPLES:
+    paint = ROOT / "examples" / "macros" / "画图测试.json"
+    if lang == "en":
+        doc = json.loads(paint.read_text(encoding="utf-8"))
+        doc["name"], doc["note"] = PAINT_EN["name"], PAINT_EN["note"]
+        _relabel(doc["steps"], PAINT_EN["labels"])
+        webops.macro_put(c, doc=doc)
+    else:
+        webops.macro_put(c, file=str(paint), write_back=False)   # 不改仓库里的文件
+    for name, mode, note, where, steps in (SAMPLES_EN if lang == "en" else SAMPLES):
         doc = {"v": 1, "name": name, "mode": mode, "author": "blocks", "rev": 1, "note": note, "steps": steps}
         webops.macro_put(c, doc=doc, sd=(where == "sd"))
-    webops.macro_select(c, "填单")
+    webops.macro_select(c, CURRENT[lang])
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--key", required=True, help="64 位十六进制；截图脚本把同一把写进浏览器")
+    ap.add_argument("--lang", choices=["zh", "en"], default="zh", help="示例宏与设备屏幕语言")
     a = ap.parse_args()
     key = bytes.fromhex(a.key)
 
     dev = fake.FakeDevice(key=key, dev_id=DEV_ID)
     dev.pair_auto = "approve"
+    dev.lang, dev.lang_chosen = a.lang, True
     dev.wifi_known = [{"ssid": WIFI, "pass": "", "channel": 6, "last_ok": int(time.time())},
                       {"ssid": "Office-5F", "pass": "", "channel": 11, "last_ok": int(time.time()) - 86400 * 3}]
     dev.wifi_current = WIFI
@@ -96,7 +159,7 @@ def main() -> None:
     srv = fake.make_server(dev, port=a.port)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        seed(f"http://127.0.0.1:{a.port}", key)
+        seed(f"http://127.0.0.1:{a.port}", key, a.lang)
         print(json.dumps({"ready": True, "port": a.port, "id": DEV_ID}), flush=True)
         while True:
             time.sleep(3600)

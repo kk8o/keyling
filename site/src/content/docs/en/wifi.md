@@ -29,7 +29,7 @@ While the hotspot is open, the screen shows the hotspot name, an 8-digit passwor
 4. The page shows, in turn: **Saved**, **Join network**, **Get IP address**.
 5. Once connected, both the page and the device screen show the IP address. The device's hotspot closes after 10 seconds, and your phone can switch back to its usual Wi-Fi.
 
-The setup page appears in your phone's language, unless a screen language has already been chosen on the device. Tap **English** / **中文** in the top-right corner to switch; the device screen switches with it. To change the screen language later, use **Settings** → **Screen language** (「设置」→「屏幕语言」) in the device web app, or run `stick lang zh|en`.
+The setup page appears in your phone's language, unless a screen language has already been chosen on the device. Tap **English** / **中文** in the top-right corner to switch; the device screen switches with it. To change it later, click **English** / **中文** on the right of the device web app's top bar (once paired, it switches the web app and the device screen together), or run `stick lang zh|en`.
 
 While connecting, the device has to switch channels, which may kick your phone off the hotspot. If that happens, look at the device screen: an IP address means it connected; if the hotspot QR code is still there, it didn't. Rejoin the hotspot and refresh the page to see why.
 
@@ -42,7 +42,7 @@ While connecting, the device has to switch channels, which may kick your phone o
 
 ## Wi-Fi passwords
 
-Host tools and agents never handle Wi-Fi passwords. The `stick` command line and the MCP server have no command for setting a password, and the endpoint that lists networks doesn't return passwords. Passwords are only entered by a person: on the setup page served by the device's hotspot, or in **Settings** (「设置」) in the device web app.
+Host tools and agents never handle Wi-Fi passwords. The `stick` command line and the MCP server have no command for setting a password, and the endpoint that lists networks doesn't return passwords. Passwords are only entered by a person: on the setup page served by the device's hotspot, or in **Settings** in the device web app.
 
 ## Saved networks
 
@@ -61,7 +61,7 @@ Two ways:
 | Method | Steps |
 |---|---|
 | On the device | Hold BOOT for 5 seconds to enter Wi-Fi setup, then follow the flow above |
-| Device web app | In **Settings**, click **Add network** (「添加网络」) and enter the name and password. The device leaves its current network to join the new one, and the web app disconnects with it; once connected, open the new address shown on the screen |
+| Device web app | In **Settings**, click **Add network** and enter the name and password. The device leaves its current network to join the new one, and the web app disconnects with it; once connected, open the new address shown on the screen |
 
 When changing networks from the web app, if the new network fails, the device goes back to a saved network.
 
@@ -70,7 +70,7 @@ When changing networks from the web app, if the new network fails, the device go
 | Where | How |
 |---|---|
 | Setup page | Tap **Forget** under **Saved networks** |
-| Device web app | Click **Forget** (「忘记」) in **Settings** |
+| Device web app | Click **Forget** in **Settings** |
 | Command line | `stick wifi-forget MyWiFi` |
 
 Forgetting the network you're connected to: the connection stays up for now, but once it drops, the device won't reconnect to it automatically.
@@ -104,4 +104,4 @@ If you can't find the device:
 - If the screen shows no IP and says **Not connected**, the device isn't on Wi-Fi; hold BOOT for 5 seconds to set it up again.
 - If the router gave the device a new address, trust the one on the screen.
 
-To tell which device is which, click **Find device** (「找设备」) in **Settings** in the device web app, or run `stick identify`: the screen and indicator light signal for 5 seconds.
+To tell which device is which, click **Find device** in **Settings** in the device web app, or run `stick identify`: the screen and indicator light signal for 5 seconds.

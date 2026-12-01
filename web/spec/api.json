@@ -1,118 +1,128 @@
 {
   "v": 1,
-  "about": "设备 HTTP 接口（docs/interfaces.md 为准）。网页「接口」页与在线调试用它；tests/test_api_spec.py 核对固件路由与假设备。auth：open 开放 / hmac 要签名。only：kernel 只在内核。risk：keys 会按键、reboot 会重启、offline 可能让设备离线、data 会改删数据。body：示例 JSON；\"binary\" 是二进制体（网页不能直接调）。resp：json（默认）、text、binary、rgb565（屏幕像素）。",
+  "about": "设备 HTTP 接口（docs/interfaces.md 为准）。网页「接口」页与在线调试用它；tests/test_api_spec.py 核对固件路由与假设备。auth：open 开放 / hmac 要签名。only：kernel 只在内核。risk：keys 会按键、reboot 会重启、offline 可能让设备离线、data 会改删数据。body：示例 JSON；\"binary\" 是二进制体（网页不能直接调）。resp：json（默认）、text、binary、rgb565（屏幕像素）。英文：组 name_en、接口 sum_en、参数 q_en（参数名 → 英文说明）；网页按语言取，缺了回落中文。",
   "groups": [
     {
       "name": "设备",
+      "name_en": "Device",
       "items": [
-        {"m": "GET", "p": "/v1/info", "auth": "open", "sum": "设备信息：编号、固件、内存、Wi-Fi、OTA 槽、TF 卡、网页版本"},
-        {"m": "GET", "p": "/v1/nonce", "auth": "open", "sum": "取一次性 nonce（签名用，60 秒有效；鉴权过的回复头 X-Stick-Nonce 也会附送）"},
-        {"m": "GET", "p": "/v1/status", "auth": "hmac", "sum": "状态总线快照：当前有哪些状态、事件"},
-        {"m": "GET", "p": "/v1/logs", "auth": "hmac", "sum": "日志环", "q": [["since", "只要这个序号之后的（上次的 next）"], ["max", "最多几行"]]},
-        {"m": "POST", "p": "/v1/identify", "auth": "hmac", "sum": "找设备：屏幕与灯珠提示 5 秒"},
-        {"m": "POST", "p": "/v1/reboot", "auth": "hmac", "sum": "回复后 0.5 秒重启", "risk": "reboot"},
-        {"m": "GET", "p": "/v1/lang", "auth": "hmac", "sum": "屏幕（系统界面）的语言：zh / en，chosen 表示有人选过"},
-        {"m": "POST", "p": "/v1/lang", "auth": "hmac", "sum": "设屏幕语言，存下并立即生效", "body": {"lang": "en"}},
-        {"m": "GET", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "时间与时区（POSIX TZ + IANA 名）"},
-        {"m": "POST", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "设时区，立即生效", "body": {"tz": "AEST-10AEDT,M10.1.0,M4.1.0/3", "zone": "Australia/Sydney"}},
-        {"m": "GET", "p": "/v1/button", "auth": "hmac", "only": "kernel", "sum": "BOOT 键事件环（单击 / 双击 / 长按 / 按住，stop 标记急停）", "q": [["since", "只要这个序号之后的"]]}
+        {"m": "GET", "p": "/v1/info", "auth": "open", "sum": "设备信息：编号、固件、内存、Wi-Fi、OTA 槽、TF 卡、网页版本", "sum_en": "Device info: ID, firmware, memory, Wi-Fi, OTA slots, microSD card, web app version"},
+        {"m": "GET", "p": "/v1/nonce", "auth": "open", "sum": "取一次性 nonce（签名用，60 秒有效；鉴权过的回复头 X-Stick-Nonce 也会附送）", "sum_en": "Get a one-time nonce for signing (valid 60 s; authenticated replies also carry X-Stick-Nonce)"},
+        {"m": "GET", "p": "/v1/status", "auth": "hmac", "sum": "状态总线快照：当前有哪些状态、事件", "sum_en": "Status bus snapshot: current states and events"},
+        {"m": "GET", "p": "/v1/logs", "auth": "hmac", "sum": "日志环", "sum_en": "Log ring", "q": [["since", "只要这个序号之后的（上次的 next）"], ["max", "最多几行"]], "q_en": {"since": "Only entries after this sequence number (the last next)", "max": "Max lines"}},
+        {"m": "POST", "p": "/v1/identify", "auth": "hmac", "sum": "找设备：屏幕与灯珠提示 5 秒", "sum_en": "Identify: screen and LED signal for 5 s"},
+        {"m": "POST", "p": "/v1/reboot", "auth": "hmac", "sum": "回复后 0.5 秒重启", "sum_en": "Restart 0.5 s after replying", "risk": "reboot"},
+        {"m": "GET", "p": "/v1/lang", "auth": "hmac", "sum": "屏幕（系统界面）的语言：zh / en，chosen 表示有人选过", "sum_en": "Screen (system UI) language: zh / en; chosen means someone picked it"},
+        {"m": "POST", "p": "/v1/lang", "auth": "hmac", "sum": "设屏幕语言，存下并立即生效", "sum_en": "Set the screen language; saved and applied immediately", "body": {"lang": "en"}},
+        {"m": "GET", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "时间与时区（POSIX TZ + IANA 名）", "sum_en": "Time and time zone (POSIX TZ + IANA name)"},
+        {"m": "POST", "p": "/v1/time", "auth": "hmac", "only": "kernel", "sum": "设时区，立即生效", "sum_en": "Set the time zone; applied immediately", "body": {"tz": "AEST-10AEDT,M10.1.0,M4.1.0/3", "zone": "Australia/Sydney"}},
+        {"m": "GET", "p": "/v1/button", "auth": "hmac", "only": "kernel", "sum": "BOOT 键事件环（单击 / 双击 / 长按 / 按住，stop 标记急停）", "sum_en": "BOOT button event ring (click / double-click / long press / hold; stop marks emergency stop)", "q": [["since", "只要这个序号之后的"]], "q_en": {"since": "Only entries after this sequence number"}}
       ]
     },
     {
       "name": "Wi-Fi",
+      "name_en": "Wi-Fi",
       "items": [
-        {"m": "GET", "p": "/v1/wifi", "auth": "hmac", "sum": "记住的网络（最多 3 个，最近连上的在前，不含密码）与正连着的"},
-        {"m": "POST", "p": "/v1/wifi", "auth": "hmac", "sum": "设为候选、约 1.5 秒后断开当前网络去连它；连上才记住，连不上回到记住的网络", "body": {"ssid": "家里", "pass": "密码 8–64 位"}, "risk": "offline"},
-        {"m": "POST", "p": "/v1/wifi/forget", "auth": "hmac", "sum": "忘记一个网络；不带 ssid = 全部清掉并进配网（设备离线，要人用手机重新配网）", "body": {"ssid": "旧网络"}, "risk": "offline"},
-        {"m": "GET", "p": "/prov/status", "auth": "open", "sum": "配网页轮询：候选网络的结果（只在配网期间）", "prov": true},
-        {"m": "GET", "p": "/prov/scan", "auth": "open", "sum": "附近网络（只在配网期间）", "prov": true},
-        {"m": "POST", "p": "/prov/wifi", "auth": "open", "sum": "配网页提交（表单 ssid、pass；只在配网期间）", "prov": true, "body": "form"},
-        {"m": "POST", "p": "/prov/forget", "auth": "open", "sum": "配网页忘记一个网络（表单 ssid；只在配网期间）", "prov": true, "body": "form"},
-        {"m": "POST", "p": "/prov/lang", "auth": "open", "sum": "配网页设屏幕语言（表单 lang=zh|en；只在配网期间）", "prov": true, "body": "form"},
-        {"m": "POST", "p": "/prov/leave", "auth": "open", "sum": "退出配网：放弃候选，关热点、回记住的网络（只在配网期间）", "prov": true, "body": {}}
+        {"m": "GET", "p": "/v1/wifi", "auth": "hmac", "sum": "记住的网络（最多 3 个，最近连上的在前，不含密码）与正连着的", "sum_en": "Saved networks (up to 3, most recent first, no passwords) and the current one"},
+        {"m": "POST", "p": "/v1/wifi", "auth": "hmac", "sum": "设为候选、约 1.5 秒后断开当前网络去连它；连上才记住，连不上回到记住的网络", "sum_en": "Set as candidate and switch to it in about 1.5 s; saved only once joined, otherwise returns to a saved network", "body": {"ssid": "家里", "pass": "密码 8–64 位"}, "risk": "offline"},
+        {"m": "POST", "p": "/v1/wifi/forget", "auth": "hmac", "sum": "忘记一个网络；不带 ssid = 全部清掉并进配网（设备离线，要人用手机重新配网）", "sum_en": "Forget a network; without ssid, clear all and enter Wi-Fi setup (device goes offline until set up from a phone)", "body": {"ssid": "旧网络"}, "risk": "offline"},
+        {"m": "GET", "p": "/prov/status", "auth": "open", "sum": "配网页轮询：候选网络的结果（只在配网期间）", "sum_en": "Setup page polling: candidate network result (Wi-Fi setup only)", "prov": true},
+        {"m": "GET", "p": "/prov/scan", "auth": "open", "sum": "附近网络（只在配网期间）", "sum_en": "Nearby networks (Wi-Fi setup only)", "prov": true},
+        {"m": "POST", "p": "/prov/wifi", "auth": "open", "sum": "配网页提交（表单 ssid、pass；只在配网期间）", "sum_en": "Setup page submit (form ssid, pass; Wi-Fi setup only)", "prov": true, "body": "form"},
+        {"m": "POST", "p": "/prov/forget", "auth": "open", "sum": "配网页忘记一个网络（表单 ssid；只在配网期间）", "sum_en": "Setup page forgets a network (form ssid; Wi-Fi setup only)", "prov": true, "body": "form"},
+        {"m": "POST", "p": "/prov/lang", "auth": "open", "sum": "配网页设屏幕语言（表单 lang=zh|en；只在配网期间）", "sum_en": "Setup page sets the screen language (form lang=zh|en; Wi-Fi setup only)", "prov": true, "body": "form"},
+        {"m": "POST", "p": "/prov/leave", "auth": "open", "sum": "退出配网：放弃候选，关热点、回记住的网络（只在配网期间）", "sum_en": "Leave setup: drop the candidate, close the hotspot, return to a saved network (Wi-Fi setup only)", "prov": true, "body": {}}
       ]
     },
     {
       "name": "配对",
+      "name_en": "Pairing",
       "items": [
-        {"m": "POST", "p": "/v1/pair", "auth": "open", "only": "kernel", "sum": "申请配对：屏幕弹 4 位数字，人单击 BOOT 允许（30 秒）", "body": {"name": "Claude Code"}},
-        {"m": "GET", "p": "/v1/pair", "auth": "open", "only": "kernel", "sum": "查配对结果；允许后第一次查询带密钥", "q": [["id", "POST 回的 id", true]]}
+        {"m": "POST", "p": "/v1/pair", "auth": "open", "only": "kernel", "sum": "申请配对：屏幕弹 4 位数字，人单击 BOOT 允许（30 秒）", "sum_en": "Request pairing: the screen shows a 4-digit code; click BOOT to allow (30 s)", "body": {"name": "Claude Code"}},
+        {"m": "GET", "p": "/v1/pair", "auth": "open", "only": "kernel", "sum": "查配对结果；允许后第一次查询带密钥", "sum_en": "Pairing result; the first query after approval includes the key", "q": [["id", "POST 回的 id", true]], "q_en": {"id": "id returned by POST"}}
       ]
     },
     {
       "name": "HID 键盘鼠标",
+      "name_en": "HID keyboard and mouse",
       "items": [
-        {"m": "GET", "p": "/v1/hid", "auth": "hmac", "only": "kernel", "sum": "HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）"},
-        {"m": "POST", "p": "/v1/hid/arm", "auth": "hmac", "only": "kernel", "sum": "解锁 HID 输出（租约；到期自动上锁、松开所有键），再调就是续期", "body": {"seconds": 60}, "risk": "keys"},
-        {"m": "POST", "p": "/v1/hid/disarm", "auth": "hmac", "only": "kernel", "sum": "急停并上锁"},
-        {"m": "POST", "p": "/v1/hid", "auth": "hmac", "only": "kernel", "sum": "发键盘鼠标动作（按键会打进电脑前台窗口）", "body": {"actions": [{"tap": "F5"}], "tag": "web"}, "risk": "keys"},
-        {"m": "POST", "p": "/v1/hid/timeline", "auth": "hmac", "only": "kernel", "sum": "时间线（6 字节记录，按理想时刻准时执行）", "q": [["tag", "批次标签"]], "body": "binary", "risk": "keys"},
-        {"m": "POST", "p": "/v1/hid/play_file", "auth": "hmac", "only": "kernel", "sum": "从 TF 卡边读边播时间线文件", "body": {"path": "/stick/macros/a.tl"}, "risk": "keys"},
-        {"m": "GET", "p": "/v1/hid/play_file", "auth": "hmac", "only": "kernel", "sum": "卡上时间线的播放状态"},
-        {"m": "POST", "p": "/v1/hid/play_file/stop", "auth": "hmac", "only": "kernel", "sum": "停播"},
-        {"m": "GET", "p": "/v1/monitor", "auth": "hmac", "only": "kernel", "sum": "监视页状态（屏幕右边：名字、模式、第几步、进度）"},
-        {"m": "POST", "p": "/v1/monitor", "auth": "hmac", "only": "kernel", "sum": "设监视页状态（整体替换）", "body": {"name": "填单", "mode": "单次", "state": "running", "line1": "第 1 步", "progress": 10}},
-        {"m": "POST", "p": "/v1/usb", "auth": "hmac", "only": "kernel", "sum": "USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）", "body": {"mode": "hid"}, "risk": "reboot"}
+        {"m": "GET", "p": "/v1/hid", "auth": "hmac", "only": "kernel", "sum": "HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）", "sum_en": "HID state: lease left, queue, held keys, LEDs (Num / Caps / Scroll)"},
+        {"m": "POST", "p": "/v1/hid/arm", "auth": "hmac", "only": "kernel", "sum": "解锁 HID 输出（租约；到期自动上锁、松开所有键），再调就是续期", "sum_en": "Arm HID output (lease; disarms and releases all keys on expiry). Call again to renew", "body": {"seconds": 60}, "risk": "keys"},
+        {"m": "POST", "p": "/v1/hid/disarm", "auth": "hmac", "only": "kernel", "sum": "急停并上锁", "sum_en": "Emergency stop and disarm"},
+        {"m": "POST", "p": "/v1/hid", "auth": "hmac", "only": "kernel", "sum": "发键盘鼠标动作（按键会打进电脑前台窗口）", "sum_en": "Send keyboard and mouse actions (keys go to the foreground window)", "body": {"actions": [{"tap": "F5"}], "tag": "web"}, "risk": "keys"},
+        {"m": "POST", "p": "/v1/hid/timeline", "auth": "hmac", "only": "kernel", "sum": "时间线（6 字节记录，按理想时刻准时执行）", "sum_en": "Timeline (6-byte records, executed at their scheduled times)", "q": [["tag", "批次标签"]], "q_en": {"tag": "Batch tag"}, "body": "binary", "risk": "keys"},
+        {"m": "POST", "p": "/v1/hid/play_file", "auth": "hmac", "only": "kernel", "sum": "从 TF 卡边读边播时间线文件", "sum_en": "Stream a timeline file from the microSD card", "body": {"path": "/stick/macros/a.tl"}, "risk": "keys"},
+        {"m": "GET", "p": "/v1/hid/play_file", "auth": "hmac", "only": "kernel", "sum": "卡上时间线的播放状态", "sum_en": "Playback state of the card timeline"},
+        {"m": "POST", "p": "/v1/hid/play_file/stop", "auth": "hmac", "only": "kernel", "sum": "停播", "sum_en": "Stop playback"},
+        {"m": "GET", "p": "/v1/monitor", "auth": "hmac", "only": "kernel", "sum": "监视页状态（屏幕右边：名字、模式、第几步、进度）", "sum_en": "Monitor screen state (right side: name, mode, step, progress)"},
+        {"m": "POST", "p": "/v1/monitor", "auth": "hmac", "only": "kernel", "sum": "设监视页状态（整体替换）", "sum_en": "Set the monitor screen state (replaces it)", "body": {"name": "填单", "mode": "单次", "state": "running", "line1": "第 1 步", "progress": 10}},
+        {"m": "POST", "p": "/v1/usb", "auth": "hmac", "only": "kernel", "sum": "USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）", "sum_en": "USB mode hid / serial; restarts after replying (no keyboard or mouse in serial)", "body": {"mode": "hid"}, "risk": "reboot"}
       ]
     },
     {
       "name": "应用与宏",
+      "name_en": "Apps and macros",
       "items": [
-        {"m": "GET", "p": "/v1/apps", "auth": "hmac", "only": "kernel", "sum": "应用列表、在跑的、自启动、内存"},
-        {"m": "POST", "p": "/v1/apps/start", "auth": "hmac", "only": "kernel", "sum": "启动应用（宏播放器是 macro）", "body": {"id": "macro"}},
-        {"m": "POST", "p": "/v1/apps/stop", "auth": "hmac", "only": "kernel", "sum": "停当前应用，回主页"},
-        {"m": "POST", "p": "/v1/apps/auto", "auth": "hmac", "only": "kernel", "sum": "设 / 取消开机自启动（id 为 null 取消）", "body": {"id": "macro"}},
-        {"m": "POST", "p": "/v1/apps/delete", "auth": "hmac", "only": "kernel", "sum": "删应用目录（不删它的数据目录）", "body": {"id": "hello"}, "risk": "data"},
-        {"m": "POST", "p": "/v1/apps/msg", "auth": "hmac", "only": "kernel", "sum": "发消息给在跑的应用；宏播放器：select / run / stop / reload", "body": {"data": {"cmd": "stop"}}},
-        {"m": "GET", "p": "/v1/apps/events", "auth": "hmac", "only": "kernel", "sum": "应用发的事件（app.emit）", "q": [["since", "只要这个序号之后的"], ["max", "最多几条"]]},
-        {"m": "POST", "p": "/v1/eval", "auth": "hmac", "only": "kernel", "sum": "在应用的 Lua 状态里跑一段代码（能调 hid，小心）", "body": {"code": "return sys.heap()", "timeout_ms": 2000}, "risk": "keys"}
+        {"m": "GET", "p": "/v1/apps", "auth": "hmac", "only": "kernel", "sum": "应用列表、在跑的、自启动、内存", "sum_en": "Apps, the running app, start on boot, memory"},
+        {"m": "POST", "p": "/v1/apps/start", "auth": "hmac", "only": "kernel", "sum": "启动应用（宏播放器是 macro）", "sum_en": "Start an app (the macro player is macro)", "body": {"id": "macro"}},
+        {"m": "POST", "p": "/v1/apps/stop", "auth": "hmac", "only": "kernel", "sum": "停当前应用，回主页", "sum_en": "Stop the current app and return home"},
+        {"m": "POST", "p": "/v1/apps/auto", "auth": "hmac", "only": "kernel", "sum": "设 / 取消开机自启动（id 为 null 取消）", "sum_en": "Set or clear start on boot (id null clears)", "body": {"id": "macro"}},
+        {"m": "POST", "p": "/v1/apps/delete", "auth": "hmac", "only": "kernel", "sum": "删应用目录（不删它的数据目录）", "sum_en": "Delete an app folder (keeps its data folder)", "body": {"id": "hello"}, "risk": "data"},
+        {"m": "POST", "p": "/v1/apps/msg", "auth": "hmac", "only": "kernel", "sum": "发消息给在跑的应用；宏播放器：select / run / stop / reload", "sum_en": "Message the running app; macro player: select / run / stop / reload", "body": {"data": {"cmd": "stop"}}},
+        {"m": "GET", "p": "/v1/apps/events", "auth": "hmac", "only": "kernel", "sum": "应用发的事件（app.emit）", "sum_en": "Events emitted by apps (app.emit)", "q": [["since", "只要这个序号之后的"], ["max", "最多几条"]], "q_en": {"since": "Only entries after this sequence number", "max": "Max entries"}},
+        {"m": "POST", "p": "/v1/eval", "auth": "hmac", "only": "kernel", "sum": "在应用的 Lua 状态里跑一段代码（能调 hid，小心）", "sum_en": "Run code in the app’s Lua state (can call hid; take care)", "body": {"code": "return sys.heap()", "timeout_ms": 2000}, "risk": "keys"}
       ]
     },
     {
       "name": "存储区文件",
+      "name_en": "Storage files",
       "items": [
-        {"m": "GET", "p": "/v1/fs/list", "auth": "hmac", "only": "kernel", "sum": "列目录（宏在 /data/macro）", "q": [["path", "目录，如 /data/macro", true]]},
-        {"m": "GET", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "读文件", "q": [["path", "文件，如 /data/macro/_current.json", true]], "resp": "text"},
-        {"m": "PUT", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "写文件（≤ 2 MB，自动建目录，先写临时文件再改名）", "q": [["path", "文件", true]], "body": "text", "risk": "data"},
-        {"m": "DELETE", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "删文件；recursive=1 连目录删", "q": [["path", "文件或目录", true], ["recursive", "1 = 连目录删"]], "risk": "data"}
+        {"m": "GET", "p": "/v1/fs/list", "auth": "hmac", "only": "kernel", "sum": "列目录（宏在 /data/macro）", "sum_en": "List a folder (macros are in /data/macro)", "q": [["path", "目录，如 /data/macro", true]], "q_en": {"path": "Folder, e.g. /data/macro"}},
+        {"m": "GET", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "读文件", "sum_en": "Read a file", "q": [["path", "文件，如 /data/macro/_current.json", true]], "q_en": {"path": "File, e.g. /data/macro/_current.json"}, "resp": "text"},
+        {"m": "PUT", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "写文件（≤ 2 MB，自动建目录，先写临时文件再改名）", "sum_en": "Write a file (≤ 2 MB; creates folders; writes a temp file, then renames)", "q": [["path", "文件", true]], "q_en": {"path": "File"}, "body": "text", "risk": "data"},
+        {"m": "DELETE", "p": "/v1/fs", "auth": "hmac", "only": "kernel", "sum": "删文件；recursive=1 连目录删", "sum_en": "Delete a file; recursive=1 deletes folders", "q": [["path", "文件或目录", true], ["recursive", "1 = 连目录删"]], "q_en": {"path": "File or folder", "recursive": "1 = also delete folders"}, "risk": "data"}
       ]
     },
     {
       "name": "TF 卡",
+      "name_en": "microSD card",
       "items": [
-        {"m": "GET", "p": "/v1/sd/list", "auth": "hmac", "only": "kernel", "sum": "列卡上的目录（最多 256 项）", "q": [["path", "目录，如 /stick", true]]},
-        {"m": "GET", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "读卡上的文件（一次 ≤ 1 MB，offset / length 分段）", "q": [["path", "文件", true], ["offset", "起点"], ["length", "长度"]], "resp": "text"},
-        {"m": "PUT", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "分块写卡上的文件（offset=0 新建，final=1 收尾改名）", "q": [["path", "文件", true], ["offset", "偏移", true], ["final", "1 = 最后一块"]], "body": "text", "risk": "data"},
-        {"m": "DELETE", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "删卡上的文件；recursive=1 连目录删（卡上原有的东西别删）", "q": [["path", "文件或目录", true], ["recursive", "1 = 连目录删"]], "risk": "data"}
+        {"m": "GET", "p": "/v1/sd/list", "auth": "hmac", "only": "kernel", "sum": "列卡上的目录（最多 256 项）", "sum_en": "List a folder on the card (up to 256 entries)", "q": [["path", "目录，如 /stick", true]], "q_en": {"path": "Folder, e.g. /stick"}},
+        {"m": "GET", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "读卡上的文件（一次 ≤ 1 MB，offset / length 分段）", "sum_en": "Read a file on the card (≤ 1 MB per request; use offset / length)", "q": [["path", "文件", true], ["offset", "起点"], ["length", "长度"]], "q_en": {"path": "File", "offset": "Start offset", "length": "Length"}, "resp": "text"},
+        {"m": "PUT", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "分块写卡上的文件（offset=0 新建，final=1 收尾改名）", "sum_en": "Write a card file in chunks (offset=0 creates, final=1 finishes and renames)", "q": [["path", "文件", true], ["offset", "偏移", true], ["final", "1 = 最后一块"]], "q_en": {"path": "File", "offset": "Offset", "final": "1 = last chunk"}, "body": "text", "risk": "data"},
+        {"m": "DELETE", "p": "/v1/sd", "auth": "hmac", "only": "kernel", "sum": "删卡上的文件；recursive=1 连目录删（卡上原有的东西别删）", "sum_en": "Delete a card file; recursive=1 deletes folders (leave existing card contents alone)", "q": [["path", "文件或目录", true], ["recursive", "1 = 连目录删"]], "q_en": {"path": "File or folder", "recursive": "1 = also delete folders"}, "risk": "data"}
       ]
     },
     {
       "name": "屏幕",
+      "name_en": "Screen",
       "items": [
-        {"m": "GET", "p": "/v1/snap", "auth": "hmac", "sum": "截屏：320×172 RGB565 原始像素", "resp": "rgb565"},
-        {"m": "GET", "p": "/v1/ui", "auth": "hmac", "only": "kernel", "sum": "界面对象树（坐标、文字）", "q": [["layer", "app / top / all"]]},
-        {"m": "GET", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "整屏样张预览的状态"},
-        {"m": "PUT", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "整屏显示一张 320×172 样张（RGB565）", "q": [["seconds", "显示几秒（1–600）"]], "body": "binary"},
-        {"m": "DELETE", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "撤掉样张预览"}
+        {"m": "GET", "p": "/v1/snap", "auth": "hmac", "sum": "截屏：320×172 RGB565 原始像素", "sum_en": "Screenshot: 320×172 raw RGB565 pixels", "resp": "rgb565"},
+        {"m": "GET", "p": "/v1/ui", "auth": "hmac", "only": "kernel", "sum": "界面对象树（坐标、文字）", "sum_en": "UI object tree (coordinates, text)", "q": [["layer", "app / top / all"]], "q_en": {"layer": "app / top / all"}},
+        {"m": "GET", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "整屏样张预览的状态", "sum_en": "Full-screen mockup preview state"},
+        {"m": "PUT", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "整屏显示一张 320×172 样张（RGB565）", "sum_en": "Show a 320×172 mockup full screen (RGB565)", "q": [["seconds", "显示几秒（1–600）"]], "q_en": {"seconds": "Seconds to show (1–600)"}, "body": "binary"},
+        {"m": "DELETE", "p": "/v1/ui/preview", "auth": "hmac", "only": "kernel", "sum": "撤掉样张预览", "sum_en": "Remove the mockup preview"}
       ]
     },
     {
       "name": "更新与引导",
+      "name_en": "Updates and boot",
       "items": [
-        {"m": "POST", "p": "/v1/ota", "auth": "hmac", "sum": "写签名固件镜像（stick deploy 用）", "q": [["slot", "kernel / rescue", true], ["reboot", "1 = 写完重启"]], "body": "binary", "risk": "reboot"},
-        {"m": "POST", "p": "/v1/ota/confirm", "auth": "hmac", "sum": "确认待确认的内核"},
-        {"m": "POST", "p": "/v1/ota/rollback", "auth": "hmac", "sum": "切到另一个内核槽并重启", "risk": "reboot"},
-        {"m": "POST", "p": "/v1/boot", "auth": "hmac", "sum": "切引导分区后重启", "body": {"target": "rescue"}, "risk": "reboot"},
-        {"m": "GET", "p": "/v1/crash", "auth": "hmac", "sum": "崩溃转储原文（stick crash --decode 解）", "resp": "binary"},
-        {"m": "DELETE", "p": "/v1/crash", "auth": "hmac", "sum": "清除崩溃转储", "risk": "data"}
+        {"m": "POST", "p": "/v1/ota", "auth": "hmac", "sum": "写签名固件镜像（stick deploy 用）", "sum_en": "Write a signed firmware image (used by stick deploy)", "q": [["slot", "kernel / rescue", true], ["reboot", "1 = 写完重启"]], "q_en": {"slot": "kernel / rescue", "reboot": "1 = restart after writing"}, "body": "binary", "risk": "reboot"},
+        {"m": "POST", "p": "/v1/ota/confirm", "auth": "hmac", "sum": "确认待确认的内核", "sum_en": "Confirm the pending kernel"},
+        {"m": "POST", "p": "/v1/ota/rollback", "auth": "hmac", "sum": "切到另一个内核槽并重启", "sum_en": "Switch to the other kernel slot and restart", "risk": "reboot"},
+        {"m": "POST", "p": "/v1/boot", "auth": "hmac", "sum": "切引导分区后重启", "sum_en": "Switch the boot partition and restart", "body": {"target": "rescue"}, "risk": "reboot"},
+        {"m": "GET", "p": "/v1/crash", "auth": "hmac", "sum": "崩溃转储原文（stick crash --decode 解）", "sum_en": "Raw crash dump (decode with stick crash --decode)", "resp": "binary"},
+        {"m": "DELETE", "p": "/v1/crash", "auth": "hmac", "sum": "清除崩溃转储", "sum_en": "Clear the crash dump", "risk": "data"}
       ]
     },
     {
       "name": "调试与演练",
+      "name_en": "Debug and drills",
       "items": [
-        {"m": "POST", "p": "/v1/debug/status", "auth": "hmac", "sum": "注入一条状态，看系统页 / 提示条 / 图标", "body": {"id": "IDENTIFY", "op": "event"}},
-        {"m": "POST", "p": "/v1/debug/net_drop", "auth": "hmac", "sum": "故障注入：断网 N 秒后自动重连（这个网页也会断）", "body": {"seconds": 10}, "risk": "offline"},
-        {"m": "POST", "p": "/v1/debug/crash", "auth": "hmac", "sum": "故障注入：约 0.5 秒后崩溃重启", "body": {"kind": "panic"}, "risk": "reboot"}
+        {"m": "POST", "p": "/v1/debug/status", "auth": "hmac", "sum": "注入一条状态，看系统页 / 提示条 / 图标", "sum_en": "Inject a status to check the system screen, banner and icons", "body": {"id": "IDENTIFY", "op": "event"}},
+        {"m": "POST", "p": "/v1/debug/net_drop", "auth": "hmac", "sum": "故障注入：断网 N 秒后自动重连（这个网页也会断）", "sum_en": "Fault injection: drop the network for N s, then reconnect (this page drops too)", "body": {"seconds": 10}, "risk": "offline"},
+        {"m": "POST", "p": "/v1/debug/crash", "auth": "hmac", "sum": "故障注入：约 0.5 秒后崩溃重启", "sum_en": "Fault injection: crash and restart after about 0.5 s", "body": {"kind": "panic"}, "risk": "reboot"}
       ]
     }
   ]

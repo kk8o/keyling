@@ -5,6 +5,8 @@ import { sha256, sign, hex, unhex, utf8, EMPTY_SHA } from './sha256.js';
 const KEY_LS = 'stick.key';
 const NONCE_MAX_AGE = 50000;   // 设备 nonce 60 秒过期，留余量
 
+// 页面上显示错误一律经 ui.js 的 errText（按 code 取当前语言）；这里的中文 message 只是兜底。
+// i18n.js 不引用别的模块，这里要用 L() 可以直接 import。
 export class ApiError extends Error {
   constructor(code, message, status) { super(message || code); this.code = code; this.status = status; }
 }
@@ -93,7 +95,7 @@ export const pairPoll = id => getJSON(`/v1/pair?id=${encodeURIComponent(id)}`, {
 /** 浏览器名字，配对时显示在设备屏幕上（≤ 32 字节） */
 export function clientName() {
   const ua = navigator.userAgent;
-  const b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '浏览器';
+  const b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : (document.documentElement.lang === 'en' ? 'Browser' : '浏览器');
   const os = /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : '';
   return os ? `${b} · ${os}` : b;   // 设备屏幕一行放得下
 }

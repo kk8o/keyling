@@ -28,35 +28,37 @@ The address is shown on the device's home screen. If you can't find it, see [Wi-
 
 An unpaired browser can only view status. Editing macros, calling endpoints, and changing settings all require pairing first.
 
-1. Click **Pair** (「配对」) in the top-right corner. The page shows a 4-digit number.
+1. Click **Pair** in the top-right corner. The page shows a 4-digit number.
 2. The device screen shows a pairing request: the requester's name, the same 4-digit number, and a 30-second countdown.
 3. Check that the numbers match, then **click BOOT** to allow. Double-click to deny.
-4. The top-right corner of the page changes to **Paired** (「已配对」), and the device screen shows **Paired**.
+4. The top-right corner of the page changes to **Paired**, and the device screen shows **Paired**.
 
 Notes:
 
 - Pairing requires a person to press the button next to the device. If you can touch the device, you can pair with it.
-- Only one pairing request can be waiting at a time. If the page says **A pairing request is already waiting on the device** (「设备上已经有一个配对请求在等」), try again later.
+- Only one pairing request can be waiting at a time. If the page says **A pairing request is already waiting on the device**, try again later.
 - The device has a single pairing key, shared by browsers, agents, and the command line.
-- The key is stored in this browser. **Unpair this browser** (「取消这个浏览器的配对」) in **Settings** (「设置」) only deletes the key stored in this browser; the device and other computers are unaffected.
+- The key is stored in this browser. **Unpair this browser** in **Settings** only deletes the key stored in this browser; the device and other computers are unaffected.
 - While the device is sending output or is armed, pressing BOOT is an emergency stop, not an allow.
 
 ## Pages
 
+Click **English** / **中文** on the right of the top bar to switch languages: once paired, the web app and the device screen switch together; before pairing, only the web app does. The browser remembers your choice; until you choose, the web app follows the device screen's language.
+
 | Page | Contents |
 |---|---|
-| **Home** (「首页」) | Device card: address, firmware version, Wi-Fi, microSD card. Current macro and run state. The prompt for connecting an agent. Shortcuts |
-| **Macros** (「宏」) | Macros in two groups, device and microSD card; create, edit, set as current, test run, copy, move, import, export, delete |
-| **API** (「接口」) | Docs for every HTTP endpoint, searchable, with live requests and responses |
-| **Settings** | Saved Wi-Fi networks, macro player start on boot, this browser's pairing, time and time zone, screen language, device and firmware info, find device, restart |
-| **Help** (「说明」) | How to use the device, BOOT gesture table, safety notes, changing networks, what to do when something goes wrong |
+| **Home** | Device card: address, firmware version, Wi-Fi, microSD card. Current macro and run state. The prompt for connecting an agent. Shortcuts |
+| **Macros** | Macros in two groups, device and microSD card; create, edit, set as current, test run, copy, move, import, export, delete |
+| **API** | Docs for every HTTP endpoint, searchable, with live requests and responses |
+| **Settings** | Saved Wi-Fi networks, macro player start on boot, this browser's pairing, time and time zone, device and firmware info, find device, restart |
+| **Help** | How to use the device, BOOT gesture table, safety notes, changing networks, what to do when something goes wrong |
 
 ### Home
 
 ![Device web app home: device address and Wi-Fi, current macro, agent prompt](/assets/img/web/home.png "Home")
 
 - The device card shows the device address, the host name `stick-xxxxxx.local`, uptime, firmware version, and build number.
-- **Current macro** (「当前宏」) is the macro that runs when you click BOOT. When the macro player isn't running, it is marked **BOOT inactive** (「BOOT 未生效」), with **Start** (「启动」) and **Start on boot** (「开机自动启动」) buttons.
+- **Current macro** is the macro that runs when you click BOOT. When the macro player isn't running, it is marked **BOOT inactive**, with **Start** and **Start on boot** buttons.
 
 ### Macros
 
@@ -70,7 +72,7 @@ For editing and running macros, see [Macros](/en/docs/macros).
 
 - Lists every endpoint by group: device, Wi-Fi, pairing, HID keyboard and mouse, apps and macros, storage files, microSD card, screen, updates and boot, debugging and drills.
 - Select an endpoint, fill in parameters and the request body, and send it live. Signing happens in the browser.
-- Endpoints that press keys, restart, take the device offline, or modify data require checking **I understand** (「我知道」) before sending.
+- Endpoints that press keys, restart, take the device offline, or modify data require checking **I understand** before sending.
 
 For the protocol, see [HTTP API](/en/docs/http-api).
 
@@ -84,16 +86,15 @@ For the protocol, see [HTTP API](/en/docs/http-api).
 | Macro player | Toggle start on boot. When on, as soon as the device powers up, clicking BOOT runs the current macro |
 | Pairing | View or remove this browser's pairing |
 | Time and time zone | View the device time; set the device time zone to match this computer |
-| Screen language (「屏幕语言」) | Show the device screen in Chinese or English; takes effect immediately |
-| Device and firmware | Version and state of each firmware slot, web app version, memory; **Find device** (「找设备」) flashes the device's light; **Restart** (「重启」) |
+| Device and firmware | Version and state of each firmware slot, web app version, memory; **Find device** flashes the device's light; **Restart** |
 
 Firmware cannot be updated from the device web app; see [Updates and recovery](/en/docs/update-recovery).
 
 ## Hand the device to an AI
 
-The **Connect an agent** (「接入 Agent」) card on the home page contains a prompt with the device address and the location of `llms.txt`.
+The **Connect an agent** card on the home page contains a prompt with the device address and the location of `llms.txt`.
 
-1. Click **Copy** (「复制」).
+1. Click **Copy**.
 2. Send the text to an MCP-capable AI agent, such as Claude Code.
 3. The agent reads `http://<device address>/llms.txt` on the device, installs the tools as described there, and requests pairing.
 4. When the pairing request appears on the device screen, check it and click BOOT.
@@ -112,5 +113,5 @@ When you test-run a macro from the web app, the page counts down 3 seconds befor
 |---|---|
 | The web app won't open | Check whether the IP on the device screen has changed. If the screen shows no IP, the device is offline; hold BOOT for 5 seconds to set up Wi-Fi again |
 | The page shows **Web app not installed** (「网页工具未安装」) | There are no web app files in storage. Reinstall with **Clean install** on the website, which erases the data on the device; developers can run `stick www push` |
-| The top-right corner shows **Offline** (「离线」) | The browser can't reach the device. Check that the computer and device are still on the same network |
-| The message **Wrong pairing key, please pair again** (「配对密钥不对，请重新配对」) | The device's key has changed. Pair again |
+| The top-right corner shows **Offline** | The browser can't reach the device. Check that the computer and device are still on the same network |
+| The message **Pairing key mismatch. Pair again.** | The device's key has changed. Pair again |

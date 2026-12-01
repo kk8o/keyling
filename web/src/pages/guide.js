@@ -1,13 +1,13 @@
-// 说明页：设备是什么、BOOT 手势、宏、安全须知、换网络与配网、配对、给 Agent、恢复。静态内容（规则见 docs/interfaces.md 第 2 节、docs/web.md）。
+// 说明页：设备是什么、BOOT 手势、宏、安全须知、换网络与配网、语言、配对、给 Agent、恢复。静态内容（规则见 docs/interfaces.md 第 2 节、docs/web.md）。
+// 中英两套各写完整的段落（L() 在渲染时取），不逐句拼。
 import { html, Icon } from '../core/ui.js';
 import { useStore } from '../core/store.js';
+import { L } from '../core/i18n.js';
 
 const Sec = ({ icon, title, children }) => html`<div class="card doc"><div class="row" style="margin-bottom:6px"><${Icon} n=${icon} /><h2>${title}</h2></div>${children}</div>`;
 
-export default function Guide() {
-  const { info } = useStore();
-  const ip = info?.wifi?.ip || location.host;
-  return html`<h1 style="margin-bottom:16px">说明</h1><div class="stack">
+function Zh({ ip }) {
+  return html`
     <${Sec} icon="guide" title="这是什么">
       <p>一块 Wi-Fi 可编程键盘：USB 插在电脑上，电脑把它当成普通的键盘和鼠标。两种用法：</p>
       <ul><li><b>宏</b>：设备上存好宏，单击 BOOT 运行，不用开电脑上的任何程序。</li>
@@ -40,8 +40,11 @@ export default function Guide() {
     <${Sec} icon="wifi" title="换网络">
       <ul><li>设备记住最近连过的 3 个网络，带到记住过的地方会自动连上。</li>
         <li>新网络：<b>按住 BOOT 5 秒</b>，屏幕出现热点二维码，手机扫码连上后打开 <code>192.168.4.1</code> 选网络、填密码。页面会显示连接进度与结果。</li>
-        <li>也可以在「设置 → Wi-Fi」里添加（设备会断开现在的网络去连新的）。设备只支持 2.4 GHz。</li>
-        <li>配网页右上角可切换中文 / English，设备屏幕跟着换；之后在「设置 → 屏幕语言」里改。</li></ul><//>
+        <li>也可以在「设置 → Wi-Fi」里添加（设备会断开现在的网络去连新的）。设备只支持 2.4 GHz。</li></ul><//>
+
+    <${Sec} icon="globe" title="语言">
+      <ul><li>顶栏右边的 <b>English / 中文</b> 按钮切换语言；配对后同时切换设备屏幕。</li>
+        <li>配网页右上角也能切换中文 / English，设备屏幕跟着换。</li></ul><//>
 
     <${Sec} icon="bot" title="给 Agent 用">
       <p>首页「接入 Agent」那句话发给 Claude 等 Agent 即可。它会读 <a href="/llms.txt" target="_blank">http://${ip}/llms.txt</a>，请求配对时你在设备上单击 BOOT 允许。</p><//>
@@ -49,6 +52,60 @@ export default function Guide() {
     <${Sec} icon="set" title="出问题时">
       <ul><li>网页打不开：看设备屏幕上的 IP 是否变了；没有 IP 就是没联网，按住 BOOT 5 秒重新配网。</li>
         <li>设备反复重启：开机 2 秒内按 BOOT 进恢复固件，再重新装内核：在官网安装的设备到 keyling.dev/install 选「只更新固件」，自己编译固件的用 <code>stick deploy</code>。</li>
-        <li>网页显示「网页工具未安装」：用 <code>stick www push</code> 装上。</li></ul><//>
-  </div>`;
+        <li>网页显示「网页工具未安装」：用 <code>stick www push</code> 装上。</li></ul><//>`;
+}
+
+function En({ ip }) {
+  return html`
+    <${Sec} icon="guide" title="What it is">
+      <p>A programmable Wi-Fi keyboard. Plug it into a computer over USB and the computer sees an ordinary keyboard and mouse. Two ways to use it:</p>
+      <ul><li><b>Macros</b>: store macros on the device and click BOOT to run one. Nothing needs to run on the computer.</li>
+        <li><b>Live control</b>: an agent or program presses keys and moves the mouse over Wi-Fi, through the API page, the <code>stick</code> command line or MCP.</li></ul>
+      <p>The device only presses keys on time. What to press, and which window is in front, is up to you, the macro or the agent.</p><//>
+
+    <${Sec} icon="macro" title="BOOT button">
+      <table class="gest"><tbody>
+        <tr><td>Click</td><td>Run the current macro. A one-shot macro runs once (click again to stop); a LOOP macro starts, and another click stops and resets it</td></tr>
+        <tr><td>Double-click</td><td>Next macro; its name appears on the screen</td></tr>
+        <tr><td>Long press 0.8 s</td><td>Reserved for apps</td></tr>
+        <tr><td>Hold 5 s</td><td>Wi-Fi setup (change network)</td></tr>
+        <tr><td><b class="warn">Press during output</b></td><td><b>Emergency stop</b>: releases all keys and mouse buttons the moment you press, without waiting for a gesture. Press again to resume the macro</td></tr>
+        <tr><td>Press within 2 s of power-on</td><td>Start rescue firmware (recovery)</td></tr>
+        <tr><td>Pairing prompt</td><td>Click to allow, double-click to deny</td></tr>
+      </tbody></table>
+      <p class="faint" style="font-size:12px">A click counts 0.3 s after release, once no second press follows. Macros run in the macro player; you can set it to start on boot in Settings.</p><//>
+
+    <${Sec} icon="play" title="Macros">
+      <ul><li>The Macros page lists macros on the device and the microSD card. The one <b>set as current</b> runs on BOOT. Only macros on the device can be set as current, so they work with the card removed.</li>
+        <li>A macro is a JSON file of keys, text, waits, mouse actions and repeats. Create and edit macros with the block editor on the Macros page, import and export them, or have an agent write and upload one.</li>
+        <li><b>English letters and symbols only</b>: a keyboard device can’t type Chinese, which needs an input method.</li>
+        <li>While a macro runs, the right side of the device screen shows its name, step and progress.</li></ul><//>
+
+    <${Sec} icon="key" title="Safety">
+      <ul><li>Keys go to the computer’s <b>foreground window</b>. Switch to the target window first; test runs from the web app count down 3 seconds.</li>
+        <li>Press BOOT at any time for an emergency stop. Program control uses a lease: if it isn’t renewed, the device disarms and releases all keys, so a crashed program can’t leave keys stuck.</li>
+        <li>The web app and agents must pair before changing anything, and pairing needs someone to press BOOT on the device.</li></ul><//>
+
+    <${Sec} icon="wifi" title="Changing networks">
+      <ul><li>The device saves the last 3 networks it joined and reconnects automatically when one is in range.</li>
+        <li>New network: <b>hold BOOT for 5 seconds</b>. A hotspot QR code appears; scan it with your phone, then open <code>192.168.4.1</code>, pick a network and enter the password. The page shows connection progress and the result.</li>
+        <li>You can also add one in Settings → Wi-Fi; the device leaves the current network to join it. 2.4 GHz only.</li></ul><//>
+
+    <${Sec} icon="globe" title="Language">
+      <ul><li>Use the <b>English / 中文</b> button on the right of the top bar. Once paired, it also switches the device screen.</li>
+        <li>The setup page has its own 中文 / English switch in the top right, which also switches the device screen.</li></ul><//>
+
+    <${Sec} icon="bot" title="For agents">
+      <p>Send the sentence under “Connect an agent” on the Home page to Claude or another agent. It reads <a href="/llms.txt" target="_blank">http://${ip}/llms.txt</a>; when it requests pairing, click BOOT on the device to allow.</p><//>
+
+    <${Sec} icon="set" title="Troubleshooting">
+      <ul><li>Web app won’t open: check whether the IP on the device screen changed. No IP means no network; hold BOOT for 5 seconds to run Wi-Fi setup again.</li>
+        <li>Device keeps restarting: press BOOT within 2 seconds of power-on to start rescue firmware, then reinstall the kernel. If you installed from the website, go to keyling.dev/en/install and choose “Update firmware only”; if you build your own firmware, use <code>stick deploy</code>.</li>
+        <li>The page says “网页工具未安装” (web app not installed): install it with <code>stick www push</code>.</li></ul><//>`;
+}
+
+export default function Guide() {
+  const { info } = useStore();
+  const ip = info?.wifi?.ip || location.host;
+  return html`<h1 style="margin-bottom:16px">${L('说明', 'Help')}</h1><div class="stack">${L(html`<${Zh} ip=${ip} />`, html`<${En} ip=${ip} />`)}</div>`;
 }

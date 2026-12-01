@@ -111,7 +111,7 @@ See [Updates and recovery](/en/docs/update-recovery) for details.
 
 ## Wi-Fi passwords
 
-Host tools and agents never handle Wi-Fi passwords. Passwords are only entered by a person, on the setup page or in **Settings** (「设置」) in the device web app.
+Host tools and agents never handle Wi-Fi passwords. Passwords are only entered by a person, on the setup page or in **Settings** in the device web app.
 
 ## Not yet implemented
 
