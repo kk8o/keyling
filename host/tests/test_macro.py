@@ -62,6 +62,7 @@ def test_key_errors_have_paths():
     ({"tap": "A", "mods": ["ctrl", "Ctrl"]}, "重复"),
     ({"tap": "A", "mods": "ctrl"}, "数组"),
     ({"text": "你好"}, "ASCII"),
+    ({"text": "你好"}, "剪贴板"),
     ({"text": ""}, "非空"),
     ({"text": "a" * 1001}, "1000"),
     ({"media": "volume"}, "media"),

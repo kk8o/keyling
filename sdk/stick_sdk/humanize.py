@@ -227,7 +227,7 @@ def plan_type(text: str, *, wpm: float = 55.0, typos: float = 0.0, seed: Optiona
         raise StickError("bad_args", "text 要是字符串")
     for i, ch in enumerate(text):
         if ch not in ASCII:
-            raise StickError("bad_action", f"第 {i + 1} 个字符 {ch!r} 打不出（只认 ASCII 可打印字符、\\n、\\t，美式布局）")
+            raise StickError("bad_action", f"第 {i + 1} 个字符 {ch!r} 打不出（只认 ASCII 可打印字符、\\n、\\t，美式布局）。{hidtl.TEXT_HINT}")
     wpm = _num(wpm, "wpm", WPM_MIN, WPM_MAX)
     typos = _num(typos, "typos", 0.0, TYPOS_MAX)
     rng = _rng(seed)

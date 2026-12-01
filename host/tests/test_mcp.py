@@ -96,3 +96,42 @@ def test_call_boot_waits_for_device(fake, key):
     res = _run(lambda c: c.call_tool("stick_boot", {"target": "rescue", "url": fake.url, "key": key.hex()}))
     d = _json(res)
     assert not res.is_error and d["ok"] and d["mode"] == "rescue"
+
+
+def test_call_info_check_latest(fake, key, monkeypatch):
+    from stick import builds, ops
+    info = _json(_run(lambda c: c.call_tool("stick_info", {"url": fake.url, "key": key.hex()})))
+    assert "firmware" not in info
+    kb = (info.get("fw") or {}).get("build", "")
+    monkeypatch.setattr(ops, "_release_latest", lambda *a, **k: {"version": "0.1.0-x", "kernel": kb, "rescue": None})
+    monkeypatch.setattr(builds, "latest", lambda t: {"build": "ffffffff"})
+    d = _json(_run(lambda c: c.call_tool("stick_info", {"check_latest": True, "url": fake.url, "key": key.hex()})))
+    f = d["firmware"]
+    assert f["release"]["version"] == "0.1.0-x" and f["archive"] == {"kernel": "ffffffff", "rescue": "ffffffff"}
+    assert f["latest"] is (True if kb else None) and f["same_as_archive"] is (False if kb else None)
+
+    def down(*a, **k):
+        from stick.client import StickError
+        raise StickError("unreachable", "官网连不上")
+    monkeypatch.setattr(ops, "_release_latest", down)
+    f = _json(_run(lambda c: c.call_tool("stick_info", {"check_latest": True, "url": fake.url, "key": key.hex()})))["firmware"]
+    assert f["release"] is None and f["latest"] is None and f["release_error"]
+
+
+def test_call_hid_disarm_marks_app_paused(fake, key, tmp_path):
+    from stick import ops
+    from stick.client import Client
+    d = tmp_path / "hidapp"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"id": "hidapp", "name": "h", "version": "0.1.0", "main": "main.lua",
+                                                 "perms": ["hid"]}), encoding="utf-8")
+    (d / "main.lua").write_text("print(1)\n", encoding="utf-8")
+    dev = {"url": fake.url, "key": key.hex()}
+    r = _json(_run(lambda c: c.call_tool("stick_hid_disarm", dev)))
+    assert r["ok"] and "app_paused" not in r          # 没有应用来源：不写
+    ops.push(Client(fake.url, key, timeout=5), str(d), settle=0)
+    r = _json(_run(lambda c: c.call_tool("stick_hid_disarm", dev)))
+    assert r["app_paused"] and "BOOT" in r["resume"]
+    assert _json(_run(lambda c: c.call_tool("stick_hid", dev)))["app_paused"]
+    _run(lambda c: c.call_tool("stick_start", {"id": "hidapp", "settle": 0, **dev}))
+    assert not _json(_run(lambda c: c.call_tool("stick_hid", dev)))["app_paused"]

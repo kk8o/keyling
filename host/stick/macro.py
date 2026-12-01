@@ -313,7 +313,7 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
         else:
             bad = [ch for ch in v if not (" " <= ch <= "~" or ch in "\n\t")]
             if bad:
-                errs.append(f"{path}：text 只限 ASCII 可打字符（与 \\n \\t），{bad[0]!r} 打不出（键盘设备打不了中文）")
+                errs.append(f"{path}：text 只限 ASCII 可打字符（与 \\n \\t），{bad[0]!r} 打不出。{hidtl.TEXT_HINT}")
     elif k == "media":
         if not _ci_in(v, MEDIA):
             errs.append(f"{path}：media 只认 {' '.join(MEDIA)}")

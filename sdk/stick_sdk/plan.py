@@ -103,6 +103,13 @@ def style_from_json(d: Optional[dict]) -> Optional[Style]:
 # ---- 键名 ----
 
 KEYSETS = ("87", "full")     # 计划的 keyset：标准 87 键（默认）；full 放开 F13–F24、NUMLOCK（自检与演练用）
+# 常见别名（意图层宽松些，硬件层的接口仍只认 hidtl 的正名）：修饰名与单键名
+MOD_ALIASES = {"win": "gui", "windows": "gui", "super": "gui", "cmd": "gui", "command": "gui", "meta": "gui",
+               "control": "ctrl", "option": "alt", "opt": "alt"}
+KEY_ALIASES = {"WIN": "LGUI", "WINDOWS": "LGUI", "LWIN": "LGUI", "RWIN": "RGUI", "SUPER": "LGUI", "CMD": "LGUI",
+               "META": "LGUI", "RETURN": "ENTER", "ESCAPE": "ESC", "DEL": "DELETE", "INS": "INSERT",
+               "PAGEUP": "PGUP", "PAGEDOWN": "PGDN", "BKSP": "BACKSPACE", "PRTSC": "PRINTSCREEN"}
+# 单按修饰键仍要写 lctrl / lshift 等（ctrl 单独写报错并提示），不和组合里的修饰名混
 
 
 def parse_key(combo: str, keyset: str = "87") -> tuple[int, int]:
@@ -111,6 +118,8 @@ def parse_key(combo: str, keyset: str = "87") -> tuple[int, int]:
     "ctrl+shift+s"：最后一段是键名（hidtl.KEYS，不分大小写），前面是修饰名（hidtl.MODS，不分大小写），各段两边空白忽略。
     键名不在 KEYS 时，单个可打印字符按美式布局映射（hidtl.ASCII），要 Shift 的字符自动加 shift 位："/" → SLASH，"?" → shift+SLASH。
     "+" 本身写作 "+" 或 "ctrl++"。单按修饰键用 KEYS 里的 lctrl / lshift 等。
+    认常见别名：修饰名 win / cmd / super / meta = gui、control = ctrl、option = alt（MOD_ALIASES）；
+    键名 win = LGUI、return = ENTER、escape = ESC、del = DELETE、pageup = PGUP 等（KEY_ALIASES）。
     keyset="87"（默认）只认标准 87 键（hidtl.KEYS_87）；"full" 放开 F13–F24、NUMLOCK。
     """
     if keyset not in KEYSETS:
@@ -126,16 +135,19 @@ def parse_key(combo: str, keyset: str = "87") -> tuple[int, int]:
     mods = 0
     for p in heads:
         n = p.strip().lower()
+        n = MOD_ALIASES.get(n, n)
         if n not in hidtl.MODS:
-            raise ValueError(f"{combo!r} 里的修饰名 {p.strip()!r} 认不出（可用 {' '.join(hidtl.MODS)}）")
+            raise ValueError(f"{combo!r} 里的修饰名 {p.strip()!r} 认不出（可用 {' '.join(hidtl.MODS)}；"
+                             f"Windows 键写 gui 或 win）")
         mods |= hidtl.MODS[n]
     m = main if main == "+" else main.strip()
     if not m:
         raise ValueError(f"{combo!r} 缺键名")
-    if m.upper() in hidtl.KEYS:
-        code = hidtl.KEYS[m.upper()]
+    up = KEY_ALIASES.get(m.upper(), m.upper()) if m.upper() not in hidtl.KEYS else m.upper()
+    if up in hidtl.KEYS:
+        code = hidtl.KEYS[up]
         if keyset == "87" and code not in hidtl.KEYS_87:
-            raise ValueError(f"{combo!r} 里的 {m.upper()} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
+            raise ValueError(f"{combo!r} 里的 {up} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
                              f"确需使用把计划的 keyset 设为 full）")
         return mods, code
     if len(m) == 1 and m in hidtl.ASCII and m not in "\n\t ":
@@ -351,7 +363,7 @@ def _step_err(s, keyset: str = "87") -> Optional[tuple[str, str]]:
         bad = sorted({c for c in s.text if c not in hidtl.ASCII})
         if bad:
             shown = " ".join(repr(c) for c in bad[:8]) + (" …" if len(bad) > 8 else "")
-            return "bad_text", f"text 含美式键盘打不出的字符 {shown}（只支持 ASCII 可打印字符与 \\n \\t）"
+            return "bad_text", f"text 含美式键盘打不出的字符 {shown}（只支持 ASCII 可打印字符与 \\n \\t）。{hidtl.TEXT_HINT}"
     if isinstance(s, Key):
         try:
             parse_keys(s.keys, keyset)

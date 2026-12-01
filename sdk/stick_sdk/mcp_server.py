@@ -44,8 +44,27 @@ def _screen_arg() -> Optional[Screen]:
     return SCREEN() if SCREEN else None
 
 
+_RESUME = "设备上应用的 HID 已暂停（结束时的上锁所致）：人单击一下设备的 BOOT 键，或重启那个应用（如 stick_start macro）才恢复"
+
+
+def _mark_app_paused(r, c):
+    """执行结束会上锁，上锁会暂停设备上应用的 HID（如宏播放器按 BOOT 不再发键）：暂停了就在结果里写明怎么恢复。"""
+    if isinstance(r, dict):
+        try:
+            if c.hid().get("app_paused"):
+                r["app_paused"] = True
+                r["resume"] = _RESUME
+        except Exception:  # noqa: BLE001  读不到 HID 状态就不写，不影响结果
+            pass
+    return r
+
+
 def _run(plan: dict, device, url, key) -> CallToolResult:
-    return _do(lambda: run.run_plan(plan, screen=_screen_arg(), client=_client(device, url, key)))
+    def go():
+        c = _client(device, url, key)
+        r = run.run_plan(plan, screen=_screen_arg(), client=c)
+        return r if plan.get("dry_run") else _mark_app_paused(r, c)
+    return _do(go)
 
 
 def _one(step: dict, style: Optional[dict], verify: bool, device, url, key) -> CallToolResult:
@@ -71,10 +90,11 @@ X = Annotated[int, Field(description="屏幕 x（物理像素，主屏左上为 
 Y = Annotated[int, Field(description="屏幕 y（物理像素）")]
 Button = Annotated[Literal["left", "right", "middle"], Field(description="鼠标键")]
 _ACT = ("会真的操作插着设备的电脑，只在用户要求时用。坐标是屏幕物理像素。" + _POINTING +
-        "自动解锁，结束时松开全部并上锁。返回 ok、run、planned_ms、elapsed_ms、segments、cursor、seed（副屏闭环时另有 "
+        "自动解锁，结束时松开全部并上锁（上锁会暂停设备上应用的 HID，结果带 app_paused 与 resume，要告诉用户）。返回 ok、run、planned_ms、elapsed_ms、segments、cursor、seed（副屏闭环时另有 "
         "syncs、pointing；verify=true 时另有 verify）；失败 ok=false 带 error 与 message。多步操作请用 run_plan 一次交完。")
 _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次编译、一批下发。多步操作首选它。
-会真的操作插着设备的电脑，只在用户要求时用。自动解锁、执行中续期，结束（正常、出错）一定松开全部并上锁。
+会真的操作插着设备的电脑，只在用户要求时用。自动解锁、执行中续期，结束（正常、出错）一定松开全部并上锁；
+上锁会暂停设备上应用的 HID（如宏播放器按 BOOT 不再发键），这时结果带 app_paused=true 与 resume（怎么恢复），收尾要告诉用户。
 计划：{"plan":1, "style"?:风格, "guard"?:前置条件, "frame"?:坐标系, "checkpoint_ms"?:200, "dry_run"?:true, "verify"?:true,
 "keyset"?:"87", "steps":[..]}
 - 坐标：省略 frame 时 at / path 是屏幕物理像素；frame={"window":{"class":"MSPaintApp"},"area":"client",
@@ -84,7 +104,7 @@ _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次
   执行期间每 checkpoint_ms 毫秒（默认 200，0 = 只在开始前查，上限 600000）在本机再查一次，不满足立即急停
   （约 20 ms 生效，已下发未执行的也清掉）并报 guard_failed，带执行到哪一段。巡检只读本机窗口信息，不打断设备。
 - 步骤（do）：move_to{at} · click{at?,button,count} · drag{path(≥2 点),button,speed 像素/秒 默认 750} ·
-  type{text}（美式布局 ASCII 与 \\n \\t，否则 bad_text）· key{keys:"ctrl+s" 或数组依次按；键只认标准 87 键，F13–F24 要 keyset:"full"} · scroll{dy,dx,at?}（格数，上/右为正）·
+  type{text}（美式布局 ASCII 与 \\n \\t，否则 bad_text）· key{keys:"ctrl+s" 或数组依次按；修饰名 ctrl shift alt gui（win / cmd 同 gui）；键只认标准 87 键，F13–F24 要 keyset:"full"} · scroll{dy,dx,at?}（格数，上/右为正）·
   wait{ms 0–600000} · timeline{file|records}。每步可带自己的 style。
   每步是一个对象，do 写步骤名、参数平铺在同一层（不是 {"move_to":{..}}），例：
   {"plan":1,"dry_run":true,"steps":[{"do":"move_to","at":[800,450]},{"do":"click","button":"left"},
@@ -201,7 +221,8 @@ def drag_path(path: Annotated[list[tuple[int, int]], Field(description="屏幕�
 
 
 @mcp.tool(annotations=DANGER, description="在当前焦点打字（美式布局 ASCII 与 \\n \\t；别的字符报 bad_text）。"
-                                          "要先让目标窗口获得焦点（比如先 click_at）。" + _ACT)
+                                          "要先让目标窗口获得焦点（比如先 click_at）。中文打不出：改写成英文 / 拼音，"
+                                          "或先在电脑上把文字放进剪贴板，再 press_keys ctrl+v 粘贴。" + _ACT)
 def type_text(text: Annotated[str, Field(description="要打的文字")], style: StyleArg = None,
               verify: VerifyArg = False,
               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
@@ -209,7 +230,9 @@ def type_text(text: Annotated[str, Field(description="要打的文字")], style:
 
 
 @mcp.tool(annotations=DANGER, description="按一个组合键（如 \"ctrl+shift+s\"、\"enter\"），或给数组依次按；"
-                                          "键只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）。" + _ACT)
+                                          "键只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）。"
+                                          "修饰名 ctrl shift alt gui（Windows 键：gui，也认 win / cmd / super），"
+                                          "单键名也认 win、return、escape、del、pageup 等常见别名。" + _ACT)
 def press_keys(keys: Annotated[Union[str, list[str]], Field(description="组合键，或依次按的组合键数组")],
                style: StyleArg = None,
                verify: VerifyArg = False,
@@ -234,9 +257,12 @@ def scroll(dy: Annotated[int, Field(description="竖向格数，向上为正")] 
 @mcp.tool(annotations=DANGER, description="立即急停：清掉设备队列、松开全部键与鼠标键、上锁（约 20 毫秒生效）。"
                                           "任何时候都可以调；正在执行的 run_plan 会以 hid_stopped 结束。"
                                           "同时暂停设备上应用的 HID（如宏播放器按 BOOT 也不再发键）："
-                                          "人再单击一下设备的 BOOT 键、或重启那个应用才恢复。")
+                                          "人再单击一下设备的 BOOT 键、或重启那个应用才恢复；结果里 app_paused 与 resume 写着。")
 def stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    return _do(lambda: ops.hid_disarm(_client(device, url, key)))
+    def go():
+        c = _client(device, url, key)
+        return _mark_app_paused(ops.hid_disarm(c), c)
+    return _do(go)
 
 
 def main() -> None:

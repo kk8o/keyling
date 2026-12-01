@@ -151,9 +151,20 @@ def stick_ls(timeout: Annotated[float, Field(description="mDNS 搜索秒数")] =
 
 
 @mcp.tool(annotations=RO)
-def stick_info(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """设备信息：模式（kernel / rescue）、版本与构建号、IP、内存、OTA 槽、崩溃转储摘要、hid、apps 与 sd（TF 卡）段。"""
-    return _do(lambda: _client(device, url, key).info())
+def stick_info(check_latest: Annotated[bool, Field(
+                   description="另查固件是不是最新：对比官网发布包（GET keyling.dev 的 release.json）与本机归档的最近构建")]
+               = False,
+               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """设备信息：模式（kernel / rescue）、版本与构建号、IP、内存、OTA 槽、崩溃转储摘要、hid、apps 与 sd（TF 卡）段。
+    用户问「固件是不是最新」就带 check_latest=true：多一个 firmware 段——device（设备上的内核 / 恢复固件构建号）、
+    release（官网发布包，取不到为 null 并带 release_error）、archive（本机归档的最近构建，只有开发这台电脑有）、
+    latest（与官网发布包一致为 true / 不一致 false / 比不了 null）、same_as_archive。stick_www_status 只比网页工具，不比固件。"""
+    def run():
+        r = _client(device, url, key).info()
+        if check_latest:
+            r["firmware"] = ops.firmware_latest(r)
+        return r
+    return _do(run)
 
 
 @mcp.tool(annotations=RO)
@@ -339,15 +350,18 @@ def stick_hid_arm(seconds: Annotated[int, Field(description="解锁时长 1–60
 def stick_hid_disarm(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """急停：清队列、松开所有键与鼠标键、上锁。发完 HID 后用来收尾。
     同时暂停应用来源的 HID（stick_hid 里 app_paused=true，如宏播放器按 BOOT 也不再发键）：人再单击一下 BOOT、
-    或重启该应用（stick_start）才恢复。只想松手、不影响应用，用 stick_hid_release。"""
-    return _do(lambda: ops.hid_disarm(_client(device, url, key)))
+    或重启该应用（stick_start）才恢复。只想松手、不影响应用，用 stick_hid_release。
+    暂停了的话结果带 app_paused=true 与 resume（怎么恢复），收尾时要告诉用户或按 resume 恢复。"""
+    return _do(lambda: _mark_app_paused(ops.hid_disarm(_client(device, url, key)), device, url, key))
 
 
 @mcp.tool(annotations=DANGER)
 def stick_hid_send(actions: Annotated[list[dict[str, Any]], Field(
                        description='动作列表，每个对象只用一种写法：{"tap":"S","mods":["ctrl"]}、{"down":"A"}、'
                                    '{"up":"all"}、{"text":"hi\\n"}、{"move":[dx,dy]}、{"click":"left"}、'
-                                   '{"wheel":-3}、{"media":"volume_up"}、{"wait":100}；详见 docs/interfaces.md 第 8 节')],
+                                   '{"wheel":-3}、{"media":"volume_up"}、{"wait":100}；详见 docs/interfaces.md 第 8 节。'
+                                   'text 只认 ASCII（美式布局），中文打不出：改写成英文 / 拼音，或先在电脑上把文字放进剪贴板，'
+                                   '再发 {"tap":"V","mods":["ctrl"]} 粘贴')],
                    wait: Annotated[bool, Field(description="等执行完再返回（主机按规划时长等，再查 done_seq）")] = False,
                    tag: Tag = None,
                    extended: Annotated[bool, Field(description="放开 F13–F24、NUMLOCK（标准 87 键以外，自检与演练用）")]
@@ -701,7 +715,8 @@ def stick_sd_play(path: Annotated[str, Field(description="卡上的时间线文�
     记录首尾相接、没有文件头（同 stick_hid_play 的文件，host/stick/hidtl.py 生成），先用 stick_sd_put 传上卡。
     会真的在插着的电脑上按键、动鼠标，只在用户要求时用。网络来源：要先 stick_hid_arm（不会自动解锁），租约照常，
     到期设备停播并松手；长宏要续租（wait=true 时自己续，返回 renewals；wait=false 要自己再 stick_hid_arm）。
-    返回 records 与 duration_ms（预计时长）；wait 时另有 state（done / stopped）、done、elapsed_ms、why、completed。
+    返回 records 与 duration_ms（规划时长 = 各条记录的 dt 相加，设备按它准时执行）；wait 时另有 state（done / stopped）、
+    done、elapsed_ms（设备报的实际用时，含开播准备，通常比规划多几十毫秒；两者之差就是节奏误差的上限）、why、completed。
     设备先整个校验：不合法 error=bad_action（message「第 N 条记录：原因」或长度原因），没卡 no_card，不在 not_found，
     是目录 is_dir，正在播 busy，没解锁 hid_locked。停播用 stick_sd_play_stop，看进度用 stick_sd_play_status。"""
     return _do(lambda: ops.sd_play(_client(device, url, key), path, tag=tag, wait=wait))
@@ -750,7 +765,7 @@ def stick_www_push(dir: Dist = None, device: Device = None, url: Url = None, key
 @mcp.tool(annotations=RO)
 def stick_www_status(dir: Dist = None, device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """本地构建（web/dist/manifest.json）与设备上网页工具（/v1/info 的 www）的版本：local、device（null = 没装）、
-    same（一致）。"""
+    same（一致）。只比网页工具；固件是不是最新用 stick_info check_latest=true。"""
     from . import webops
 
     return _do(lambda: webops.www_status(_client(device, url, key), dir))
@@ -797,7 +812,7 @@ def stick_macro_put(file: Annotated[Optional[str], Field(description="本地宏 
                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """校验后上传宏，一律存成 v2（格式见 stick_macro_get：tap+mods、text、media、wheel、hwheel、wait、move、moveto、
     click、press、release、repeat、label）。v1 文档（"v":1，key / type / scroll）照收，先自动升级成 v2，结果带
-    upgraded=true（file 给的本地文件也改写成 v2）。规则：键名只认标准 87 键，text 只限 ASCII（≤ 1000 字），
+    upgraded=true（file 给的本地文件也改写成 v2）。规则：键名只认标准 87 键，text 只限 ASCII（≤ 1000 字；中文写不进宏：改写成英文或拼音），
     wait 0–600000 或 [小, 大]，wheel / hwheel ±127 不为 0，展开前 ≤ 500 个步骤对象，≤ 16 KB，repeat 1–1000 最多嵌套 4 层。
     不合法 error=bad_macro（errors 列出每处，带步骤路径如 steps[3].steps[0]）。设备上已有同名宏且 rev 与本地不同
     error=conflict（remote_rev、local_rev）：先 stick_macro_get 合并，或 force=true。成功返回新 rev（= 原 rev + 1）。

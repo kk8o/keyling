@@ -230,6 +230,7 @@ class FakeDevice:
         self.usb_plugged = True       # 电脑是否枚举（测试可改）
         self.armed_until = 0.0
         self.app_allowed = False
+        self.app_paused = False        # 急停关了开着的应用来源（重启应用或单击 BOOT 恢复）
         self.buttons: list[dict] = []           # BOOT 事件（测试用 press() 造）
         # 记住的 Wi-Fi（同固件：最多 3 个，最近连上的在前；假设备上提交的网络总是马上连上）
         self.wifi_known: list[dict] = [{"ssid": "fake", "pass": "", "channel": 6, "last_ok": int(time.time())}]
@@ -512,7 +513,7 @@ class FakeDevice:
             batch = {"seq": b["seq"], "tag": b["tag"], "started_ms": int((b["t0"] - self.boot_t) * 1000),
                      "done": b["count"] - self._left(b), "count": b["count"]}
         return {"usb": self.usb_mode, "mounted": self.hid_mounted, "armed": self.armed, "armed_left_s": left,
-                "app_allowed": self.app_allowed, "app_paused": False, "active": queue > 0, "queue": queue, "queue_max": self.queue_max,
+                "app_allowed": self.app_allowed, "app_paused": self.app_paused, "active": queue > 0, "queue": queue, "queue_max": self.queue_max,
                 "sent": self.hid_sent, "last_seq": self.hid_seq, "done_seq": self.hid_done,
                 "leds": {"num": False, "caps": False, "scroll": False}, "stopped": self.hid_stopped,
                 "held": {"keys": list(self.held_keys), "buttons": self.held_buttons, "consumer": self.held_consumer},
@@ -592,7 +593,8 @@ class FakeDevice:
         self.event("HID_STOPPED", -1, why)
 
     def hid_stop(self, why: str) -> None:
-        """急停（BOOT / disarm）：清队列、松开全部、上锁、关应用来源。"""
+        """急停（BOOT / disarm）：清队列、松开全部、上锁、关应用来源（开着的就记成暂停，重启应用恢复）。"""
+        self.app_paused = self.app_paused or self.app_allowed
         self.app_allowed = False
         self._hid_halt(why)
 
@@ -743,7 +745,7 @@ class FakeDevice:
         self.app_running, self.app_state, self.app_error = None, "stopped", None
         if self.app_allowed:   # 应用来源关闭：松开全部
             self.hid_release()
-        self.app_allowed = False
+        self.app_allowed = self.app_paused = False
 
     def start_app(self, app_id: str) -> tuple[int, dict]:
         if f"/apps/{app_id}" not in self.dirs:
@@ -756,6 +758,7 @@ class FakeDevice:
         self.app_running, self.app_state = app_id, "running"
         self.app_started_ms = self.uptime_ms()
         self.app_allowed = "hid" in m.get("perms", [])
+        self.app_paused = False
         self.log(f"apps: start {app_id}")
         src = self.files.get(f"/apps/{app_id}/{main}")
         if src is None:

@@ -106,13 +106,17 @@ def test_style_bad(d):
     ("+", (0x02, hidtl.KEYS["EQUAL"])), ("ctrl++", (0x03, hidtl.KEYS["EQUAL"])),
     ("ctrl+shift++", (0x03, hidtl.KEYS["EQUAL"])), ("ctrl+-", (0x01, hidtl.KEYS["MINUS"])),
     ("ctrl+ctrl+a", (0x01, 0x04)),
+    # 别名：win / cmd / super / meta = gui，control = ctrl，option = alt；单键 win、return、escape、del、pageup
+    ("win+r", (0x08, hidtl.KEYS["R"])), ("Cmd+S", (0x08, hidtl.KEYS["S"])), ("control+s", (0x01, hidtl.KEYS["S"])),
+    ("option+tab", (0x04, hidtl.KEYS["TAB"])), ("win", (0, hidtl.KEYS["LGUI"])), ("return", (0, 0x28)),
+    ("escape", (0, 0x29)), ("ctrl+alt+del", (0x05, hidtl.KEYS["DELETE"])), ("pageup", (0, hidtl.KEYS["PGUP"])),
 ])
 def test_parse_key(combo, want):
     assert parse_key(combo) == want
 
 
 @pytest.mark.parametrize("combo", [
-    "", "  ", "ctrl+", "ctrl", "shift", "foo", "ctrl+foo", "control+s", "win+r", "ctrl+shift+", "+a", "a+b",
+    "", "  ", "ctrl+", "ctrl", "shift", "foo", "ctrl+foo", "hyper+s", "ctrl+shift+", "+a", "a+b",
     "++", "é", "ctrl+é", "\n", "space bar", 5, None,
 ])
 def test_parse_key_bad(combo):

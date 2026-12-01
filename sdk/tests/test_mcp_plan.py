@@ -304,6 +304,19 @@ def test_stop(fake, client, dev):
     assert fake.dev.armed
     res, r = _call("stop", dev)
     assert not res.is_error and not fake.dev.armed
+    assert "app_paused" not in r
+
+
+def test_stop_and_run_report_app_paused(fake, client, dev, fake_screen):
+    """应用来源开着时急停 / 执行结束上锁会暂停它：结果里写 app_paused 与恢复办法；dry_run 不碰设备不写。"""
+    fake.dev.app_allowed = True
+    res, r = _call("stop", dev)
+    assert r["app_paused"] and "BOOT" in r["resume"]
+    fake.dev.app_paused, fake.dev.app_allowed = False, True
+    res, r = _call("run_plan", {"plan": {"plan": 1, "steps": [{"do": "type", "text": "a"}]}, **dev})
+    assert r["ok"] and r["app_paused"], r
+    res, r = _call("run_plan", {"plan": {"plan": 1, "dry_run": True, "steps": [{"do": "type", "text": "a"}]}, **dev})
+    assert "app_paused" not in r
 
 
 # ---- checkpoint_ms ----

@@ -238,6 +238,9 @@ def check_play_file(data: bytes) -> tuple[Optional[list[Rec]], Optional[str]]:
 # ---- JSON 动作 → 记录 ----
 ACTION_KINDS = ("tap", "down", "up", "text", "move", "click", "press", "release", "wheel", "hwheel", "media", "wait")
 TEXT_MAX = 256
+# 打不出的字符（中文等）的出路：报错与工具说明共用
+TEXT_HINT = ("中文等非 ASCII 字符键盘设备直接打不出：改写成英文或拼音；或由电脑上的程序先把文字放进剪贴板，"
+             "再发 ctrl+v 粘贴（宏要之后由人按 BOOT 跑时，剪贴板内容得另外准备）")
 MOVE_MAX = 2000
 WHEEL_MAX = 127
 # 下面几个是设备 /v1/hid 的限值（components/stick_hid：HID_JSON_MAX、HID_WAIT_MAX、HID_TAG_MAX），
@@ -291,7 +294,7 @@ def _action(a) -> tuple[str, object, int]:
             raise ValueError(f"text 要是 1–{TEXT_MAX} 个字符的字符串")
         bad = [ch for ch in v if ch not in ASCII]
         if bad:
-            raise ValueError(f"text 只认 ASCII 可打印字符与 \\n \\t：{bad[0]!r}")
+            raise ValueError(f"text 只认 ASCII 可打印字符与 \\n \\t：{bad[0]!r}。{TEXT_HINT}")
         return k, v, 0
     if k == "move":
         xy = [_as_int(x) for x in v] if isinstance(v, list) and len(v) == 2 else [None]

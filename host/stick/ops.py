@@ -82,6 +82,64 @@ def wait_reboot(connect: Connect, client: Client, u0: int, t0: float, timeout: f
     raise StickError("timeout", f"{timeout:.0f} 秒内设备没有重新上线")
 
 
+RELEASE_URL = "https://keyling.dev/firmware/latest/release.json"   # 官网在线安装用的发布包（docs/web-flash.md）
+
+
+def _release_latest(url: str = RELEASE_URL, timeout: float = 5.0) -> dict:
+    """官网发布包的版本与构建号；取不到抛 StickError(unreachable)。只是 GET 一个公开的 json，不带任何本机信息。"""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "keyling-host"}),
+                                    timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001  网络、证书、格式错一律当取不到
+        raise StickError("unreachable", f"{url}：{e.__class__.__name__} {e}") from e
+    return {"version": d.get("version"), "channel": d.get("channel"), "released": d.get("released"),
+            "kernel": (d.get("kernel") or {}).get("build"), "rescue": (d.get("rescue") or {}).get("build")}
+
+
+def firmware_latest(info: dict, release: bool = True) -> dict:
+    """设备上的固件是不是最新：对比本机归档里最近一次构建（开发这台电脑才有）与官网发布包（release=False 不联网）。
+    latest：内核与恢复固件都和官网发布包一致为 true，有一个不一致为 false，两边都比不了为 null；
+    same_as_archive 是跟本机归档比（开发中常比发布包新）；release_error 说明官网取不到的原因。"""
+    ota = info.get("ota") or {}
+    dev = {"kernel": "", "rescue": ""}
+    for s in ota.get("slots") or []:
+        lab = s.get("label", "")
+        if lab == "rescue":
+            dev["rescue"] = s.get("build", "")
+        elif lab == ota.get("running") and lab.startswith("kernel"):
+            dev["kernel"] = s.get("build", "")
+    if info.get("mode") == "kernel" and not dev["kernel"]:
+        dev["kernel"] = (info.get("fw") or {}).get("build", "")
+    out: dict = {"device": dev}
+    arch = {}
+    for t in ("kernel", "rescue"):
+        try:
+            arch[t] = builds.latest(t).get("build")
+        except (StickError, OSError, ValueError):
+            arch[t] = None
+    out["archive"] = arch if any(arch.values()) else None
+    rel_ = None
+    if release:
+        try:
+            rel_ = _release_latest()
+        except StickError as e:
+            out["release_error"] = e.message
+    out["release"] = rel_
+
+    def same(ref: Optional[dict]) -> Optional[bool]:
+        if not ref:
+            return None
+        pairs = [(dev[t], ref.get(t)) for t in ("kernel", "rescue") if ref.get(t) and dev[t]]
+        return all(a.startswith(b[:8]) or b.startswith(a[:8]) for a, b in pairs) if pairs else None
+    out["same_as_release"] = same(rel_)
+    out["same_as_archive"] = same(out["archive"])
+    out["latest"] = out["same_as_release"]
+    return out
+
+
 def boot(connect: Connect, target: str, timeout: float = 40, poll: float = 0.5, progress: Progress = None) -> dict:
     """切固件并等设备回来，按设备实际在跑的核对是否切成。
     切换请求偶尔收不到回复（设备已在切）：不直接报 unreachable，照样等它回来再核对；设备根本没重启才报原来的错。"""
@@ -754,10 +812,14 @@ def _collect(c: Client, marks: tuple[Optional[int], Optional[int]], app_id: str,
     return {"logs": lines, "events": events, "errors": [t for t in lines if tag.match(t)]}
 
 
+SNAP_MIN_S = 1.5   # 启动应用后最早什么时候截图
+
+
 def _run_app(c: Client, app_id: str, settle: float, snap_path=None) -> dict:
     """启动 → 等 settle 秒 → 带回启动结果、新日志、本应用事件、当前状态、可选截屏。"""
     marks = _marks(c)
     r = c.app_start(app_id)
+    t_start = time.monotonic()
     if settle:
         time.sleep(settle)
     res = {"ok": bool(r.get("ok")), "id": app_id, "start": r}
@@ -774,6 +836,10 @@ def _run_app(c: Client, app_id: str, settle: float, snap_path=None) -> dict:
     except StickError:
         pass
     if snap_path:
+        # 刚启动时上一个界面（如宏播放器的状态页）可能还没换掉：截图前至少等启动后 SNAP_MIN_S 秒
+        rest = SNAP_MIN_S - (time.monotonic() - t_start)
+        if rest > 0:
+            time.sleep(rest)
         res["snap"] = snap(c, None if snap_path is True else str(snap_path))["path"]
     return res
 

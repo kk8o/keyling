@@ -185,7 +185,25 @@ def cmd_ls(a, out):
 
 
 def cmd_info(a, out):
-    return out.emit(make_connect(a)().info(), h_info)
+    r = make_connect(a)().info()
+    if a.latest:
+        r["firmware"] = ops.firmware_latest(r)
+    return out.emit(r, lambda r: h_info(r) + (("\n" + h_latest(r["firmware"])) if a.latest else ""))
+
+
+def h_latest(f: dict) -> str:
+    rel_, arch = f.get("release"), f.get("archive")
+    lines = ["固件是不是最新："]
+    if rel_:
+        verdict = {True: "是（与官网发布包一致）", False: "不是（与官网发布包不同）", None: "比不了"}[f.get("latest")]
+        lines.append(f"  官网发布包 {rel_.get('version')}  内核 {str(rel_.get('kernel'))[:8]}  "
+                     f"恢复 {str(rel_.get('rescue'))[:8]}  →  {verdict}")
+    else:
+        lines.append(f"  官网发布包取不到：{f.get('release_error', '')}")
+    if arch:
+        lines.append(f"  本机归档最近构建  内核 {str(arch.get('kernel'))[:8]}  恢复 {str(arch.get('rescue'))[:8]}  →  "
+                     + ("一致" if f.get("same_as_archive") else "不一致" if f.get("same_as_archive") is False else "比不了"))
+    return "\n".join(lines)
 
 
 def cmd_status(a, out):
@@ -1056,7 +1074,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--settle", type=float, default=3.0, help="上线后等几秒再做健康检查")
     s = add("ls", cmd_ls, "列出设备（mDNS + 已配对）")
     s.add_argument("--timeout", type=float, default=2.0)
-    add("info", cmd_info, "设备信息")
+    s = add("info", cmd_info, "设备信息")
+    s.add_argument("--latest", action="store_true", help="另查固件是不是最新（对比官网发布包与本机归档）")
     add("status", cmd_status, "状态总线快照")
     s = add("logs", cmd_logs, "日志；--boots / --boot 看 TF 卡上的黑匣子（重启、断电、崩溃前的日志）")
     s.add_argument("-f", "--follow", action="store_true", help="一直跟")
