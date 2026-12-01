@@ -1,6 +1,7 @@
 // 文档 Markdown → HTML：代码块（轻量着色 + 复制按钮）、提示框、截图、标题锚点与本页目录。
 // 文档页（src/components/DocPage.astro）用它渲染内容集合里的原文；不走 Astro 自带的 Markdown 管线，
 // 这样提示框、截图、表格包装与中英文的标签都在这一处。
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Marked } from 'marked';
@@ -32,12 +33,25 @@ export function pngSize(file) {
 /** 设备屏幕图与设备网页图按语言取：英文页用 screens/en/、web/en/ 里的同名图（英文界面），没有的（应用的真机截屏）回落到中文那张。 */
 export function screenSrc(href, locale = 'zh') {
   const m = /^\/assets\/img\/(screens|web)\//.exec(href);
-  if (locale === 'zh' || !m) return href;
+  if (locale === 'zh' || !m) return assetSrc(href);
   const alt = href.replace(m[0], `${m[0]}${locale}/`);
-  return fs.existsSync(path.join(PUBLIC, alt.slice(1))) ? alt : href;
+  return assetSrc(fs.existsSync(path.join(PUBLIC, alt.slice(1))) ? alt : href);
 }
 
-export const publicPng = (href) => (href.startsWith('/assets/') ? pngSize(path.join(PUBLIC, href.slice(1))) : null);
+/** 站内图片地址带上内容哈希（?v=…）：经 Cloudflare 后图片在浏览器里缓存 4 小时，换了图地址也跟着变，访客才看得到新图。 */
+const verCache = new Map();
+export function assetSrc(href) {
+  if (!href.startsWith('/assets/') || href.includes('?')) return href;
+  if (!verCache.has(href)) {
+    let v = '';
+    try { v = crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, href.slice(1)))).digest('hex').slice(0, 10); } catch {}
+    verCache.set(href, v);
+  }
+  const v = verCache.get(href);
+  return v ? `${href}?v=${v}` : href;
+}
+
+export const publicPng = (href) => (href.startsWith('/assets/') ? pngSize(path.join(PUBLIC, href.split('?')[0].slice(1))) : null);
 
 // ---------------------------------------------------------------- 代码块
 

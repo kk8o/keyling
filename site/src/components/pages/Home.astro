@@ -3,7 +3,7 @@
 import Base from '../../layouts/Base.astro';
 import { href, t, fmt, type Locale } from '../../i18n';
 import { loadRelease, versionLabel } from '../../lib/release.mjs';
-import { codeBlock, screenSrc } from '../../lib/markdown.mjs';
+import { assetSrc, codeBlock, screenSrc } from '../../lib/markdown.mjs';
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;
@@ -205,7 +205,7 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
     </div>
     <div class="demo">
       <figure class="result">
-        <img src="/assets/img/demo-pelican.png" width="1152" height="648" alt={T.demo.resultAlt} loading="lazy" decoding="async">
+        <img src={assetSrc('/assets/img/demo-pelican.png')} width="1152" height="648" alt={T.demo.resultAlt} loading="lazy" decoding="async">
         <figcaption>{T.demo.resultCaption}</figcaption>
       </figure>
       <div class="side">
