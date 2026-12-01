@@ -1,0 +1,7 @@
+---
+// API reference: one page per group (/en/docs/api/hid etc.), generated from web/spec/openapi.json.
+import DocPage from '../../../../components/DocPage.astro';
+import { apiPaths } from '../../../../lib/docs';
+export const getStaticPaths = () => apiPaths('en');
+---
+<DocPage locale="en" slug={Astro.props.slug} />

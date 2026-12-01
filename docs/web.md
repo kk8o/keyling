@@ -7,7 +7,7 @@
 | 层 | 在哪 | 内容 | 预算（gzip 后） |
 |---|---|---|---|
 | 固件内置 | 内核与恢复固件都编进去（stick_net） | 配网页 `/`（配网期间）；`/fs/www` 不在时的兜底页 | ≤ 8 KB |
-| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt`（英文版 `/llms.en.txt`） | 首屏 ≤ 30 KB，全部 ≤ 150 KB |
+| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt`（英文版 `/llms.en.txt`）、`/openapi.json` | 首屏 ≤ 30 KB，全部 ≤ 180 KB（12-02 为 `/openapi.json` 从 150 KB 提高） |
 
 - 恢复固件分区余量很小（镜像按 64 KB 补齐，实际余量是末尾补齐段，12-01 约 23 KB，算法见 CLAUDE.md），固件内置层只放必须离开存储区也能用的东西。
 - 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。主机工具安装包随网页工具一起构建、一起推送（第 3 节），所以它的版本跟的是网页工具，不是固件。
@@ -18,7 +18,7 @@
 |---|---|
 | `components/stick_ui/src/ui_priv.h` 的 `UI_HEX_*` | `web/src/core/tokens.css`（`node web/tools/gen_tokens.mjs`）：设备屏幕、配网页、网页工具同一套颜色 |
 | `web/src/core/`（样式、组件、接口客户端、纯 JS 签名、路由、文案） | 网页工具各页面；配网页构建时内联样式子集；Electron 版 |
-| `web/spec/api.json`（精简格式，不是 OpenAPI：路径、方法、鉴权、只在内核、说明、参数、示例体、风险；英文说明放 `name_en`、`sum_en`、`q_en`，缺了回落中文） | 接口页的文档与在线调试；契约测试 `host/tests/test_api_spec.py` 核对固件注册的全部路由（方法、鉴权、只在内核）与假设备。**加接口要同步改它**，否则测试失败 |
+| `web/spec/openapi.json`（OpenAPI 3.1：参数、请求体与回复结构、错误码 `x-errors`、示例；中文在标准键，英文在同一对象的 `x-en`；约定见它的 `info.description`） | 构建时压成一行发成设备上的 `/openapi.json`（gzip、进清单、计入预算），接口页运行时取它（不打进 JS 分块，首屏不受影响），Agent 也直接读（`llms.txt` 指过来）；契约测试 `host/tests/test_api_spec.py` 核对固件注册的全部路由（方法、鉴权、只在内核）、示例、错误码与假设备。**加、改、删接口要同步改它**，否则测试失败 |
 | `web/spec/macro.schema.json` | 积木编辑器校验、设备上的宏播放器、Agent 说明 |
 
 ## 3. 体积与性能
@@ -136,7 +136,7 @@
 | 首页 | `pages/home.js` | 设备卡（名称、IP、固件、Wi-Fi、TF 卡）、当前宏（运行状态）、接入 Agent（复制提示词）、常用入口 |
 | 宏 | `pages/macros.js` | 设备 / TF 卡两组、当前宏、运行状态条；编辑、新建、设为当前、试运行（倒数 3 秒）、复制、移动、导入导出、删除 |
 | 积木编辑器 | `pages/edit.js`（`#/edit/fs/<宏名>`、`#/edit/new`，不进导航） | 竖排积木：按键（键帽显示，可「录键」）、打字、按住 / 松开、等待（可随机区间）、移到（点小屏幕取百分比）、移动、点击（左右中、单双三击）、滚轮、重复（可嵌套 4 层，可「放进重复」「移出重复」）；每块可加名称（设备屏幕显示）、上下移、复制、删除。整段录制：在页面里按键，可打字符并进打字、其它成按键、停顿 ≥ 0.3 秒插等待。右栏：模式、步数（展开后）、一轮约多久、错误数、试运行、导出、看 JSON。校验同主机（`core/macro-check.js` ↔ `host/stick/macro.py`，键表 `spec/keys.json` 由 Python 生成，样例 `web/test/macro_vectors.json` 两边都跑），出错的积木标红、不能保存。保存：rev 加 1、author 记 blocks、通知播放器 reload；先核对设备上的 rev，被别人（Agent）改过就问「载入对方的 / 另存为副本 / 覆盖」；改名 = 写新文件再删旧的（当前宏跟着改选） |
-| 接口 | `pages/api.js` | 按 `spec/api.json` 分组列出全部接口，可搜索；选中看说明、填参数与请求体、在线发送（签名在浏览器里做），显示状态码、耗时、格式化的回复；`/v1/snap` 直接画成图。会按键 / 重启 / 离线 / 改数据的要先勾「我知道」；二进制体的只给说明（用命令行） |
+| 接口 | `pages/api.js`、`core/schema.js` | 接口文档加在线调试（类似 Swagger UI，自己写）。运行时取 `/openapi.json`；左边分组列表与搜索（路径、中英摘要），窄屏上下排。右边选中的接口：方法、路径、鉴权、只在内核 / 配网、风险、说明；参数；请求体结构树（字段、类型、必填、取值、范围、长度、说明，`$ref` 展开、可折叠）；回复结构与示例（没写示例的按结构生成）；错误码（本接口的 `x-errors` 加通用的）。「示例」下拉一键填入；编辑时按结构实时校验（`core/schema.js`：定义用到的 JSON Schema 子集加 `x-case-insensitive`、`x-max-bytes`），错误指到位置（如「actions › 第 1 个动作：没有字段 key，可用 tap / mods / …」），从定义的示例里挑最接近的写法、可一键改过去；校验不过拦住发送，可「仍然发送」测设备自己的报错。设备回错时显示该错误码的说明，有 `example` 的给「填入正确示例」。在线发送（签名在浏览器里做），显示状态码、耗时、格式化的回复；`/v1/snap` 直接画成图。会按键 / 重启 / 离线 / 改数据的要先勾「我知道」；二进制体的只给说明（用命令行）。「复制为 Python」生成用 `stick` 库（`ops.make_connect` + `Client.request`，签名它做）的调用代码。只写了骨架的接口缺哪块不显示哪块 |
 | 设置 | `pages/settings.js` | 记住的 Wi-Fi（忘记、添加并换过去）、宏播放器开机自启开关、这个浏览器的配对（可取消）、时间与时区（常用时区一键设成浏览器的，表外用 `stick tz`）、设备与固件（各 OTA 槽、网页版本、内存；找设备、重启）。语言不在这里：顶栏右边的 English / 中文 按钮一次切换网页与设备屏幕（`/v1/lang`） |
 | 说明 | `pages/guide.js` | 设备是什么、BOOT 手势表、宏、安全须知、换网络、语言、给 Agent、出问题时 |
 
@@ -146,9 +146,9 @@
 
 ```
 web/
-  src/core/      tokens.css（生成）、base.css、sha256.js、api.js、ui.js
+  src/core/      tokens.css（生成）、base.css、sha256.js、api.js、ui.js、schema.js（接口页的校验器）
   src/pages/     各页面
-  spec/          api.json（接口）、macro.schema.json（宏）
+  spec/          openapi.json（接口）、macro.schema.json（宏）、keys.json（键表，生成）
   mock/          样张（假数据）
   tools/         gen_tokens.mjs、构建脚本
   test/          node --test

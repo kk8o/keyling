@@ -91,4 +91,4 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/button` | BOOT button events (ask the user to press it to confirm) |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | Device screen language (`zh` / `en`) |
 
-All endpoints, with live requests: the web app at http://<device-address>/#/api .
+Machine-readable definition of every endpoint (OpenAPI 3.1: parameters, request and reply schemas, error codes, examples; descriptions in Chinese and English): `GET /openapi.json` (open, no signing). For people, with live requests: the web app at http://<device-address>/#/api .

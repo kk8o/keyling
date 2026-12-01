@@ -697,7 +697,7 @@ def _marks(c: Client) -> tuple[Optional[int], Optional[int]]:
     except StickError:
         lg = None
     try:
-        ev = c.app_events(max_n=1).get("next")
+        ev = c.app_events_mark()
     except StickError:
         ev = None
     return lg, ev

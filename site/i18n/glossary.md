@@ -86,6 +86,13 @@
 | 崩溃转储 | crash dump |
 | 体检（selftest） | self-test |
 | 故障演练（drill） | fault drill |
+| 接口参考（官网，由 openapi.json 生成） | API reference |
+| 接口定义（openapi.json） | API definition |
+| 请求体 / 回复 | request body / reply |
+| 错误码 / 通用错误 | error code / common errors |
+| 名字表（键名、修饰名、鼠标键、多媒体名） | name tables |
+| 用途码 / 修饰位 / 键位（鼠标） | usage code / modifier bits / button bits |
+| 操作码（时间线 op） | op code |
 | 站长 | （不出现在官网） |
 
 ## 界面文字
@@ -126,6 +133,14 @@
 | 全新安装 / 只更新固件（官网安装页） | Clean install / Update firmware only |
 | 开始安装（安装对话框） | Install |
 | 安装完成（安装对话框） | Installation complete |
+| 接口参考（官网文档页） | API reference |
+| 下载 openapi.json | Download openapi.json |
+| 要签名 / 开放（接口参考的标记） | Signature required / Open |
+| 只在内核 / 只在配网期间 | Kernel only / Wi-Fi setup only |
+| 会按键 / 会重启 / 可能离线 / 改删数据 | Sends input / Restarts / May go offline / Changes data |
+| 参数 / 请求体 / 示例 / 回复 / 错误码（接口参考小标题） | Parameters / Request body / Examples / Reply / Error codes |
+| 字段 / 类型 / 必填 / 取值 / 范围 / 说明（表头） | Field / Type / Required / Values / Range / Description |
+| 约定 / 地址 / 鉴权 / 分组 / 通用错误 / 名字表 | Conventions / Address / Authentication / Groups / Common errors / Name tables |
 
 ### 设备屏幕（系统界面，2026-12-01 起有英文版）
 

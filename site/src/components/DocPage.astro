@@ -15,7 +15,11 @@ const i = docs.indexOf(doc);
 const prev = docs[i - 1], next = docs[i + 1];
 const isIndex = slug === 'index';
 const REPO_URL = 'https://github.com/kk8o/keyling';
-const groups = GROUPS.map((g) => ({ g, items: docs.filter((d) => d.group === g && d.slug !== 'index') })).filter((x) => x.items.length);
+// 导航与「全部文档」只列顶层文档；接口参考各组的页挂在「接口参考」下面，只在看接口参考时展开
+const groups = GROUPS.map((g) => ({ g, items: docs.filter((d) => d.group === g && d.slug !== 'index' && !d.parent) })).filter((x) => x.items.length);
+const kids = (d: (typeof docs)[number]) => docs.filter((k) => k.parent === d.slug);
+const parent = doc.parent ? docs.find((d) => d.slug === doc.parent) : undefined;
+const openSection = doc.parent ?? doc.slug;
 const toc = isIndex ? [...doc.toc, { depth: 2, id: 'all-docs', text: T.docs.all }] : doc.toc;
 // 本页目录：二级标题一项，三级标题挂在上一个二级标题下面
 const tree: { id: string; text: string; kids: { id: string; text: string }[] }[] = [];
@@ -24,8 +28,9 @@ for (const h of toc) {
   else tree.at(-1)!.kids.push({ id: h.id, text: h.text });
 }
 const untranslated = doc.contentLocale !== locale;
+const partial = !untranslated && !!doc.partial && !!T.docs.partial;
 ---
-<Base locale={locale} path={doc.path} title={isIndex ? T.docs.title : doc.title} description={doc.summary} nav="docs" bodyClass="page-doc" ogType="article">
+<Base locale={locale} path={doc.path} title={isIndex ? T.docs.title : (doc.headTitle ?? doc.title)} description={doc.summary} nav="docs" bodyClass="page-doc" ogType="article">
 <div class="wrap docs">
 <div class="docs-side">
 <button type="button" class="docs-menu-btn" popovertarget="docs-nav" aria-controls="docs-nav"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>{T.docs.menu}</span><span class="docs-menu-cur">{isIndex ? T.docs.home : doc.title}</span></button>
@@ -35,7 +40,13 @@ const untranslated = doc.contentLocale !== locale;
     <>
       <p class="docs-nav-group" id={`docs-nav-g${GROUPS.indexOf(g)}`}>{T.docs.groups[g]}</p>
       <ul aria-labelledby={`docs-nav-g${GROUPS.indexOf(g)}`}>
-        {items.map((d) => <li><a href={d.url} aria-current={d === doc ? 'page' : undefined}>{d.title}</a></li>)}
+        {items.map((d) => (
+          <li><a href={d.url} aria-current={d === doc ? 'page' : undefined}>{d.title}</a>
+            {d.slug === openSection && kids(d).length > 0 && (
+              <ul class="docs-nav-sub">{kids(d).map((k) => <li><a href={k.url} aria-current={k === doc ? 'page' : undefined}>{k.title}</a></li>)}</ul>
+            )}
+          </li>
+        ))}
       </ul>
     </>
   ))}
@@ -43,12 +54,15 @@ const untranslated = doc.contentLocale !== locale;
 </div>
 <article class="doc" lang={untranslated ? 'zh-CN' : undefined}>
 <header class="doc-head">
-<p class="crumb"><a href={href(locale, '/docs/')}>{T.docs.title}</a>{!isIndex && <><span aria-hidden="true">/</span>{T.docs.groups[doc.group]}</>}</p>
+<p class="crumb"><a href={href(locale, '/docs/')}>{T.docs.title}</a>{!isIndex && <><span aria-hidden="true">/</span>{T.docs.groups[doc.group]}</>}{parent && <><span aria-hidden="true">/</span><a href={parent.url}>{parent.title}</a></>}</p>
 <h1>{isIndex ? T.docs.heading : doc.title}</h1>
 {doc.summary && <p class="lead">{doc.summary}</p>}
 </header>
 {untranslated && (
   <div class="callout callout-note" role="note" lang={locale}><Fragment set:html={calloutIcon('note')} /><div class="callout-body"><p>{T.docs.untranslated}</p></div></div>
+)}
+{partial && (
+  <div class="callout callout-note" role="note"><Fragment set:html={calloutIcon('note')} /><div class="callout-body"><p>{T.docs.partial}</p></div></div>
 )}
 {tree.length >= 2 && (
   <nav class="toc" aria-labelledby="toc-title"><button type="button" class="toc-toggle" aria-expanded="false" aria-controls="toc-list"><span id="toc-title">{T.docs.toc}</span><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>

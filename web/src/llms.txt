@@ -91,4 +91,4 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/button` | BOOT 键事件（让用户按键确认） |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | 设备屏幕的语言（`zh` / `en`） |
 
-全部接口与在线调试：网页 http://<设备地址>/#/api 。
+全部接口的机器可读定义（OpenAPI 3.1：参数、请求体与回复结构、错误码、示例，说明中英两套）：`GET /openapi.json`（开放，不用签名）。人看与在线调试：网页 http://<设备地址>/#/api 。

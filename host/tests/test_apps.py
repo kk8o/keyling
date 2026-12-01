@@ -152,7 +152,7 @@ def test_ui(client):
     assert ops.ui_tree(client)["tree"][0]["y"] == 24     # 状态栏 24 px，应用区 320×148
     assert ops.ui_tree(client)["tree"][0]["h"] == 148
     assert ops.ui_tree(client, "top")["tree"][0]["h"] == 24
-    assert len(ops.ui_tree(client, "all")["tree"]) == 2
+    assert [n["layer"] for n in ops.ui_tree(client, "all")["tree"]] == ["app", "top", "sys"]
     with pytest.raises(StickError):
         ops.ui_tree(client, "nope")
 

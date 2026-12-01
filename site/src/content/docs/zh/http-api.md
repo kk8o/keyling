@@ -1,6 +1,6 @@
 ---
 title: HTTP 接口
-summary: 设备 HTTP 接口的鉴权方式、接口分组概览、动作与时间线的概念，以及在线调试的入口。
+summary: 设备 HTTP 接口的概念：配对、鉴权签名、接口分组、动作与时间线、在线调试的入口。每个接口的细节见接口参考。
 group: integrate
 order: 120
 ---
@@ -14,7 +14,7 @@ order: 120
 - 失败：HTTP 状态码加 `{"ok": false, "error": "<代码>", "message": "<说明>"}`。
 - 设备的 HTTP 服务是单任务的：不支持长轮询，一个请求不要占用太久。连接可以复用。
 
-完整协议见 GitHub 上的 [docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md)。本页只讲概念与入口。
+每个接口的参数、请求体与回复的字段、示例与错误码见[接口参考](/docs/api/)，它由接口定义 openapi.json 生成，也可以[下载 openapi.json](/openapi.json)。本页只讲概念与入口；启动、配网、租约等行为规则见 GitHub 上的 [docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md)。
 
 ## 在线调试
 
@@ -36,7 +36,7 @@ order: 120
 3. 每秒查一次 `GET /v1/pair?id=<id>`，直到 `state` 变成 `approved`、`denied` 或 `expired`。
 4. `approved` 的回复带 `key`，64 位十六进制。**只给这一次**，要立即保存。
 
-同一时间只能有一个请求在等，否则回 409 `busy`。
+同一时间只能有一个请求在等，否则回 409 `busy`。字段与错误码见[接口参考：配对](/docs/api/pair)。
 
 ## 鉴权
 
@@ -81,30 +81,20 @@ def call(base, key_hex, method, uri, obj=None):
 call("http://192.168.1.50", KEY, "POST", "/v1/hid/arm", {"seconds": 60})
 ```
 
-鉴权错误：
-
-| 状态码与代码 | 含义 |
-|---|---|
-| 401 `auth_required` | 没带签名或格式不对 |
-| 401 `bad_nonce` | 随机数无效或已过期；回复里带着新的，可立即重发 |
-| 401 `bad_mac` | 签名不对，通常是密钥不对 |
-| 403 `unpaired` | 设备还没有密钥 |
-| 400 `body_mismatch` | 请求体与体哈希不符 |
+鉴权错误（`auth_required`、`bad_nonce`、`bad_mac`、`unpaired`、`body_mismatch`）与其它所有接口都可能遇到的错误见接口参考的[通用错误](/docs/api/#common-errors)。拿到 401 `bad_nonce` 时，回复头里带着新的随机数，可以立即重发。
 
 ## 接口分组
 
-| 分组 | 主要接口 | 用途 |
-|---|---|---|
-| 设备 | `/v1/info`、`/v1/status`、`/v1/logs`、`/v1/reboot`、`/v1/identify`、`/v1/time`、`/v1/button` | 信息、状态、日志、重启、找设备、时区、BOOT 键事件 |
-| Wi-Fi | `/v1/wifi`、`/v1/wifi/forget` | 记住的网络、添加、忘记 |
-| 配对 | `/v1/pair` | 申请配对、领取密钥 |
-| HID 键盘鼠标 | `/v1/hid`、`/v1/hid/arm`、`/v1/hid/disarm`、`/v1/hid/timeline`、`/v1/hid/play_file`、`/v1/monitor`、`/v1/usb` | 解锁、发动作、时间线、急停、监视页、USB 模式 |
-| 应用与宏 | `/v1/apps`、`/v1/apps/start`、`/v1/apps/stop`、`/v1/apps/auto`、`/v1/apps/msg`、`/v1/apps/events`、`/v1/eval` | 应用管理、消息与事件；宏播放器通过消息控制 |
-| 存储区文件 | `/v1/fs`、`/v1/fs/list` | 设备存储区的文件 |
-| TF 卡 | `/v1/sd`、`/v1/sd/list` | TF 卡文件，按块读写 |
-| 屏幕 | `/v1/snap`、`/v1/ui`、`/v1/ui/preview` | 截屏、界面对象树、整屏样张预览 |
-| 更新与引导 | `/v1/ota`、`/v1/ota/confirm`、`/v1/ota/rollback`、`/v1/boot`、`/v1/crash` | 固件更新、确认、回滚、切换固件、崩溃转储 |
-| 调试与演练 | `/v1/debug/*` | 故障注入，开发用 |
+- [设备](/docs/api/device)：信息、状态、日志、重启、找设备、界面语言、时区、BOOT 键事件
+- [Wi-Fi](/docs/api/wifi)：记住的网络、添加、忘记，以及配网期间手机配网页用的 `/prov/*`
+- [配对](/docs/api/pair)：申请配对、领取密钥
+- [HID 键盘鼠标](/docs/api/hid)：解锁、发动作、时间线、TF 卡上的时间线、急停、监视页、USB 模式
+- [应用与宏](/docs/api/apps)：应用管理、消息与事件、执行 Lua；宏播放器通过消息控制
+- [存储区文件](/docs/api/fs)：设备存储区的文件
+- [TF 卡](/docs/api/sd)：TF 卡文件，按块读写
+- [屏幕](/docs/api/screen)：截屏、界面对象树、整屏样张预览
+- [更新与引导](/docs/api/ota)：固件更新、确认、回滚、切换固件、崩溃转储
+- [调试与演练](/docs/api/debug)：故障注入，开发用
 
 恢复固件只实现其中一个子集：没有 HID、应用、文件、TF 卡、配对与设备网页，这些路径回 404。
 
@@ -129,6 +119,7 @@ call("http://192.168.1.50", KEY, "POST", "/v1/hid/arm", {"seconds": 60})
 - 动作入队即返回，接口不等执行完。要知道是否发完，查 `GET /v1/hid` 的 `done_seq`。
 - 没解锁：403 `hid_locked`。电脑没有识别到设备：503 `not_mounted`。队列装不下整批：429 `queue_full`。动作写法不对：400 `bad_action`，整批不入队。
 - 一次最多 512 个动作，队列共 4096 项。
+- 动作的全部写法与字段见[接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)；键名、修饰名、鼠标键与多媒体名见[名字表](/docs/api/hid#names)。
 - 租约到期没有续期，设备自己清队列、松开全部、上锁。长任务要定时再调 `arm` 续期。
 
 JSON 动作这套写法已经冻结，不再增加新动作。新功能只加在时间线上。
@@ -154,11 +145,11 @@ Content-Type: application/octet-stream
 
 绝对指针坐标范围 0–32767，均匀铺满电脑的主显示器，不受鼠标加速影响。副屏到不了。
 
-记录格式、操作码表与键码表见 [docs/interfaces.md 第 8 节](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md) 与 [host/stick/hidtl.py](https://github.com/kk8o/keyling/blob/main/host/stick/hidtl.py)。
+操作码表与示例见[接口参考：POST /v1/hid/timeline](/docs/api/hid#post-v1-hid-timeline)，键的用途码、修饰位、鼠标键位与多媒体用途码见[名字表](/docs/api/hid#names)。主机端的编码与校验在 [host/stick/hidtl.py](https://github.com/kk8o/keyling/blob/main/host/stick/hidtl.py)。
 
 ## 监视页
 
-`POST /v1/monitor` 设置设备屏幕监视页右侧的内容：名字、模式、状态、两行文字、进度。带 `ttl_s`，过期自动清除。它只改屏幕，不发任何输入。脚本在操作电脑时，应当用它告诉用户正在做什么。
+`POST /v1/monitor` 设置设备屏幕监视页右侧的内容：名字、模式、状态、两行文字、进度。带 `ttl_s`，过期自动清除。它只改屏幕，不发任何输入。脚本在操作电脑时，应当用它告诉用户正在做什么。字段见[接口参考：POST /v1/monitor](/docs/api/hid#post-v1-monitor)。
 
 ## 宏播放器
 

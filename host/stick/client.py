@@ -428,6 +428,11 @@ class Client:
             q["max"] = str(max_n)
         return self.get_json("/v1/apps/events" + ("?" + urllib.parse.urlencode(q) if q else ""))
 
+    def app_events_mark(self) -> int:
+        """事件环当前的末尾：之后 app_events(since=它) 只拿到这以后的新事件。
+        省略 since 是从环里最早的一条读起，不是末尾；since 超过末尾时设备按末尾算。"""
+        return int(self.app_events(since=0xFFFFFFFF, max_n=1)["next"])
+
     # ---- 文件 ----
     @staticmethod
     def _fs_uri(base: str, path: str, **extra) -> str:

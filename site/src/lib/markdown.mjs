@@ -171,7 +171,7 @@ export function renderMarkdown(md, { file = '', locale = 'zh' } = {}) {
         const inner = this.parser.parseInline(tokens);
         if (/^(?!\/|#|https?:|mailto:)/.test(href)) notes.push(`链接「${href}」不是绝对路径`);
         if (/^\/(?!firmware\/).*\.html(?:[?#]|$)/.test(href)) notes.push(`站内链接「${href}」带了 .html`);
-        if (locale === 'en' && /^\/(?!en\/|en$|assets\/|firmware\/)/.test(href)) notes.push(`英文页里的站内链接「${href}」指向中文页，应写成 /en/...`);
+        if (locale === 'en' && /^\/(?!en\/|en$|assets\/|firmware\/|openapi\.json$)/.test(href)) notes.push(`英文页里的站内链接「${href}」指向中文页，应写成 /en/...`);
         const ext = /^https?:/.test(href) && !href.startsWith(ORIGIN);
         return `<a href="${esc(href)}"${title ? ` title="${esc(title)}"` : ''}${ext ? ' rel="noopener"' : ''}>${inner}</a>`;
       },

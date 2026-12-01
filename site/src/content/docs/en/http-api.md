@@ -1,6 +1,6 @@
 ---
 title: HTTP API
-summary: How the device HTTP API authenticates requests, an overview of the endpoint groups, the concepts of actions and timelines, and where to try the API online.
+summary: The concepts of the device HTTP API (pairing, request signing, endpoint groups, actions and timelines) and where to try it online. Endpoint details are in the API reference.
 group: integrate
 order: 120
 ---
@@ -14,7 +14,7 @@ The device serves an HTTP API on port 80, with every path under `/v1`. The `stic
 - Failure: an HTTP status code plus `{"ok": false, "error": "<code>", "message": "<description>"}`.
 - The device's HTTP server is single-tasked: long polling isn't supported, and no single request should take long. Connections can be reused.
 
-The full protocol is on GitHub in [docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md). This page covers only the concepts and entry points.
+Parameters, request and reply fields, examples and error codes of every endpoint are in the [API reference](/en/docs/api/), generated from the API definition openapi.json, which you can also [download](/openapi.json). This page covers only the concepts and entry points; behavior rules such as boot, Wi-Fi setup and leases are on GitHub in [docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md).
 
 ## Try it online
 
@@ -36,7 +36,7 @@ Pairing is how you obtain the device's key. Both endpoints below need no authent
 3. Poll `GET /v1/pair?id=<id>` once a second until `state` becomes `approved`, `denied`, or `expired`.
 4. The `approved` response includes `key`, 64 hex digits. **It is returned only once**, so save it immediately.
 
-Only one request can be waiting at a time; otherwise the response is 409 `busy`.
+Only one request can be waiting at a time; otherwise the response is 409 `busy`. For fields and error codes, see [API reference: Pairing](/en/docs/api/pair).
 
 ## Authentication
 
@@ -81,30 +81,20 @@ def call(base, key_hex, method, uri, obj=None):
 call("http://192.168.1.50", KEY, "POST", "/v1/hid/arm", {"seconds": 60})
 ```
 
-Authentication errors:
-
-| Status and code | Meaning |
-|---|---|
-| 401 `auth_required` | Signature missing or malformed |
-| 401 `bad_nonce` | The nonce is invalid or expired; the response carries a new one, so you can resend right away |
-| 401 `bad_mac` | The signature is wrong, usually because the key is wrong |
-| 403 `unpaired` | The device has no key yet |
-| 400 `body_mismatch` | The request body doesn't match the body hash |
+Authentication errors (`auth_required`, `bad_nonce`, `bad_mac`, `unpaired`, `body_mismatch`) and other errors any endpoint can return are listed under [Common errors](/en/docs/api/#common-errors) in the API reference. A 401 `bad_nonce` reply carries a new nonce in its headers, so you can resend right away.
 
 ## Endpoint groups
 
-| Group | Main endpoints | Purpose |
-|---|---|---|
-| Device | `/v1/info`, `/v1/status`, `/v1/logs`, `/v1/reboot`, `/v1/identify`, `/v1/time`, `/v1/button` | Info, status, logs, reboot, locating the device, time zone, BOOT button events |
-| Wi-Fi | `/v1/wifi`, `/v1/wifi/forget` | Remembered networks, adding, forgetting |
-| Pairing | `/v1/pair` | Request pairing, collect the key |
-| HID keyboard and mouse | `/v1/hid`, `/v1/hid/arm`, `/v1/hid/disarm`, `/v1/hid/timeline`, `/v1/hid/play_file`, `/v1/monitor`, `/v1/usb` | Arming, sending actions, timelines, emergency stop, monitor screen, USB mode |
-| Apps and macros | `/v1/apps`, `/v1/apps/start`, `/v1/apps/stop`, `/v1/apps/auto`, `/v1/apps/msg`, `/v1/apps/events`, `/v1/eval` | App management, messages, and events; the macro player is controlled through messages |
-| Storage files | `/v1/fs`, `/v1/fs/list` | Files in device storage |
-| microSD card | `/v1/sd`, `/v1/sd/list` | Files on the microSD card, read and written in chunks |
-| Display | `/v1/snap`, `/v1/ui`, `/v1/ui/preview` | Screenshots, UI object tree, full-screen mockup preview |
-| Updates and boot | `/v1/ota`, `/v1/ota/confirm`, `/v1/ota/rollback`, `/v1/boot`, `/v1/crash` | Firmware updates, confirm, rollback, switching firmware, crash dumps |
-| Debugging and drills | `/v1/debug/*` | Fault injection, for development |
+- [Device](/en/docs/api/device): info, status, logs, restart, locating the device, screen language, time zone, BOOT button events
+- [Wi-Fi](/en/docs/api/wifi): saved networks, adding and forgetting, and the `/prov/*` endpoints the phone setup page uses during Wi-Fi setup
+- [Pairing](/en/docs/api/pair): request pairing, collect the key
+- [HID keyboard and mouse](/en/docs/api/hid): arming, sending actions, timelines, timelines on the microSD card, emergency stop, monitor screen, USB mode
+- [Apps and macros](/en/docs/api/apps): app management, messages and events, running Lua; the macro player is controlled through messages
+- [Storage files](/en/docs/api/fs): files in device storage
+- [microSD card](/en/docs/api/sd): files on the microSD card, read and written in chunks
+- [Screen](/en/docs/api/screen): screenshots, UI object tree, full-screen mockup preview
+- [Updates and boot](/en/docs/api/ota): firmware updates, confirm, rollback, switching firmware, crash dumps
+- [Debug and drills](/en/docs/api/debug): fault injection, for development
 
 The rescue firmware implements only a subset: it has no HID, apps, files, microSD card, pairing, or device web app, and those paths return 404.
 
@@ -129,6 +119,7 @@ The basic flow:
 - The call returns as soon as the actions are queued; it doesn't wait for them to finish. To find out whether they have been sent, check `done_seq` in `GET /v1/hid`.
 - Not armed: 403 `hid_locked`. The computer hasn't recognized the device: 503 `not_mounted`. The queue can't hold the whole batch: 429 `queue_full`. Malformed actions: 400 `bad_action`, and nothing in the batch is queued.
 - At most 512 actions per request; the queue holds 4096 entries in total.
+- Every action form and field is in [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); key, modifier, mouse button and media names are in the [name tables](/en/docs/api/hid#names).
 - If the lease expires without renewal, the device clears its queue, releases everything, and disarms on its own. For long tasks, call `arm` again periodically to renew.
 
 The JSON action format is frozen and will not get new actions. New features are added only to timelines.
@@ -154,11 +145,11 @@ Keys pressed in a timeline must be released by the timeline itself, or end it wi
 
 Absolute pointer coordinates range from 0 to 32767, spread evenly across the computer's primary display, and are unaffected by mouse acceleration. Secondary displays can't be reached.
 
-For the record format, opcode table, and key code table, see [section 8 of docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md) and [host/stick/hidtl.py](https://github.com/kk8o/keyling/blob/main/host/stick/hidtl.py).
+For the op code table and examples, see [API reference: POST /v1/hid/timeline](/en/docs/api/hid#post-v1-hid-timeline); key usage codes, modifier bits, mouse button bits and media usage codes are in the [name tables](/en/docs/api/hid#names). Host-side encoding and checks live in [host/stick/hidtl.py](https://github.com/kk8o/keyling/blob/main/host/stick/hidtl.py).
 
 ## Monitor screen
 
-`POST /v1/monitor` sets what appears on the right side of the device's monitor screen: a name, mode, status, two lines of text, and progress. It takes a `ttl_s` and clears itself when that expires. It only changes the screen and sends no input. Scripts operating the computer should use it to tell the user what they are doing.
+`POST /v1/monitor` sets what appears on the right side of the device's monitor screen: a name, mode, status, two lines of text, and progress. It takes a `ttl_s` and clears itself when that expires. It only changes the screen and sends no input. Scripts operating the computer should use it to tell the user what they are doing. For its fields, see [API reference: POST /v1/monitor](/en/docs/api/hid#post-v1-monitor).
 
 ## Macro player
 

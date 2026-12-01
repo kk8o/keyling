@@ -50,6 +50,7 @@ export default {
     pager: '上一篇与下一篇',
     source: '在 GitHub 上查看本页源文件',
     untranslated: '',
+    partial: '',
     groups: {
       start: '入门',
       use: '使用',

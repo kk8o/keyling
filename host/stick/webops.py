@@ -474,7 +474,7 @@ def _ensure_player(c: Client) -> Optional[str]:
 
 def _player_call(c: Client, data: dict, expect: tuple, wait: float = EVENT_WAIT_S) -> Optional[dict]:
     """发消息给播放器，等它回 expect 里的事件（或 error）；error 抛 macro_error，等不到返回 None。"""
-    mark = c.app_events(max_n=1).get("next")
+    mark = c.app_events_mark()
     c.app_msg(data)
     end = time.monotonic() + wait
     while True:

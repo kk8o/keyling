@@ -50,6 +50,7 @@ export default {
     pager: 'Previous and next page',
     source: 'View the source of this page on GitHub',
     untranslated: 'This page has not been translated into English yet. The Chinese original is shown below.',
+    partial: 'Some descriptions on this page are not translated into English yet and are shown in Chinese.',
     groups: {
       start: 'Get started',
       use: 'Use',

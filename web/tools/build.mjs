@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(WEB, 'dist'), TMP = join(WEB, 'dist', '.raw');
 const dev = process.argv.includes('--dev');
-const BUDGET_FIRST = 30 * 1024, BUDGET_ALL = 150 * 1024;   // gzip 后：首屏、全部
+const BUDGET_FIRST = 30 * 1024, BUDGET_ALL = 180 * 1024;   // gzip 后：首屏、全部（12-02 为 /openapi.json 从 150 提到 180）
 
 execFileSync(process.execPath, [join(WEB, 'tools/gen_tokens.mjs')], { stdio: 'ignore' });
 rmSync(DIST, { recursive: true, force: true });
@@ -51,6 +51,10 @@ for (const name of ['llms.txt', 'llms.en.txt']) {
   if (text.includes('{{')) throw new Error(`${name} 里还有没换掉的占位`);
   writeFileSync(join(TMP, name), text);
 }
+
+// 接口定义 web/spec/openapi.json 压成一行发成 /openapi.json：接口页运行时取（不打进 JS 分块，首屏不受影响），
+// Agent 也直接读它（llms.txt 指过来）。同样 gzip、进清单、计入预算。
+writeFileSync(join(TMP, 'openapi.json'), JSON.stringify(JSON.parse(readFileSync(join(WEB, 'spec/openapi.json'), 'utf8'))));
 
 // gzip + 清单
 const pkg = JSON.parse(readFileSync(join(WEB, 'package.json'), 'utf8'));

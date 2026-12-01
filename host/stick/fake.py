@@ -262,6 +262,7 @@ class FakeDevice:
         self.app_running: Optional[str] = None
         self.app_state = "stopped"
         self.app_error: Optional[str] = None
+        self.app_started_ms = 0                 # 应用启动时的开机毫秒数（GET /v1/apps 的 started_ms）
         self.app_auto: Optional[str] = None
         self.app_events: list[dict] = []
         self.ev_seq = 0
@@ -753,6 +754,7 @@ class FakeDevice:
         self.stop_app()
         main = m.get("main", "main.lua")
         self.app_running, self.app_state = app_id, "running"
+        self.app_started_ms = self.uptime_ms()
         self.app_allowed = "hid" in m.get("perms", [])
         self.log(f"apps: start {app_id}")
         src = self.files.get(f"/apps/{app_id}/{main}")
@@ -971,7 +973,8 @@ class FakeDevice:
                 out.append({"id": app_id, "name": m.get("name", app_id), "version": m.get("version", ""),
                             "perms": m.get("perms", []), "auto": self.app_auto == app_id, "size": size})
         return {"apps": out, "running": self.app_running, "state": self.app_state, "error": self.app_error,
-                "mem": 34567 if self.app_running else 0, "mem_max": 2097152, "auto": self.app_auto}
+                "mem": 34567 if self.app_running else 0, "mem_max": 2097152, "auto": self.app_auto,
+                "started_ms": self.app_started_ms if self.app_running else 0}
 
     # ---- info ----
     def info(self) -> dict:
@@ -1123,7 +1126,7 @@ class _Handler(BaseHTTPRequestHandler):
                  ("POST", "/v1/boot"), ("POST", "/v1/reboot"), ("POST", "/v1/identify"),
                  ("GET", "/v1/wifi"), ("POST", "/v1/wifi"), ("POST", "/v1/wifi/forget"), ("GET", "/v1/snap"),
                  ("GET", "/v1/lang"), ("POST", "/v1/lang"),
-                 ("POST", "/v1/debug/net_drop"), ("POST", "/v1/debug/crash")}
+                 ("POST", "/v1/debug/net_drop"), ("POST", "/v1/debug/crash"), ("POST", "/v1/debug/status")}
         kernel_only = {("GET", "/v1/hid"), ("POST", "/v1/hid/arm"), ("POST", "/v1/hid/disarm"), ("POST", "/v1/hid"),
                        ("POST", "/v1/hid/timeline"), ("POST", "/v1/hid/play_file"), ("GET", "/v1/hid/play_file"),
                        ("POST", "/v1/hid/play_file/stop"),
@@ -1210,18 +1213,18 @@ class _Handler(BaseHTTPRequestHandler):
                 dev.active.pop("OTA_PENDING", None)
                 dev.last = {"result": "confirmed", "build": dev.slots[dev.running]["build"], "detail": ""}
                 dev.event("OTA_CONFIRMED")
-                return self._ok()
+                return self._ok(build=dev.slots[dev.running]["build"])
             if route == ("POST", "/v1/ota/rollback"):
                 if dev.mode == "rescue":
                     return self._err(409, "no_fallback", "恢复固件不能回滚")
                 if dev.pending:
-                    self._ok(reboot=True)
+                    self._ok(target=dev._best_kernel(exclude=dev.running) or "rescue")
                     dev._reboot(dev._rollback_boot)
                     return
                 other = dev._best_kernel(exclude=dev.running)
                 if not other:
                     return self._err(409, "no_fallback", "没有另一个有效内核")
-                self._ok(reboot=True)
+                self._ok(target=other)
 
                 def go(lab=other):
                     dev.running = dev.boot_label = lab
@@ -1239,8 +1242,8 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     return self._err(400, "bad_target", "target 只认 rescue / kernel / kernel_a / kernel_b")
                 if not lab:
-                    return self._err(409, "no_fallback", f"{t} 没有可引导的镜像")
-                self._ok(reboot=True)
+                    return self._err(409, "no_image", f"{t} 没有可引导的镜像")
+                self._ok(target=lab)
 
                 def go(lab=lab):
                     dev.running = dev.boot_label = lab
@@ -1248,7 +1251,7 @@ class _Handler(BaseHTTPRequestHandler):
                 dev._reboot(go)
                 return
             if route == ("POST", "/v1/reboot"):
-                self._ok(reboot=True)
+                self._ok()   # 同固件：只回 {"ok":true}
                 dev.event("REBOOTING")
                 if dev.pending:
                     dev._reboot(dev._rollback_boot)  # 待确认时重启 = 回滚
@@ -1263,7 +1266,7 @@ class _Handler(BaseHTTPRequestHandler):
                     nets = [{"ssid": n["ssid"], "last_ok": n["last_ok"], "channel": n["channel"]} for n in dev.wifi_known]
                 return self._ok(current=dev.wifi_current, max=3, networks=nets)
             if route == ("POST", "/v1/wifi"):
-                ssid, pw = js.get("ssid"), js.get("pass") or ""
+                ssid, pw = (js.get("ssid"), js.get("pass", "")) if isinstance(js, dict) else (None, "")
                 if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or not isinstance(pw, str) \
                         or (pw and not 8 <= len(pw.encode()) <= 64):
                     return self._err(400, "bad_wifi", "ssid 1–32 字节；密码为空或 8–64 字节")
@@ -1274,9 +1277,12 @@ class _Handler(BaseHTTPRequestHandler):
                     dev.wifi_current = ssid
                 return self._ok()
             if route == ("POST", "/v1/debug/net_drop"):
-                n = js.get("seconds", 20)
-                if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 60:
+                n = js.get("seconds", 20) if isinstance(js, dict) else None   # 同固件：体要是对象，10.0 也算整数
+                if not isinstance(n, (int, float)) or isinstance(n, bool) or n != int(n) or not 1 <= n <= 60:
                     return self._err(400, "bad_args", "seconds 要写 1–60 的整数")
+                n = int(n)
+                if dev.wifi_current is None:
+                    return self._err(409, "not_connected", "Wi-Fi 没连上")
 
                 def drop(dev=dev, n=n):        # 同固件：约 300 ms 后断开，n 秒后恢复
                     time.sleep(0.3)
@@ -1286,9 +1292,12 @@ class _Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=drop, daemon=True).start()
                 return self._json(200, {"ok": True, "seconds": n})
             if route == ("POST", "/v1/debug/crash"):
-                kind = js.get("kind", "panic")
+                kind = js.get("kind", "panic") if isinstance(js, dict) else None
                 if kind not in ("panic", "int_wdt"):
                     return self._err(400, "bad_args", "kind 要写 panic 或 int_wdt")
+                if getattr(dev, "crash_scheduled", False):     # 同固件：一次开机只安排一次
+                    return self._err(409, "busy", "已经安排过一次崩溃")
+                dev.crash_scheduled = True
                 dev.log(f"故障注入：{kind}，约 500 ms 后崩溃", "E")
                 bb = dev.blackbox_info() if dev.blackbox is None else {}
                 if bb.get("state") == "writing":      # 同固件：E 行 100 ms 内进卡
@@ -1299,6 +1308,7 @@ class _Handler(BaseHTTPRequestHandler):
                     dev.crash = b"\x7fELF" + b"\0" * 60 + f"app_elf_sha256={b}".encode() + os.urandom(64)
                     dev.crash_build = b
                     dev.reset_reason = kind
+                    dev.crash_scheduled = False
                     dev.event("CRASH_RECOVERED", -1, kind)
                     if bb.get("state") == "writing":
                         n = int(bb["file"].rsplit("/", 1)[-1][:6]) + 1
@@ -1312,7 +1322,9 @@ class _Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=later, daemon=True).start()
                 return self._json(200, {"ok": True, "kind": kind})
             if route == ("POST", "/v1/wifi/forget"):
-                one = js.get("ssid") if isinstance(js, dict) else None
+                if not isinstance(js, dict):          # 同固件：体要是 JSON 对象
+                    return self._err(400, "bad_args", "ssid 要写 1–32 字节的网络名称")
+                one = js.get("ssid")
                 if one is not None:
                     if not isinstance(one, str) or not 1 <= len(one.encode()) <= 32:
                         return self._err(400, "bad_args", "ssid 要写 1–32 字节的网络名称")
@@ -1325,6 +1337,8 @@ class _Handler(BaseHTTPRequestHandler):
                     dev.wifi_known, dev.wifi_current = [], None
                 dev.active["PROVISIONING"] = {"value": -1, "detail": f"{dev.id}\t12345678", "since_ms": 0}
                 return self._ok()
+            if route == ("POST", "/v1/debug/status"):
+                return self._status_inject(js if isinstance(js, dict) else {})
             if route == ("GET", "/v1/snap"):
                 pv = dev.preview_live()
                 px = pv["px"] if pv else _test_pattern()
@@ -1338,6 +1352,41 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(px)
                 return
 
+    # ---- 界面调试：注入一条状态（同固件 net_api.c 的 h_status_inject；假设备只查状态名的写法，不查是否存在） ----
+    def _status_inject(self, js: dict) -> None:
+        dev = self.dev
+        sid, op, val, sec, detail = js.get("id"), js.get("op"), js.get("value"), js.get("seconds"), js.get("detail")
+        op = op if isinstance(op, str) else "set"
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        val = int(val) if num(val) else -1
+        sec = int(sec) if num(sec) else 10
+        detail = detail.encode()[:63].decode("utf-8", "ignore") if isinstance(detail, str) else ""
+        if not (isinstance(sid, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", sid)) or op not in ("set", "clear", "event") \
+                or not 1 <= sec <= 120:
+            return self._err(400, "bad_args", "id 写状态名（如 PROVISIONING），op 写 set / clear / event，seconds 1–120")
+        with dev.lock:
+            if op == "event":
+                dev.event(sid, val, detail)
+            elif op == "clear":
+                dev.active.pop(sid, None)
+            else:                               # set：到时自动清掉，同一时间只留最近注入的一条
+                prev = getattr(dev, "status_injected", None)
+                if prev:
+                    prev[1].cancel()
+                    if prev[0] != sid:
+                        dev.active.pop(prev[0], None)
+                dev.active[sid] = {"value": val, "detail": detail, "since_ms": dev.uptime_ms()}
+
+                def clear(dev=dev, sid=sid):
+                    with dev.lock:
+                        dev.active.pop(sid, None)
+                        dev.status_injected = None
+                t = threading.Timer(sec, clear)
+                t.daemon = True
+                t.start()
+                dev.status_injected = (sid, t)
+        return self._ok()
+
     # ---- 按 BOOT 配对（docs/web.md 第 6 节，开放接口） ----
     def _pair(self, q: dict) -> None:
         dev = self.dev
@@ -1349,10 +1398,11 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 js = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
-                return self._err(400, "bad_json", "请求体不是 JSON")
+                js = None    # 同固件：不是 JSON 也按 name 不对回 bad_args
             name = js.get("name") if isinstance(js, dict) else None
-            if not isinstance(name, str) or not 1 <= len(name.encode("utf-8")) <= PAIR_NAME_MAX:
-                return self._err(400, "bad_args", f"name 要是 1–{PAIR_NAME_MAX} 字节的字符串")
+            if (not isinstance(name, str) or not 1 <= len(name.encode("utf-8")) <= PAIR_NAME_MAX
+                    or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in name)):
+                return self._err(400, "bad_args", f"name 要写 1–{PAIR_NAME_MAX} 字节、不含控制字符")
             with dev.lock:
                 if dev.pair_waiting():
                     return self._err(409, "busy", "已有一个配对请求在等")
@@ -1363,7 +1413,7 @@ class _Handler(BaseHTTPRequestHandler):
                     dev.pair_decide("approved" if dev.pair_auto == "approve" else "denied")
                 p = dev.pair
                 return self._ok(id=p["id"], code=p["code"], expires_s=int(dev.pair_ttl))
-        if not q.get("id"):
+        if len(q.get("id") or "") != 16:
             return self._err(400, "bad_args", "要带 id（POST /v1/pair 给的 16 位十六进制）")
         with dev.lock:
             dev.pair_waiting()
@@ -1373,6 +1423,8 @@ class _Handler(BaseHTTPRequestHandler):
             if p["state"] == "approved":
                 dev.pair = None              # key 只给第一次，之后这个 id 作废
                 return self._ok(state="approved", key=dev.key.hex())
+            if p["state"] == "waiting":   # 同固件：等待中带剩余秒数（向上取整）
+                return self._ok(state="waiting", left_s=max(0, math.ceil(p["until"] - time.time())))
             return self._ok(state=p["state"])
 
     # ---- 网页工具的静态托管（docs/web.md 第 5 节） ----
@@ -1483,7 +1535,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._err(400, "bad_path", f"路径不合规：{p}")
         with dev.lock:
             if p in dev.dirs:
-                return self._err(400, "bad_path", "这是目录")
+                return self._err(409, "is_dir", "同名目录已存在")
             if dev.fs_used() - len(dev.files.get(p, b"")) + len(body) > FS_TOTAL:
                 return self._err(507, "no_space", "存储区满了")
             dev.mkdirs(p.rsplit("/", 1)[0] or "/")
@@ -1494,7 +1546,7 @@ class _Handler(BaseHTTPRequestHandler):
         """/v1/sd*（第 9 节「TF 卡」），持 dev.lock 调用。"""
         dev = self.dev
         method, path = route
-        p = q.get("path")
+        p = q.get("path", "/" if route == ("GET", "/v1/sd/list") else None)
         if not check_sd_path(p):
             return self._err(400, "bad_path", f"路径不合规：{p}")
         why = dev.sd_mount()
@@ -1545,6 +1597,8 @@ class _Handler(BaseHTTPRequestHandler):
             parts = parent.strip("/").split("/") if parent != "/" else []
             if any("/" + "/".join(parts[:i]) in dev.sd_files for i in range(1, len(parts) + 1)):
                 return self._err(409, "bad_parent", "上级目录建不了（路径上有同名文件）")
+            if q.get("final", "0") not in ("0", "1"):
+                return self._err(400, "bad_args", "final 只能是 0 或 1")
             tmp = p + "~"
             whole = offset is None and "final" not in q
             final = whole or q.get("final") == "1"
@@ -1713,9 +1767,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         # ---- 时区 ----
         if route == ("POST", "/v1/time"):
-            tz, zone = js.get("tz"), js.get("zone", "")
+            tz, zone = js.get("tz"), js.get("zone")
+            zone = zone if isinstance(zone, str) else ""   # 同固件：zone 不是字符串按空串
             if (not isinstance(tz, str) or not re.fullmatch(r"[A-Za-z0-9<>+\-,.:/]{1,63}", tz)
-                    or not isinstance(zone, str) or len(zone) > 63):
+                    or not re.fullmatch(r"[!-~]{0,63}", zone)):   # 同固件：zone 只许可打印 ASCII、不含空格
                 return self._err(400, "bad_tz", "tz 要是 1–63 字节的 POSIX TZ 串，zone ≤ 63 字节")
             dev.tz, dev.zone = tz, zone
             dev.log(f"apps_time: 时区改为 {zone or '-'}（{tz}）")
@@ -1744,11 +1799,15 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._err(400, "bad_id", "应用编号不合规；_ 开头的不能自启动")
             if f"/apps/{app_id}" not in dev.dirs:
                 return self._err(404, "no_app", f"没有应用 {app_id}")
+            if dev.manifest(app_id)[1]:
+                return self._err(400, "bad_manifest", "manifest.json 不对")
             dev.app_auto = app_id
             return self._ok(auto=app_id)
         if route == ("POST", "/v1/apps/delete"):
             app_id = js.get("id")
-            if not isinstance(app_id, str) or f"/apps/{app_id}" not in dev.dirs or "/" in app_id or not app_id:
+            if not isinstance(app_id, str) or not re.fullmatch(r"[a-z0-9_-]{1,24}", app_id):
+                return self._err(400, "bad_id", "id 要是 [a-z0-9_-]{1,24}")
+            if f"/apps/{app_id}" not in dev.dirs:
                 return self._err(404, "no_app", f"没有应用 {app_id}")
             if dev.app_running == app_id:
                 dev.stop_app()
@@ -1757,6 +1816,8 @@ class _Handler(BaseHTTPRequestHandler):
             dev.rmtree(f"/apps/{app_id}")
             return self._ok()
         if route == ("POST", "/v1/apps/msg"):
+            if "data" not in js:
+                return self._err(400, "bad_json", "缺少 data")
             if not dev.app_running:
                 return self._err(409, "no_app_running", "没有应用在跑")
             dev.messages.append(js.get("data"))
@@ -1767,19 +1828,14 @@ class _Handler(BaseHTTPRequestHandler):
         if route == ("GET", "/v1/apps/events"):
             try:
                 mx = min(EVENTS_KEEP, int(q.get("max", "0")) or EVENTS_KEEP)
-                since = int(q["since"]) if "since" in q else None
+                since = int(q.get("since", "0"))   # 同固件：省略即 0，从环里最早的一条起
             except ValueError:
                 return self._err(400, "bad_args", "since / max 要是整数")
             evs = dev.app_events
             first = evs[0]["seq"] if evs else dev.ev_seq
-            if since is None:
-                sel = evs[-mx:]
-            else:
-                sel = [e for e in evs if e["seq"] >= since][:mx]
+            sel = [e for e in evs if e["seq"] >= since][:mx]
             if sel:
                 nxt = sel[-1]["seq"] + 1
-            elif since is None:
-                nxt = dev.ev_seq
             else:
                 nxt = min(max(since, first), dev.ev_seq)
             return self._ok(next=nxt, events=sel)
@@ -1787,16 +1843,20 @@ class _Handler(BaseHTTPRequestHandler):
         if path in ("/v1/sd", "/v1/sd/list"):
             return self._sd(route, q, b"")
         if path in ("/v1/fs", "/v1/fs/list"):
-            p = q.get("path")
+            p = q.get("path", "/" if route == ("GET", "/v1/fs/list") else None)
             if not check_fs_path(p):
                 return self._err(400, "bad_path", f"路径不合规：{p}")
             if p != "/":
                 p = p.rstrip("/")
             if route == ("GET", "/v1/fs"):
+                if p in dev.dirs:
+                    return self._err(400, "is_dir", "是目录，用 /v1/fs/list")
                 if p not in dev.files:
                     return self._err(404, "not_found", p)
                 return self._raw(dev.files[p])
             if route == ("GET", "/v1/fs/list"):
+                if p in dev.files:
+                    return self._err(400, "not_dir", "不是目录")
                 if p not in dev.dirs:
                     return self._err(404, "not_found", p)
                 return self._ok(path=p, entries=dev.children(p), total=FS_TOTAL, used=dev.fs_used())
@@ -1815,7 +1875,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route == ("POST", "/v1/eval"):
             code = js.get("code")
             if not isinstance(code, str):
-                return self._err(400, "bad_args", "缺 code")
+                return self._err(400, "bad_json", "缺少 code")
             m = _RE_RETURN.match(code)
             if m:
                 lit = m.group(1)
@@ -1886,10 +1946,15 @@ class _Handler(BaseHTTPRequestHandler):
             return self._ok(**dev.preview_state())
         if route == ("GET", "/v1/ui"):
             layer = q.get("layer", "app")
-            trees = {"app": UI_APP, "top": UI_TOP, "all": UI_TOP + UI_APP}
+            root = lambda name, y, h, ch: {"type": "box", "x": 0, "y": y, "w": 320, "h": h, "hidden": False,
+                                           "children": ch, "layer": name}
+            # 同固件：all 是三层各一个根节点（应用区、顶层、系统层），带 layer 字段
+            trees = {"app": UI_APP, "top": UI_TOP,
+                     "all": [root("app", 24, 148, UI_APP), root("top", 0, 172, UI_TOP), root("sys", 0, 172, [])]}
             if layer not in trees:
-                return self._err(400, "bad_args", "layer 只认 app / top / all")
-            return self._ok(tree=trees[layer])
+                return self._err(400, "bad_layer", "layer 只能是 app / top / all")
+            count = lambda ns: sum(1 + count(n.get("children", [])) for n in ns)
+            return self._ok(tree=trees[layer], nodes=count(trees[layer]))
         return self._err(404, "not_found", path)
 
     def _logs(self, q: dict) -> None:
@@ -1919,12 +1984,14 @@ class _Handler(BaseHTTPRequestHandler):
     def _ota(self, claimed: str, q: dict) -> None:
         dev = self.dev
         slot = q.get("slot", "kernel")
-        reboot = q.get("reboot", "1") != "0"
+        reboot = q["reboot"] != "0" if "reboot" in q else slot != "rescue"   # 省略：kernel 重启、rescue 不重启
         if slot not in ("kernel", "rescue"):
-            return self._err(400, "bad_args", "slot 只认 kernel / rescue")
+            return self._err(400, "bad_slot", "slot 只认 kernel / rescue")
         if slot == "rescue" and dev.mode == "rescue":
-            return self._err(400, "bad_args", "恢复固件不能写自己")
+            return self._err(400, "bad_slot", "恢复固件不能写自己")
         with dev.lock:
+            if dev.pending:
+                return self._err(409, "pending", "当前内核待确认，先确认或回滚")
             if dev.ota_busy:
                 return self._err(409, "busy", "正在写入")
             dev.ota_busy = True
