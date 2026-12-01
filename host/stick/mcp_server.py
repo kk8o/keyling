@@ -119,6 +119,8 @@ def stick_deploy(target: Annotated[Literal["kernel", "rescue"],
                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """改完固件后用：构建 → 经 Wi-Fi 上传 → 等重启 → 核对构建号 → 健康检查 → 确认。
     失败时 error 为 rolled_back（新版本没起来）或 unhealthy（主动回滚），附日志；再用 stick_crash decode=true 看崩溃。
+    target=kernel 把新内核写进没在跑的那个槽并从那里启动：运行槽在 kernel_a / kernel_b 之间轮换，原来的槽留作回退
+    （stick_rollback 回去）；构建号相同也照样写、照样换槽。
     target=rescue 危险：内核把新恢复固件写进 factory 分区，还会清掉另一个内核槽里的回退版本；恢复固件坏了只能 USB 救砖。"""
     return _do(lambda: ops.deploy(_connect(device, url, key), target=target, image=image, build=not no_build,
                                   confirm=confirm, timeout=timeout, settle=settle))
@@ -320,7 +322,9 @@ def stick_hid_arm(seconds: Annotated[int, Field(description="解锁时长 1–60
 
 @mcp.tool(annotations=WRITE)
 def stick_hid_disarm(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """急停：清队列、松开所有键与鼠标键、上锁。发完 HID 后用来收尾。"""
+    """急停：清队列、松开所有键与鼠标键、上锁。发完 HID 后用来收尾。
+    同时暂停应用来源的 HID（stick_hid 里 app_paused=true，如宏播放器按 BOOT 也不再发键）：人再单击一下 BOOT、
+    或重启该应用（stick_start）才恢复。只想松手、不影响应用，用 stick_hid_release。"""
     return _do(lambda: ops.hid_disarm(_client(device, url, key)))
 
 
@@ -363,7 +367,9 @@ _HID_OUT = ("要先 stick_hid_arm（不会自动解锁）。会真的在插着�
 
 @mcp.tool(annotations=DANGER, description="下发本地二进制时间线文件（6 字节一条，格式见 docs/interfaces.md 第 8 节、"
                                           "host/stick/hidtl.py），按设备队列分批续传，设备按每条的 dt 准时执行。"
-                                          "时间线由上层（如 esp-stick-sdk）生成。" + _HID_OUT.format(what="按键、动鼠标"))
+                                          "时间线由上层（如 esp-stick-sdk）生成；自己生成用 Python："
+                                          "`from stick import hidtl; open(f, 'wb').write(hidtl.encode(hidtl.from_actions(动作列表)))`，"
+                                          "动作列表与 stick_hid_send 的 actions 同义（默认全键表，含 F13–F24）。" + _HID_OUT.format(what="按键、动鼠标"))
 def stick_hid_play(file: Annotated[str, Field(description="本地时间线文件路径")],
                    wait: Wait = True,
                    tag: Tag = None,
@@ -493,7 +499,8 @@ def stick_try(code: Annotated[Optional[str], Field(description="Lua 代码（与
               hid: Annotated[bool, Field(description="清单带 hid 权限（应用能直接发 HID，不用 arm）")] = False,
               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """试一段应用代码：作为临时应用 _try 推上去启动，跑 seconds 秒，带回启动结果、日志、错误行、事件与截屏。
-    跑完不停（stick_stop 停）。验证 Lua API 或界面写法用它，正式应用用 stick_push。"""
+    跑完不停（stick_stop 停）。临时应用留在设备的 /apps/_try/（stick_apps 里看得到），下次 stick_try 覆盖；
+    不要了用 stick_rm_app _try 删。验证 Lua API 或界面写法用它，正式应用用 stick_push。"""
     return _do(lambda: ops.try_(_client(device, url, key), code=code, file=file, seconds=seconds,
                                 snap_path=snap, hid=hid))
 
@@ -562,7 +569,9 @@ def stick_preview(image: Annotated[Optional[str], Field(
 def stick_ui(layer: Annotated[Literal["app", "top", "all"],
                               Field(description="app 应用区（默认）/ top 状态栏与系统页 / all")] = "app",
              device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """界面对象树（类型、屏幕绝对坐标、宽高、文字、是否隐藏、子对象）。核对布局时比截图更精确。"""
+    """界面对象树（类型、屏幕绝对坐标、宽高、文字、是否隐藏、子对象）。核对布局时比截图更精确。
+    app 层只有应用自己建的控件：没有应用在跑、或应用没建控件（如宏播放器只用系统界面）时是空树，不是出错；
+    看状态栏与系统页用 top，看全部用 all。"""
     return _do(lambda: ops.ui_tree(_client(device, url, key), layer))
 
 
@@ -691,7 +700,8 @@ Dist = Annotated[Optional[str], Field(description="构建输出目录，默认 w
 
 @mcp.tool(annotations=WRITE)
 def stick_www_build() -> CallToolResult:
-    """在仓库根下跑 node web/tools/build.mjs，产出 web/dist/（各文件的 <路径>.gz 与 manifest.json）。
+    """在仓库根下跑 node web/tools/build.mjs，产出 web/dist/（各文件的 <路径>.gz 与 manifest.json），
+    顺带把主机工具的 wheel 放进 sdk/（网页里给 Agent 的 uvx 安装地址用，不进 git）。
     返回 version、files、size（原大小）、gz（压缩后）、tail（构建输出最后几行）。没有脚本 not_found，没有 node no_node，
     构建失败 build_failed（tail 里有输出）。"""
     from . import webops

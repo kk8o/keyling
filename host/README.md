@@ -99,7 +99,7 @@ JSON 动作转时间线：`hidtl.from_actions(actions)`，按设备执行 JSON �
 | `rm-app <id>` | 删应用目录与它的自启动，不删 `/data/<id>/` |
 | `msg '<JSON>'` | 交给当前应用的 `app.on_message` |
 | `events [-f] [--since N] [--max N]` | `app.emit` 事件；`-f` 一直跟 |
-| `try <file.lua>` / `try -e '<代码>' [--seconds 3] [--hid] [--snap 路径 \| --no-snap]` | 作为临时应用 `_try` 推上去跑 N 秒，带回事件、日志、错误行、截屏（默认存 `out/snap/`）；跑完不停 |
+| `try <file.lua>` / `try -e '<代码>' [--seconds 3] [--hid] [--snap 路径 \| --no-snap]` | 作为临时应用 `_try` 推上去跑 N 秒，带回事件、日志、错误行、截屏（默认存 `out/snap/`）；跑完不停，`_try` 留在设备上（`stick rm-app _try` 删） |
 | `eval '<代码>' [--timeout-ms 2000]` | 在当前应用的 Lua 状态里跑（没有应用就用临时状态），回 `result` 与 `prints` |
 | `ui [--layer app\|top\|all]` | 界面对象树，屏幕绝对坐标 |
 | `fs ls [路径]` / `fs get <路径> [本地]` / `fs put <本地> <路径>` / `fs rm <路径> [-r]` | 存储区文件；`get` 不给本地路径时文本直接打印，其它存 `out/fs/` |

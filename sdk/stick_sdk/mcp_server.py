@@ -229,7 +229,9 @@ def scroll(dy: Annotated[int, Field(description="竖向格数，向上为正")] 
 
 
 @mcp.tool(annotations=DANGER, description="立即急停：清掉设备队列、松开全部键与鼠标键、上锁（约 20 毫秒生效）。"
-                                          "任何时候都可以调；正在执行的 run_plan 会以 hid_stopped 结束。")
+                                          "任何时候都可以调；正在执行的 run_plan 会以 hid_stopped 结束。"
+                                          "同时暂停设备上应用的 HID（如宏播放器按 BOOT 也不再发键）："
+                                          "人再单击一下设备的 BOOT 键、或重启那个应用才恢复。")
 def stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     return _do(lambda: ops.hid_disarm(_client(device, url, key)))
 
