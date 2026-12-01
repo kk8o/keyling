@@ -71,6 +71,18 @@ def _do(f, image: bool = True) -> CallToolResult:
         return _result(e.to_dict(), image=False)
 
 
+def _mark_app_paused(r: Any, device, url, key) -> Any:
+    """体检、演练收尾的 disarm 会暂停应用来源的 HID：暂停了就在结果里写明怎么恢复（读不到 HID 状态就不写）。"""
+    if isinstance(r, dict):
+        try:
+            if _client(device, url, key).hid().get("app_paused"):
+                r["app_paused"] = True
+                r["resume"] = "应用来源的 HID 已暂停：人单击一下 BOOT，或 stick_start 那个应用（如 macro）"
+        except StickError:
+            pass
+    return r
+
+
 def _until(seconds: float) -> float:
     return time.time() + min(max(seconds, 0.3), FOLLOW_MAX)
 
@@ -267,8 +279,11 @@ def stick_wifi_forget(ssid: Annotated[Optional[str], Field(
 def stick_boot(target: Annotated[Literal["rescue", "kernel", "kernel_a", "kernel_b"],
                                  Field(description="切到哪个固件")],
                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """切固件并重启。rescue = 恢复固件（有 USB 串口、没有应用与 HID）；kernel = 有效的内核。"""
-    return _do(lambda: _client(device, url, key).boot(target))
+    """切固件并重启，等设备回来（约 5 秒，最多 40 秒）再按它实际在跑的核对：返回 mode、running（分区）、build。
+    rescue = 恢复固件（有 USB 串口、没有应用与 HID）；kernel = 有效的内核。切换请求偶尔收不到回复但设备已在切：
+    照样等它回来核对，切成了 ok=true 并带 note；没切成 error=boot_failed；设备根本没重启才报 unreachable。
+    切到恢复固件后，没在跑的那个内核槽 state 会显示 undefined（镜像还在，照样能 stick_boot 或 stick_rollback 过去）。"""
+    return _do(lambda: ops.boot(_connect(device, url, key), target))
 
 
 @mcp.tool(annotations=WRITE)
@@ -386,10 +401,12 @@ def stick_selftest(quick: Annotated[bool, Field(description="只跑 info、laten
     时间线）、pointer（绝对指针移到主屏 4 点再回来，读光标核对）、lease（解锁 2 秒按住 F13，看到期松开）、
     estop（5 秒 F14 序列中途 disarm）。会真的往插着的电脑按 F13–F24、移动光标（不点击），前台程序收得到；只在用户要求时用。
     结果 checks 每项 ok 为 true / false / null（跳过：非 Windows 或设备不在本机时依赖 Raw Input 的项跳过），
-    带实测值 value 与阈值 limit；结束时一定 disarm。"""
+    带实测值 value 与阈值 limit；结束时一定 disarm。disarm 会暂停应用来源的 HID（宏播放器按 BOOT 不再发键）：
+    结果带 app_paused=true 时，人单击一下 BOOT 或 stick_start 那个应用（如 macro）恢复。"""
     from . import selftest
 
-    return _do(lambda: selftest.run(_client(device, url, key), pointer=pointer, quick=quick))
+    return _do(lambda: _mark_app_paused(selftest.run(_client(device, url, key), pointer=pointer, quick=quick),
+                                        device, url, key))
 
 
 @mcp.tool(annotations=DANGER)
@@ -399,7 +416,8 @@ def stick_drill(name: Annotated[str, Field(description="演练名（stick.drills
                 lease: Annotated[Optional[int], Field(description="解锁租约秒数；省略用演练自己的默认")] = None,
                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """危险：跑一项故障演练（stick.drills），可能持续数分钟（soak 默认 30 分钟）；有的要人配合（如拔插 USB、断 Wi-Fi），
-    有的会重启设备。会真的往插着的电脑按 F13–F24（不点鼠标），前台程序收得到；只在用户要求时用。结束时 disarm 并核对 held。
+    有的会重启设备。会真的往插着的电脑按 F13–F24（不点鼠标），前台程序收得到；只在用户要求时用。结束时 disarm 并核对 held；
+    disarm 会暂停应用来源的 HID，结果带 app_paused=true 时，人单击一下 BOOT 或 stick_start 那个应用（如 macro）恢复。
     返回 ok（true / false / null = 没观测到要的动作）、name、detail、observed。未知名称 error=bad_args；
     演练模块不可用 error=unsupported。"""
     def run():
@@ -409,7 +427,8 @@ def stick_drill(name: Annotated[str, Field(description="演练名（stick.drills
         names = list(getattr(drills, "NAMES", []))
         if names and name not in names:
             raise StickError("bad_args", f"没有演练 {name!r}，可选：{' '.join(names)}")
-        return drills.run(_client(device, url, key), name, minutes=minutes, lease=lease)
+        return _mark_app_paused(drills.run(_client(device, url, key), name, minutes=minutes, lease=lease),
+                                device, url, key)
     return _do(run)
 
 
@@ -518,11 +537,18 @@ def stick_button(since: Annotated[int, Field(description="只要这个序号之�
                  wait_s: Annotated[float, Field(description="大于 0 时等这么多秒，直到有单击 / 双击 / 长按")] = 0,
                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """设备 BOOT 键的事件：ev 为 down up click double long hold（hold = 按住 5 秒，系统进配网），
-    stop 为真表示这一按是急停（按下时 HID 正在输出或已解锁）。用来让人按键确认、开始 / 停止一段操作。"""
+    stop 为真表示这一按是急停（按下时 HID 正在输出或已解锁）。用来让人按键确认、开始 / 停止一段操作。
+    wait_s 秒内没有手势不算出错：ok=true、timed_out=true、ev=null，next 留给下次接着等。"""
     def run():
         c = _client(device, url, key)
         if wait_s > 0:
-            return ops.button_wait(c, timeout=wait_s, since=since or None)
+            s0 = since or ops.button_events(c, 0, 1)["next"]
+            try:
+                return ops.button_wait(c, timeout=wait_s, since=s0)
+            except StickError as e:
+                if e.code != "timeout":
+                    raise
+                return {"ok": True, "timed_out": True, "ev": None, "next": s0}
         return ops.button_events(c, since)
     return _do(run)
 
@@ -533,10 +559,12 @@ def stick_monitor(status: Annotated[Optional[dict[str, Any]], Field(
                                   'state（ready running stopped error）、title、line1、line2、progress（0–100）；'
                                   '省略只查看')] = None,
                   ttl_s: Annotated[int, Field(description="多少秒后自动清（1–3600）")] = 60,
-                  clear: Annotated[bool, Field(description="清掉状态（不论谁设的）")] = False,
+                  clear: Annotated[bool, Field(description="清掉状态（不论谁设的，包括应用自己设的）")] = False,
                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """设备屏幕的监视页：左边是电脑正在收到的键盘 / 鼠标，右边是状态。网络来源解锁时自动显示「实时控制」；
-    给了 status 就改成你的说明（如当前在第几步），ttl_s 秒后自动清。只改屏幕，不发任何输入。"""
+    给了 status 就改成你的说明（如当前在第几步），ttl_s 秒后自动清。只改屏幕，不发任何输入。
+    clear 连应用自己设的状态也清：宏播放器的状态区会空着，直到它下次更新（换宏、运行）或重启它（stick_start macro）。
+    只想撤掉自己设的，等 ttl_s 到期即可。"""
     def run():
         c = _client(device, url, key)
         if clear:
@@ -588,7 +616,8 @@ def stick_tz(zone: Annotated[Optional[str], Field(description="IANA 时区名，
 @mcp.tool(annotations=WRITE)
 def stick_lang(lang: Annotated[Optional[Literal["zh", "en"]], Field(description="zh 中文 / en 英文；省略只看")] = None,
                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """设备屏幕（系统界面）的语言，存 NVS、立即生效，内核与恢复固件都认。只管系统界面，不改应用、日志与接口回复。"""
+    """设备屏幕（系统界面）的语言，存 NVS、立即生效，内核与恢复固件都认。只管系统界面，不改应用、日志与接口回复。
+    设过一次（哪怕设回原值）chosen 就变 true：之后配网页不再按手机语言自动选。省略 lang 只看，不改 chosen。"""
     return _do(lambda: ops.lang(_client(device, url, key), lang))
 
 

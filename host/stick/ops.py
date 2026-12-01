@@ -82,6 +82,40 @@ def wait_reboot(connect: Connect, client: Client, u0: int, t0: float, timeout: f
     raise StickError("timeout", f"{timeout:.0f} 秒内设备没有重新上线")
 
 
+def boot(connect: Connect, target: str, timeout: float = 40, poll: float = 0.5, progress: Progress = None) -> dict:
+    """切固件并等设备回来，按设备实际在跑的核对是否切成。
+    切换请求偶尔收不到回复（设备已在切）：不直接报 unreachable，照样等它回来再核对；设备根本没重启才报原来的错。"""
+    c = connect()
+    info0 = c.info(timeout=5)
+    u0, t0 = info0.get("uptime_ms", 0), time.time()
+    lost = None
+    try:
+        r = c.boot(target)
+    except StickError as e:
+        if e.code != "unreachable":
+            raise
+        r, lost = {}, e
+    try:
+        c, info = wait_reboot(connect, c, u0, t0, timeout, poll=poll, progress=progress)
+    except StickError:
+        if lost:   # 没回复、也没重启：请求多半没送到
+            raise lost
+        raise
+    note = f"切换请求没收到回复（{lost.message}），按设备回来后的实际状态判断" if lost else None
+    running = (info.get("ota") or {}).get("running", "")
+    mode = info.get("mode", "")
+    want = r.get("target") or ("rescue" if target == "rescue" else target if target.startswith("kernel_") else None)
+    ok = mode == "rescue" if target == "rescue" else (mode == "kernel" and (want is None or running == want))
+    out = {"ok": ok, "target": target, "mode": mode, "running": running,
+           "build": (info.get("fw") or {}).get("build", "")}
+    if note:
+        out["note"] = note
+    if not ok:
+        out["error"] = "boot_failed"
+        out["message"] = f"要切到 {target}，设备回来后在跑 {mode} {running}"
+    return out
+
+
 def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None, build: bool = True,
            confirm: bool = True, timeout: float = 40, poll: float = 0.5, settle: float = 3.0,
            progress: Progress = None) -> dict:

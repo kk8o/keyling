@@ -312,8 +312,9 @@ def cmd_wifi_forget(a, out):
 
 
 def cmd_boot(a, out):
-    r = make_connect(a)().boot(a.target)
-    return out.emit(r, lambda r: f"切到 {a.target}，重启中")
+    r = ops.boot(make_connect(a), a.target, progress=out.progress)
+    return out.emit(r, lambda r: (f"已切到 {r['mode']}（{r['running']}，构建 {r['build'][:8]}）" if r["ok"]
+                                  else f"没切成：{r.get('message', '')}") + (f"\n{r['note']}" if r.get("note") else ""))
 
 
 def cmd_pair(a, out):

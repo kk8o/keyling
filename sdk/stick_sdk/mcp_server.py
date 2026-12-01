@@ -86,6 +86,9 @@ _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次
 - 步骤（do）：move_to{at} · click{at?,button,count} · drag{path(≥2 点),button,speed 像素/秒 默认 750} ·
   type{text}（美式布局 ASCII 与 \\n \\t，否则 bad_text）· key{keys:"ctrl+s" 或数组依次按；键只认标准 87 键，F13–F24 要 keyset:"full"} · scroll{dy,dx,at?}（格数，上/右为正）·
   wait{ms 0–600000} · timeline{file|records}。每步可带自己的 style。
+  每步是一个对象，do 写步骤名、参数平铺在同一层（不是 {"move_to":{..}}），例：
+  {"plan":1,"dry_run":true,"steps":[{"do":"move_to","at":[800,450]},{"do":"click","button":"left"},
+  {"do":"type","text":"hello"},{"do":"key","keys":"ctrl+s"},{"do":"wait","ms":300}]}
 - 风格：{"kind":"robot"}（默认）或 {"kind":"human","wpm":55,"typos":0,"think":[150,600],"seed":N}。
 - 指向：主显示器上用绝对指针一次到位；副屏也能指（含拖到副屏）：设备插在本机时先绝对移到主屏边缘、再读光标相对闭环逼近，
   每步一次往返，比主屏慢一些；设备不在本机且目标不在主屏才报 no_pointing，不在任何显示器报 unreachable_point，

@@ -193,3 +193,33 @@ def test_deploy_syncs_tz(fake, key, tmp_path, monkeypatch):
     assert r["ok"] and r["tz"]["changed"] and fake.dev.zone == "Australia/Sydney"
     r = _deploy(fake, key, _img(tmp_path, build="3333333333333333"))
     assert r["tz"]["changed"] is False
+
+
+def test_ops_boot_waits_and_checks(fake, key):
+    connect = ops.make_connect(url=fake.url, key=key.hex())
+    r = ops.boot(connect, "rescue", poll=0.1)
+    assert r["ok"] and r["mode"] == "rescue" and r["running"] == "rescue" and "note" not in r
+    r = ops.boot(connect, "kernel", poll=0.1)
+    assert r["ok"] and r["mode"] == "kernel" and r["running"].startswith("kernel_")
+
+
+def test_ops_boot_lost_reply_still_checks(fake, key, monkeypatch):
+    """切换请求的回复丢了（设备其实已在切）：等它回来核对，切成了就 ok 并带 note。"""
+    real = Client.boot
+
+    def lossy(self, target):
+        real(self, target)
+        raise StickError("unreachable", "TimeoutError timed out")
+    monkeypatch.setattr(Client, "boot", lossy)
+    r = ops.boot(ops.make_connect(url=fake.url, key=key.hex()), "rescue", poll=0.1)
+    assert r["ok"] and r["mode"] == "rescue" and "没收到回复" in r["note"]
+
+
+def test_ops_boot_unreachable_without_reboot(fake, key, monkeypatch):
+    """请求根本没送到、设备也没重启：报原来的 unreachable，不假装成功。"""
+    def dead(self, target):
+        raise StickError("unreachable", "ConnectionRefusedError")
+    monkeypatch.setattr(Client, "boot", dead)
+    with pytest.raises(StickError) as e:
+        ops.boot(ops.make_connect(url=fake.url, key=key.hex()), "rescue", timeout=1.5, poll=0.1)
+    assert e.value.code == "unreachable"

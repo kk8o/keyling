@@ -84,3 +84,15 @@ def test_call_try_with_env_defaults(fake, key, monkeypatch):
     assert not res.is_error and d["events"][0]["data"] == "x"
     res = _run(lambda c: c.call_tool("stick_events", {"follow_seconds": 0.3}))
     assert _json(res)["ok"]
+
+
+def test_call_button_wait_timeout_is_not_error(fake, key):
+    res = _run(lambda c: c.call_tool("stick_button", {"wait_s": 0.3, "url": fake.url, "key": key.hex()}))
+    d = _json(res)
+    assert not res.is_error and d["ok"] and d["timed_out"] and d["ev"] is None and isinstance(d["next"], int)
+
+
+def test_call_boot_waits_for_device(fake, key):
+    res = _run(lambda c: c.call_tool("stick_boot", {"target": "rescue", "url": fake.url, "key": key.hex()}))
+    d = _json(res)
+    assert not res.is_error and d["ok"] and d["mode"] == "rescue"

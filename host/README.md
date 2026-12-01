@@ -28,7 +28,7 @@ uv run --project host stick [全局选项] <命令> [参数]
 | `snap [out.png]` | 截屏（屏幕原样，含状态栏），默认存 `out/snap/` |
 | `crash [--decode] [--elf X] [--delete]` | 取崩溃转储存 `out/crash/`；`--decode` 用归档里对应构建的 ELF 解码（构建号先取 `info.crash.build`，再搜转储原文，最后用当前版本） |
 | `identify` / `reboot` / `confirm` / `rollback` / `wifi-forget` | 同名接口 |
-| `boot rescue\|kernel\|kernel_a\|kernel_b` | 切固件并重启 |
+| `boot rescue\|kernel\|kernel_a\|kernel_b` | 切固件并重启，等设备回来、按实际在跑的核对（约 5 秒） |
 | `fake [--port 8765] [--key X] [--behavior ok\|crash_on_boot\|fault]` | 假设备，照协议实现第 4、8、9 节接口 |
 
 `deploy` 选项：`--no-build`（用最近一次构建）、`--image <bin>`、`--no-confirm`（60 秒后设备自动回滚）、`--timeout 40`、`--settle 3`（上线后等几秒再检查）。
