@@ -15,7 +15,7 @@ const seq = { n: 0 };
 const manualCode = codeBlock(T.agent.manualCode, 'powershell', T.agent.manualTitle, { locale, seq });
 const callsCode = codeBlock(T.agent.callsCode, 'json', T.agent.callsTitle, { locale, seq });
 
-const WEB_TABS = ['edit', 'macros', 'home', 'api', 'settings', 'guide'] as const;
+const WEB_TABS = ['home', 'macros', 'edit', 'api', 'settings', 'guide'] as const;
 const SCREENS = [
   ['home', 'home'], ['provision', 'provision'], ['pairAgent', 'pair-agent'], ['monitor', 'monitor'],
   ['stopped', 'stopped'], ['ota', 'ota'], ['rescue', 'rescue'], ['boot', 'boot'],
