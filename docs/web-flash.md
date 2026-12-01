@@ -2,7 +2,7 @@
 
 目标：在官网 keyling.dev 上点一下按钮，用浏览器给一块新开发板装好官方固件，不装 ESP-IDF、不装 `stick`。开发者自己编译固件的路线不变，仍按 `docs/getting-started.md`。
 
-状态：2026-12-01 第一版以**测试版**上线（当时用 ESP Web Tools，界面只有英文）；同日换成自己写的安装程序（esptool-js，中英双语，第 1 节）。已做：`stick release`（发布包）、官网安装页 keyling.dev/install 与 /en/install、0.1.0 发布包（内核 0edc3cc7、恢复固件 117d257b）。**未做：第 4 节的真机验证**，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
+状态：2026-12-01 第一版以**测试版**上线（当时用 ESP Web Tools，界面只有英文）；同日换成自己写的安装程序（esptool-js，中英双语，第 1 节）。已做：`stick release`（发布包）、官网安装页 keyling.dev/install 与 /en/install、0.1.0 发布包（内核 0edc3cc7、恢复固件 117d257b）。**第 4 节真机验证**：ESP Web Tools 版的全新安装已验过前两项，自写安装程序待验，验过之后 `stick release --verified` 重新打包，安装页才去掉「测试版」提示。
 
 ## 1. 方案
 
@@ -64,6 +64,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 4. 按 BOOT 配对、跑示例宏。
 5. 只更新固件：刷完 Wi-Fi、配对、应用还在；原来跑在 kernel_b 的设备刷完进 kernel_a。
 6. 之后经 Wi-Fi 的 `stick deploy` 照常能更新、能回滚。
+
+**12-01 实测（ESP Web Tools 版，全新安装，同一份 0.1.0 发布包）**：刷完重新插上直接进内核，屏幕正常、进配网；配网后 `stick info` 显示运行 kernel_a（valid）、引导 kernel_a、kernel_b 空，开机 40 多分钟没有回滚；设备网页与 `llms.txt` 都能从设备取到（存储区挂上了）。第 1、2 项通过，第 3 项部分通过（字库、应用、示例宏没逐个查）。擦除后主机原来的配对密钥失效（`stick status` 报 `bad_mac`），要重新 `stick pair --wifi`。自写安装程序（esptool-js）还没在真机上刷过，第 1–6 项要用它再走一遍。
 
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
