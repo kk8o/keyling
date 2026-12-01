@@ -72,7 +72,7 @@ order: 310
 | 主机 | 经 Wi-Fi 控制设备的电脑或程序 |
 | 主机工具 | Python 包 `stick`：命令行 `stick` 与 MCP 服务 `stick-mcp` |
 | 硬件层 | 固件、设备协议与主机工具。只做准时执行 |
-| 软件层 SDK | `stick-sdk`：按屏幕坐标操作、拟人风格、执行后核对 |
-| 计划 | SDK 的输入：一份 JSON，描述要点哪里、打什么字、有什么前提 |
+| 软件层 SDK | `stick-sdk`：按屏幕坐标操作、拟人风格、执行后核对，见 [软件层 SDK](/docs/sdk) |
+| 计划 | SDK 的输入：一份 JSON，描述要点哪里、打什么字、有什么前提，见 [计划格式](/docs/sdk-plan) |
 | MCP | Model Context Protocol。AI Agent 调用外部工具的协议 |
 | llms.txt | 设备自己提供的说明文件，写给 Agent 看，地址 `http://<设备地址>/llms.txt` |

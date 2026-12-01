@@ -123,4 +123,4 @@ TF 卡是可选的扩展。没有卡时其它功能照常。
 - 切换：`stick usb hid` 或 `stick usb serial`，设备随后重启。
 - 恢复固件始终保留 USB 串口，不提供键盘鼠标。
 - 电脑端看到的设备名是 `Keyling HID`，USB VID `303A`、PID `82F0`，序列号是设备编号。
-- 绝对指针只映射到电脑的主显示器。副屏上的目标由软件层 SDK 处理，见 [接入 AI Agent](/docs/agent)。
+- 绝对指针只映射到电脑的主显示器。副屏上的目标由 [软件层 SDK](/docs/sdk) 处理。

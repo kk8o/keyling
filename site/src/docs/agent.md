@@ -1,6 +1,6 @@
 ---
 title: 接入 AI Agent
-summary: 安装 MCP 服务 stick-mcp、可用工具与推荐工作流，以及软件层 SDK stick-sdk 的定位。
+summary: 安装 MCP 服务 stick-mcp、可用工具与推荐工作流，以及它和软件层 SDK 的分工。
 group: 接入
 order: 100
 ---
@@ -137,54 +137,17 @@ Agent 也可以直接调 HTTP 接口：申请配对、签名、解锁、发动�
 
 ## 软件层 SDK
 
-`stick-sdk` 建在硬件层之上，只按屏幕坐标操作：
+要按屏幕坐标操作电脑上的窗口，用软件层的 `stick-sdk-mcp`。它建在硬件层之上：
 
-- **计划**：Agent 交一份 JSON 计划，SDK 编译成时间线，一批下发。
-- **指向**：主显示器上用绝对指针一次到位；副屏在设备插在本机时闭环逼近。
-- **巡检**：计划可以声明前提，如「目标窗口必须在前台」「所有点必须落在目标窗口里」。开始前检查，执行期间定时再查，不满足立即急停。
-- **风格**：默认精确快速；可选拟人，包括按键时长、字符间隔、鼠标轨迹。
-- **核对**：执行期间在电脑端只收这台设备的原始输入，结束后与计划逐项比对。只在 Windows、设备插在本机时有效。
-- **会话**：自动解锁、执行中续期；结束时一定松开全部并上锁。
-
-MCP 工具：
+- Agent 交一份 JSON 计划，写明点哪里、打什么字、有什么前提；SDK 编译成时间线，一批下发。
+- 计划可以声明「目标窗口必须在前台」，执行期间定时检查，不满足立即急停。
+- 可选拟人风格与执行后核对。
 
 | 工具 | 说明 |
 |---|---|
-| `screen` | 只读：显示器、前台窗口、光标 |
-| `windows` | 只读：可见的顶层窗口，可按类名、进程、标题过滤 |
-| `run_plan` | 执行一份计划。`dry_run` 只编译不执行；`verify` 带回核对结论 |
-| `move_to`、`click_at`、`drag_path`、`type_text`、`press_keys`、`scroll` | 单步操作，只适合一两步的简单任务 |
+| `screen`、`windows` | 只读：显示器、前台窗口、光标、可见的窗口 |
+| `run_plan` | 执行一份计划。多步操作首选 |
+| `move_to`、`click_at`、`drag_path`、`type_text`、`press_keys`、`scroll` | 单步操作 |
 | `stop` | 立即急停 |
 
-推荐流程：
-
-1. `screen` / `windows` 看清目标窗口。
-2. 组一份计划：`guard` 写上前提，坐标用 `frame` 绑到目标窗口的客户区。
-3. 可先带 `"dry_run": true` 看规划时长，坏计划先报出来。
-4. `run_plan` 执行；需要确认时加 `"verify": true`。
-5. 看结果里的光标位置与核对结论。
-
-一份计划的样子：
-
-```json
-{"plan": 1,
- "guard": {"foreground": {"class": "Notepad"}},
- "frame": {"window": {"class": "Notepad"}, "area": "client", "units": [100, 100], "fit": "stretch"},
- "verify": true,
- "steps": [{"do": "click", "at": [50, 50]},
-           {"do": "type", "text": "hello\n", "style": {"kind": "human", "wpm": 60}},
-           {"do": "key", "keys": "ctrl+end"}]}
-```
-
-安装：SDK 目前从仓库运行，设备上不带它的安装包。
-
-```powershell
-git clone https://github.com/kk8o/keyling C:\Projects\keyling
-cd C:\Projects\keyling\sdk
-uv sync
-uv run stick-sdk screen
-```
-
-仓库根目录的 `.mcp.json` 已注册 `stick` 与 `stick-sdk` 两个服务，在仓库目录里打开支持 MCP 的 Agent 即可使用。SDK 读取的是运行它的那台电脑的显示器与窗口，所以应当运行在插着设备的那台电脑上。读取显示器与窗口目前只有 Windows 的实现。
-
-完整说明见 GitHub 上的 [sdk/README.md](https://github.com/kk8o/keyling/blob/main/sdk/README.md)。
+SDK 要运行在插着设备的那台电脑上，目前只支持 Windows，从仓库运行。安装、用法与推荐流程见 [软件层 SDK](/docs/sdk)，计划的全部字段见 [计划格式](/docs/sdk-plan)。

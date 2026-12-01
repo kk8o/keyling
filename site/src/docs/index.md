@@ -33,7 +33,7 @@ order: 0
 | 主机工具 | 电脑 | 命令行 `stick` 与 MCP 服务 `stick-mcp`，两者功能一一对应 |
 | 软件层 SDK | 电脑 | `stick-sdk`：按屏幕坐标点击、打字、拖动，可选拟人风格与执行后核对 |
 
-硬件层只做准时执行与可靠性底线。拟人模型、按像素定位、前台窗口检查属于软件层 SDK。
+硬件层只做准时执行与可靠性底线。拟人模型、按像素定位、前台窗口检查属于 [软件层 SDK](/docs/sdk)。
 
 仓库、命令行、协议头与设备编号沿用早期代号 `stick`，例如命令 `stick`、设备编号 `stick-xxxxxx`。
 
@@ -47,6 +47,8 @@ order: 0
 | 在浏览器里管理设备 | [设备网页](/docs/device-web) |
 | 写一个宏，按 BOOT 运行 | [宏](/docs/macros) |
 | 让 AI Agent 操作电脑 | [接入 AI Agent](/docs/agent) |
+| 按屏幕坐标点击、打字，检查前台窗口 | [软件层 SDK](/docs/sdk) |
+| 写一份计划交给 SDK 执行 | [计划格式](/docs/sdk-plan) |
 | 先弄清风险和保护措施 | [安全与边界](/docs/safety) |
 | 用命令行管理设备 | [命令行 stick](/docs/cli) |
 | 自己写程序调接口 | [HTTP 接口](/docs/http-api) |
