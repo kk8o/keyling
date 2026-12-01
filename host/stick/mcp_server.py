@@ -701,7 +701,7 @@ Dist = Annotated[Optional[str], Field(description="构建输出目录，默认 w
 @mcp.tool(annotations=WRITE)
 def stick_www_build() -> CallToolResult:
     """在仓库根下跑 node web/tools/build.mjs，产出 web/dist/（各文件的 <路径>.gz 与 manifest.json），
-    顺带把主机工具的 wheel 放进 sdk/（网页里给 Agent 的 uvx 安装地址用，不进 git）。
+    顺带把主机工具的 wheel 放进 web/dist/sdk/（推上去就是设备的 /sdk/<wheel>，Agent 用 uvx 从那里装；不进 git）。
     返回 version、files、size（原大小）、gz（压缩后）、tail（构建输出最后几行）。没有脚本 not_found，没有 node no_node，
     构建失败 build_failed（tail 里有输出）。"""
     from . import webops
