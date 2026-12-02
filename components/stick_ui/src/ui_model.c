@@ -6,10 +6,10 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "ui_model.h"
+#include "ui_display.h"
 
 #define TOAST_QUEUE  6
-#define IDLE_DIM_MS  (60 * 1000)    // 空闲多久调暗
-#define IDLE_OFF_MS  (300 * 1000)   // 空闲多久关背光
+// 空闲多久调暗、关背光、常亮亮度：屏幕设置（ui_display.h，出厂 80% / 60 秒 / 300 秒）
 
 // ---------- 静态表 ----------
 static const uint8_t s_led[STATUS__COUNT] = {
@@ -315,12 +315,22 @@ const ui_model_t *ui_model_finish(uint32_t now, bool mon_visible, uint32_t toast
     }
     // 闲暇：只认 ui_activity（BOOT、监视页设置、样张预览）与系统页、提示条、安全描边在显示
     if (m->page.id >= 0 || m->toast.phase != UI_TOAST_NONE || m->hid.border) s_last_activity = now;
-    const uint32_t last = s_last_activity, idle = now - last;
-    const ui_idle_t st = idle < IDLE_DIM_MS ? UI_IDLE_WORK : idle < IDLE_OFF_MS ? UI_IDLE_REST : UI_IDLE_DARK;
+    const uint32_t last = s_last_activity;
+    // 别的任务在本 tick 取 now 之后调了 ui_activity：last 比 now 新，按「刚有动静」算（不然减出个大数，背光闪一下）
+    const uint32_t idle = (int32_t)(now - last) < 0 ? 0 : now - last;
+    ui_display_cfg_t cfg;
+    ui_display_get(&cfg);
+    ui_idle_t st = UI_IDLE_WORK;   // 0 = 不调暗 / 不关
+    if (cfg.dim_s && idle >= cfg.dim_s * 1000) st = UI_IDLE_REST;
+    if (cfg.off_s && idle >= cfg.off_s * 1000) st = UI_IDLE_DARK;
     SET1(m->idle, state, st, fresh);   // seq 只随 state 变，last_ms 不算
     m->idle.last_ms = last;
-    // 背光目标档：跟着闲暇走
-    SET1(m->light, level, st == UI_IDLE_WORK ? UI_LIGHT_ON : st == UI_IDLE_REST ? UI_LIGHT_DIM : UI_LIGHT_OFF, fresh);
+    // 背光目标：跟着闲暇走，亮度按设置
+    const uint8_t dim = cfg.brightness < UI_DISPLAY_DIM_PCT ? cfg.brightness : UI_DISPLAY_DIM_PCT;
+    const uint8_t pct = st == UI_IDLE_WORK ? cfg.brightness : st == UI_IDLE_REST ? dim : 0;
+    if (fresh || m->light.pct != pct) m->light.seq++;
+    m->light.pct = pct;
+    m->light.level = st == UI_IDLE_WORK ? UI_LIGHT_ON : st == UI_IDLE_REST ? UI_LIGHT_DIM : UI_LIGHT_OFF;
     // 特效档：HID 解锁或输出中 → 最低；否则闲暇（含背光关）→ 全开；否则 → 克制
     SET1(m->fx, level, (m->hid.armed || m->hid.border) ? UI_FX_MIN : st != UI_IDLE_WORK ? UI_FX_FULL : UI_FX_CALM, fresh);
     return m;

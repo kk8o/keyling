@@ -227,6 +227,7 @@ class FakeDevice:
         self.usb_nvs = "hid"          # NVS 里的 USB 模式，重启生效
         self.tz, self.zone = "CST-8", "Asia/Shanghai"  # NVS 里的时区，立即生效
         self.lang, self.lang_chosen = "zh", False       # NVS ui/lang（界面语言）
+        self.display = {"brightness": 80, "dim_s": 60, "off_s": 300}   # NVS ui/bl、dim、off（屏幕设置）
         self.usb_mode = "hid"
         self.usb_plugged = True       # 电脑是否枚举（测试可改）
         self.armed_until = 0.0
@@ -1135,6 +1136,7 @@ class _Handler(BaseHTTPRequestHandler):
                        ("POST", "/v1/hid/timeline"), ("POST", "/v1/hid/play_file"), ("GET", "/v1/hid/play_file"),
                        ("POST", "/v1/hid/play_file/stop"),
                        ("POST", "/v1/usb"), ("GET", "/v1/apps"), ("POST", "/v1/apps/start"),
+                       ("GET", "/v1/display"), ("POST", "/v1/display"),
                        ("POST", "/v1/apps/stop"), ("POST", "/v1/apps/auto"), ("POST", "/v1/apps/delete"),
                        ("POST", "/v1/apps/msg"), ("GET", "/v1/apps/events"), ("GET", "/v1/fs"), ("PUT", "/v1/fs"),
                        ("DELETE", "/v1/fs"), ("GET", "/v1/fs/list"), ("POST", "/v1/eval"), ("GET", "/v1/ui"),
@@ -1712,6 +1714,26 @@ class _Handler(BaseHTTPRequestHandler):
         method, path = route
         if not isinstance(js, dict):
             return self._err(400, "bad_json", "请求体要是对象")
+        # ---- 屏幕设置（规则同固件 ui_display.c）----
+        if route == ("POST", "/v1/display"):
+            cfg = dict(dev.display)
+            for k in ("brightness", "dim_s", "off_s"):
+                if k in js:
+                    v = js[k]
+                    if not isinstance(v, int) or isinstance(v, bool) or v < 0 or v > 86400:
+                        return self._err(400, "bad_display", "brightness、dim_s、off_s 要是非负整数")
+                    cfg[k] = v
+            ok_idle = lambda s: s == 0 or 10 <= s <= 86400  # noqa: E731
+            why = ("brightness 要在 10–100" if not 10 <= cfg["brightness"] <= 100 else
+                   "dim_s 要是 0（不调暗）或 10–86400" if not ok_idle(cfg["dim_s"]) else
+                   "off_s 要是 0（不关）或 10–86400" if not ok_idle(cfg["off_s"]) else
+                   "off_s 要大于 dim_s" if cfg["dim_s"] and cfg["off_s"] and cfg["off_s"] <= cfg["dim_s"] else None)
+            if why:
+                return self._err(400, "bad_display", why)
+            dev.display = cfg
+            dev.log(f"ui_display: 屏幕设置：亮度 {cfg['brightness']}%，{cfg['dim_s']} 秒调暗，{cfg['off_s']} 秒关")
+        if path == "/v1/display":
+            return self._ok(dim_pct=20, **dev.display)
         # ---- HID ----
         if path.startswith("/v1/hid"):
             dev.hid_tick()

@@ -4356,6 +4356,138 @@
         "x-errors": {}
       }
     },
+    "/v1/display": {
+      "get": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "get_v1_display",
+        "summary": "屏幕设置：常亮亮度、多久调暗、多久关背光",
+        "description": "设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。存进设备，立即生效；内核与恢复固件都照它点背光，接口只在内核",
+        "x-en": {
+          "summary": "Screen settings: brightness, when to dim, when to turn the backlight off",
+          "description": "When idle the device first dims, then turns the backlight off (only the backlight; the device keeps running). Pressing BOOT, a system page or toast, setting the monitor page and a preview all count as activity and light it up. Saved on the device and applied at once; both kernel and rescue firmware use it, the endpoint is kernel only"
+        },
+        "responses": {
+          "200": {
+            "description": "屏幕设置",
+            "x-en": {
+              "description": "Screen settings"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDisplay"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {},
+        "x-only": "kernel"
+      },
+      "post": {
+        "tags": [
+          "屏幕"
+        ],
+        "operationId": "post_v1_display",
+        "summary": "改屏幕设置，存下并立即生效",
+        "description": "只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮",
+        "x-en": {
+          "summary": "Change screen settings; saved and applied at once",
+          "description": "Only the fields given change; replies like GET. Counts as activity, so the screen lights up at the new brightness right away"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceDisplayRequest"
+              },
+              "examples": {
+                "always_on": {
+                  "summary": "常亮",
+                  "x-en": {
+                    "summary": "Always on"
+                  },
+                  "value": {
+                    "dim_s": 0,
+                    "off_s": 0
+                  }
+                },
+                "saver": {
+                  "summary": "省电：30 秒调暗、2 分钟关",
+                  "x-en": {
+                    "summary": "Power saving: dim after 30 s, off after 2 min"
+                  },
+                  "value": {
+                    "brightness": 60,
+                    "dim_s": 30,
+                    "off_s": 120
+                  }
+                },
+                "default": {
+                  "summary": "出厂设置",
+                  "x-en": {
+                    "summary": "Factory settings"
+                  },
+                  "value": {
+                    "brightness": 80,
+                    "dim_s": 60,
+                    "off_s": 300
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已保存，回当前设置",
+            "x-en": {
+              "description": "Saved; current settings"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDisplay"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {
+          "bad_json": {
+            "status": 400,
+            "description": "请求体不是 JSON 对象",
+            "x-en": {
+              "description": "The body is not a JSON object"
+            }
+          },
+          "bad_display": {
+            "status": 400,
+            "description": "取值不合规（见 message）：亮度 10–100；dim_s、off_s 为 0 或 10–86400，两个都不为 0 时 off_s 要大于 dim_s。什么也没改",
+            "x-en": {
+              "description": "Invalid value (see message): brightness 10–100; dim_s and off_s are 0 or 10–86400, and off_s must exceed dim_s when both are set. Nothing changed"
+            }
+          },
+          "nvs": {
+            "status": 500,
+            "description": "存储写入失败：已生效，重启后回到旧设置。重试；仍失败看 stick logs",
+            "x-en": {
+              "description": "Saving failed: applied, but the old settings return after a restart. Retry; if it persists, check stick logs"
+            }
+          }
+        },
+        "x-only": "kernel"
+      }
+    },
     "/v1/ota": {
       "post": {
         "tags": [
@@ -10161,6 +10293,104 @@
             }
           }
         }
+      },
+      "DeviceDisplay": {
+        "title": "屏幕设置",
+        "description": "屏幕设置：亮度、调暗、关背光",
+        "x-en": {
+          "title": "Screen settings",
+          "description": "Screen settings: brightness, dimming, backlight off"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "brightness",
+          "dim_s",
+          "off_s",
+          "dim_pct"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "brightness": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 100,
+            "description": "常亮亮度（%），出厂 80",
+            "x-en": {
+              "description": "Brightness while active (%), default 80"
+            }
+          },
+          "dim_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "空闲多少秒调暗；0 = 不调暗；否则 10–86400，出厂 60",
+            "x-en": {
+              "description": "Seconds idle before dimming; 0 = never; otherwise 10–86400, default 60"
+            }
+          },
+          "off_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "空闲多少秒关背光；0 = 不关（常亮）；否则 10–86400 且大于 dim_s，出厂 300",
+            "x-en": {
+              "description": "Seconds idle before the backlight turns off; 0 = never (always on); otherwise 10–86400 and greater than dim_s, default 300"
+            }
+          },
+          "dim_pct": {
+            "type": "integer",
+            "description": "调暗时的亮度（%），固定 20；常亮亮度更低时取常亮亮度",
+            "x-en": {
+              "description": "Brightness when dimmed (%), fixed at 20; the active brightness if that is lower"
+            }
+          }
+        }
+      },
+      "DeviceDisplayRequest": {
+        "title": "改屏幕设置",
+        "description": "只改带了的字段，其余保持",
+        "x-en": {
+          "title": "Change screen settings",
+          "description": "Only the fields given are changed; the rest stay"
+        },
+        "type": "object",
+        "properties": {
+          "brightness": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 100,
+            "description": "常亮亮度（%），出厂 80",
+            "x-en": {
+              "description": "Brightness while active (%), default 80"
+            }
+          },
+          "dim_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "空闲多少秒调暗；0 = 不调暗；否则 10–86400，出厂 60",
+            "x-en": {
+              "description": "Seconds idle before dimming; 0 = never; otherwise 10–86400, default 60"
+            }
+          },
+          "off_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "空闲多少秒关背光；0 = 不关（常亮）；否则 10–86400 且大于 dim_s，出厂 300",
+            "x-en": {
+              "description": "Seconds idle before the backlight turns off; 0 = never (always on); otherwise 10–86400 and greater than dim_s, default 300"
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "x-errors": {

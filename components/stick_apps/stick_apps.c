@@ -528,6 +528,7 @@ esp_err_t apps_start(void)
     apps_fs_routes();
     apps_ui_routes();
     apps_time_routes();
+    apps_display_routes();
     apps_monitor_routes();
     apps_preview_routes();
     apps_www_start();

@@ -1,4 +1,4 @@
-// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、时区、设备与固件（找设备、重启）。
+// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、屏幕（亮度、调暗、关屏）、时区、设备与固件（找设备、重启）。
 // 网页与设备屏幕的语言在顶栏切换（main.js），这里不重复。
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText, kb, uptime } from '../core/ui.js';
@@ -112,6 +112,41 @@ function TimeZone() {
           html`The web app has no rule for ${zone}. Use <code>stick tz</code> on the command line; it reads the local time zone database.`)}</p>`}`}</div>`;
 }
 
+// 屏幕：常亮亮度、空闲多久调暗、多久关背光（/v1/display，interfaces.md 第 4 节「屏幕设置」）。只关背光，设备照常运行。
+const DIM_OPTS = [30, 60, 120, 300, 0];          // 秒；0 = 不调暗
+const OFF_OPTS = [60, 300, 900, 1800, 3600, 0];  // 秒；0 = 不关
+const durTxt = s => s === 0 ? L('从不', 'Never') : s % 3600 === 0 ? L(`${s / 3600} 小时`, `${s / 3600} h`)
+  : s % 60 === 0 ? L(`${s / 60} 分钟`, `${s / 60} min`) : L(`${s} 秒`, `${s} s`);
+
+function Display() {
+  const [d, setD] = useState(null);
+  const [bl, setBl] = useState(80);
+  const load = () => api.getJSON('/v1/display').then(r => { setD(r); setBl(r.brightness); }, e => toast(errText(e), 'err'));
+  useEffect(load, []);
+  const save = patch => api.postJSON('/v1/display', patch).then(r => { setD(r); setBl(r.brightness); toast(L('已保存', 'Saved')); },
+    e => { toast(errText(e), 'err'); load(); });
+  // 调暗要早于关屏：选了一个就把另一个挪开（设备会拒收 off_s ≤ dim_s）
+  const setDim = v => save(v && d.off_s && d.off_s <= v ? { dim_s: v, off_s: OFF_OPTS.find(o => o > v) || 0 } : { dim_s: v });
+  const setOff = v => save(v && d.dim_s && v <= d.dim_s ? { off_s: v, dim_s: [...DIM_OPTS].reverse().find(o => o && o < v) || 0 } : { off_s: v });
+  const opts = (list, cur) => [...new Set([...list, cur])].map(v => html`<option value=${v} selected=${v === cur}>${durTxt(v)}</option>`);
+  const preset = (txt, p) => html`<button class="btn sm ghost" onClick=${() => save(p)}>${txt}</button>`;
+  return html`<div class="card"><div class="row"><${Icon} n="screen" /><h2 class="grow">${L('屏幕', 'Screen')}</h2></div>
+    ${!d ? html`<div class="empty">${L('读取中…', 'Loading…')}</div>` : html`
+      <div class="kv" style="margin-top:8px"><span>${L('亮度', 'Brightness')} ${bl}%</span>
+        <input type="range" min="10" max="100" step="5" value=${bl} style="max-width:220px"
+          onInput=${e => setBl(+e.target.value)} onChange=${e => save({ brightness: +e.target.value })} /></div>
+      <div class="kv"><span>${L('空闲后调暗', 'Dim when idle')}</span>
+        <select style="max-width:220px" onChange=${e => setDim(+e.target.value)}>${opts(DIM_OPTS, d.dim_s)}</select></div>
+      <div class="kv"><span>${L('空闲后关屏', 'Turn off when idle')}</span>
+        <select style="max-width:220px" onChange=${e => setOff(+e.target.value)}>${opts(OFF_OPTS, d.off_s)}</select></div>
+      <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+        ${preset(L('常亮', 'Always on'), { dim_s: 0, off_s: 0 })}
+        ${preset(L('省电', 'Power saving'), { brightness: 60, dim_s: 30, off_s: 120 })}
+        ${preset(L('出厂设置', 'Defaults'), { brightness: 80, dim_s: 60, off_s: 300 })}</div>
+      <p class="faint" style="font-size:12px;margin:10px 0 0">${L(`只关背光，设备照常运行；按 BOOT、有提示或系统页出现就点亮。调暗时亮度 ${d.dim_pct}%。`,
+        `Only the backlight turns off; the device keeps running. Pressing BOOT, a notice or a system page lights it up. Dimmed brightness is ${d.dim_pct}%.`)}</p>`}</div>`;
+}
+
 function Device({ setDlg }) {
   const { info } = useStore();
   if (!info) return null;
@@ -143,7 +178,7 @@ export default function Settings({ pair }) {
     <div class="stack">
       ${s.paired && html`<${Wifi} setDlg=${setDlg} /><${Player} />`}
       <${Pairing} />
-      ${s.paired && html`<${TimeZone} /><${Device} setDlg=${setDlg} />`}
+      ${s.paired && html`<${Display} /><${TimeZone} /><${Device} setDlg=${setDlg} />`}
     </div>
     ${dlg && html`<${Confirm} ...${dlg} onClose=${() => setDlg(null)} />`}`;
 }

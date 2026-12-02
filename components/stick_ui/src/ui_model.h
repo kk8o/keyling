@@ -107,9 +107,10 @@ typedef struct {
         uint32_t  last_ms;   // 最近一次活动的时刻
     } idle;
 
-    struct {
-        uint32_t   seq;
+    struct {           // 背光目标（屏幕设置 ui_display.h 决定亮度与时间）
+        uint32_t   seq;      // 随 pct 变
         ui_light_t level;
+        uint8_t    pct;      // 目标亮度 0–100（%）：亮 = 设置的亮度，暗 = min(20, 亮度)，关 = 0
     } light;
 
     struct {           // 特效档（第 2.9 节）：这一轮只算，不被使用

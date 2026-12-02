@@ -1,4 +1,4 @@
-// stick_ui 内部共用：设计令牌、水晶部件、图标、动效、灯珠信号映射、系统页接口。
+// stick_ui 内部共用：设计令牌、水晶部件、图标、动效、灯珠信号映射、标签小工具。视图与槽位见 ui_view.h。
 // 视觉定稿见 tools/ui_mockup.py --crystal（out/ui/crystal/）：干净深色底，卡片、胶囊、键帽、进度条用「水晶」质感。
 #pragma once
 #include <stdint.h>
@@ -16,8 +16,7 @@
 // ---------- 界面语言 ----------
 // 系统界面里的文字一律写成 L("中文", "English")（stick_ui.h 的 UI_TR）；英文名照 site/i18n/glossary.md「界面文字」。
 #define L(zh, en) UI_TR(zh, en)
-// 换语言后重画：删掉重建常驻部件（主页、状态栏、提示条）并重建当前系统页。持 display_lock 时调（ui_lang.c）。
-void ui_lang_apply(void);
+// 换语言后重画：ui_view.h 的 ui_rebuild(UI_REBUILD_LANG)（ui_lang.c 持 display_lock 时调）
 
 // ---------- 设计令牌（ui_tokens.def 是唯一来源；ui_mockup.py、gen_tokens.mjs 也读它） ----------
 // 下面的宏都在运行时读当前主题（ui_theme()），不是编译期常量：不能用在 static 初始化、case 标签、数组长度里。
@@ -136,31 +135,16 @@ void ui_marquee_text(lv_obj_t *l, const char *s);
 // 标签按基线摆：baseline 是基线在父内容区里的 y（样张按基线定位，标签顶边 = 基线 − 字体 ascent）
 void ui_label_base(lv_obj_t *l, int32_t x, int32_t baseline);
 
-// 监视页（ui_monitor.c）：登记数据源后挂上这组钩子，stick_ui.c 只经钩子调用，恢复固件不链接监视页
-typedef struct {
-    void (*tick)(uint32_t now_ms, bool stopped_new, const char *stop_why);   // LVGL 任务里每个刷新周期调
-    bool (*visible)(void);
-    const char *(*bar_name)(void);   // 监视页显示时状态栏左边的名字；NULL / 空串 = 设备编号
-} ui_mon_hooks_t;
-extern const ui_mon_hooks_t *g_ui_mon;
-
-// 只在内核的系统页（ui_pair.c 的配对请求页）：挂上钩子才用，恢复固件不链接，没挂时退回通用页
-typedef struct {
-    void (*build)(lv_obj_t *body);                         // 换到这一页时建
-    void (*update)(const char *detail, uint32_t now_ms);   // detail 变了时
-    void (*tick)(uint32_t now_ms);                         // 页面显示期间每个刷新周期
-    void (*gone)(void);                                    // 换走、对象已删
-} ui_page_hooks_t;
-extern const ui_page_hooks_t *g_ui_pair;
 lv_obj_t *ui_screen_area(void);       // 应用区与主页的父对象（screen），监视页建在它们上面
 
-// 系统页（layer_top 上，状态栏下方 320×148）
-void ui_pages_init(void);
-// 每个刷新周期调用：id 变了就重建，否则只更新数值。now_ms 用于闪烁等动效。
-void ui_pages_show(status_id_t id, int32_t value, const char *detail, uint32_t now_ms);
-void ui_pages_hide(void);
-// 换语言：正在显示的系统页按新语言立即重建（不放入场动画）
-void ui_pages_relang(uint32_t now_ms);
-bool ui_pages_visible(void);
-// 开机页整屏显示（盖住状态栏）时为 true，stick_ui.c 据此隐藏状态栏
-bool ui_pages_fullscreen(void);
+// ---------- 标签与动效小工具（ui_util.c） ----------
+int32_t ui_text_w(const char *s, int size);   // 单行文字宽度（size 号字）
+// 单行标签，按基线摆；w > 0 时定宽、超长加省略号
+lv_obj_t *ui_label_at(lv_obj_t *p, int size, lv_color_t c, const char *txt, int32_t x, int32_t base, int32_t w);
+// 左右各留 UI_M、居中的单行标签（系统页的标题、说明）
+lv_obj_t *ui_label_center(lv_obj_t *p, int size, lv_color_t c, const char *txt, int32_t base);
+bool ui_text_if(lv_obj_t *l, const char *text);    // 非 DOTS 标签：和现有文字不同才改；改了返回 true
+void ui_color_if(lv_obj_t *l, lv_color_t c);       // 字色不同才改
+// 起一个动画；done 可空。返回 lv_anim_start 的结果（要再设循环之类时用）
+lv_anim_t *ui_anim_go(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint32_t ms, lv_anim_path_cb_t path,
+                      lv_anim_completed_cb_t done);

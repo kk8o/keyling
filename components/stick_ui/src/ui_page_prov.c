@@ -1,0 +1,120 @@
+// 系统页：配网。左边二维码（白底方块），右栏标题、热点名、密码、配网页地址与退出提示轮换。
+// 画法照 tools/ui_mockup.py --crystal（out/ui/crystal/04、04c）；样张是整屏坐标，页内坐标减 UI_BAR_H。
+// 右栏两种排法：选过语言只显示那一种；还没人选过（配网前设备不知道用户的语言）中英都显示：
+// 标题下加一行 20 号英文，「密码」后跟「Password」，底行在地址、中文退出提示、英文退出提示三者间轮换
+#include <stdio.h>
+#include <string.h>
+#include "ui_priv.h"
+#include "ui_view.h"
+
+#define PROV_X 156
+#define PROV_W (UI_W - PROV_X - 4)
+#define PROV_ADDR "192.168.4.1"
+#define PROV_HINT_MS 3000
+#define PROV_EXIT_ZH UI_T20("按住 5 秒退出")
+#define PROV_EXIT_EN "Hold 5s to exit"
+
+static lv_obj_t *s_qr, *s_ssid, *s_pass, *s_wifi;
+static lv_obj_t *s_hint_ic, *s_hint;   // 底行：地址与「按住 5 秒退出」轮换
+static int s_hint_ph;
+static bool s_both;                    // 中英都显示（还没人选过语言）
+
+static void prov_build(lv_obj_t *p)
+{
+    // 二维码放白底方块里（方块当静区）
+    lv_obj_t *tile = ui_box(p);
+    lv_obj_set_size(tile, 128, 128);
+    lv_obj_set_pos(tile, 12, UI_PAGE_Y(32));
+    lv_obj_set_style_bg_color(tile, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(tile, 12, 0);
+    s_qr = lv_qrcode_create(tile);
+    lv_qrcode_set_size(s_qr, 108);
+    lv_qrcode_set_dark_color(s_qr, lv_color_black());
+    lv_qrcode_set_light_color(s_qr, lv_color_white());
+    lv_obj_center(s_qr);
+
+    // 右栏：标题、热点名、密码（最要紧，32 号）、配网页地址。底行字可以伸到屏幕右沿（英文退出提示约 139 px）
+    const int32_t w = PROV_W;
+    s_both = !ui_lang_chosen();
+    int32_t y_ssid = 81, y_pass = 140, y_hint = 163;
+    if (s_both) {
+        ui_label_at(p, UI_FONT_BODY, UI_C_T1, UI_T24("扫码连接"), PROV_X, UI_PAGE_Y(50), w);
+        ui_label_at(p, UI_FONT_SMALL, UI_C_T2, "Scan to join", PROV_X, UI_PAGE_Y(70), w);
+        const char *pwd = UI_T20("密码");
+        ui_label_at(p, UI_FONT_SMALL, UI_C_T3, pwd, PROV_X, UI_PAGE_Y(118), 0);
+        ui_label_at(p, UI_FONT_SMALL, UI_C_T3, "Password", PROV_X + ui_text_w(pwd, UI_FONT_SMALL) + 8, UI_PAGE_Y(118), 0);
+        y_ssid = 94, y_pass = 147, y_hint = 167;
+    } else {
+        ui_label_at(p, UI_FONT_BODY, UI_C_T1, L(UI_T24("扫码连接"), "Scan to join"), PROV_X, UI_PAGE_Y(54), w);
+        ui_label_at(p, UI_FONT_SMALL, UI_C_T3, L(UI_T20("密码"), "Password"), PROV_X, UI_PAGE_Y(106), w);
+    }
+    s_wifi = ui_icon(p, UI_IC_WIFI1, 18, UI_C_ACCENT);
+    lv_obj_set_pos(s_wifi, PROV_X + 10 - 9, UI_PAGE_Y(y_ssid - 7) - 9);
+    s_ssid = ui_label_at(p, UI_FONT_SMALL, UI_C_T2, "", PROV_X + 26, UI_PAGE_Y(y_ssid), w - 26);
+    s_pass = ui_label_at(p, UI_FONT_TITLE, UI_C_ACCENT, "", PROV_X, UI_PAGE_Y(y_pass), w);
+    s_hint_ic = ui_icon(p, UI_IC_GLOBE, 18, UI_C_T3);
+    lv_obj_set_pos(s_hint_ic, PROV_X + 9 - 9, UI_PAGE_Y(y_hint - 7) - 9);
+    s_hint = ui_label_at(p, UI_FONT_SMALL, UI_C_T3, PROV_ADDR, PROV_X + 24, UI_PAGE_Y(y_hint), UI_W - PROV_X - 24);
+    s_hint_ph = 0;
+}
+
+// 每个周期：Wi-Fi 图标 1 → 2 → 3 格循环，表示在等人连接；
+// 底行每 3 秒轮换：配网页地址 ↔ 配网中再按住 BOOT 5 秒退出（stick_core 的 BUTTON_HOLD）；
+// 中英都显示时三段轮换：地址 → 中文退出提示 → 英文退出提示
+static void prov_tick(const ui_model_t *m, uint32_t now_ms)
+{
+    (void)m;
+    ui_icon_set(s_wifi, (ui_icon_t)(UI_IC_WIFI1 + (now_ms / 400) % 3), UI_C_ACCENT);
+    const int n = s_both ? 3 : 2;
+    const int ph = (int)(now_ms / PROV_HINT_MS % (uint32_t)n);
+    if (ph == s_hint_ph) return;
+    s_hint_ph = ph;
+    const char *ex = s_both ? (ph == 1 ? PROV_EXIT_ZH : PROV_EXIT_EN) : L(PROV_EXIT_ZH, PROV_EXIT_EN);
+    ui_icon_set(s_hint_ic, ph ? UI_IC_POWER : UI_IC_GLOBE, ph ? UI_C_ACCENT : UI_C_T3);
+    lv_label_set_text(s_hint, ph ? ex : PROV_ADDR);
+    lv_obj_set_style_text_color(s_hint, ph ? UI_C_T2 : UI_C_T3, 0);
+}
+
+// Wi-Fi 二维码里 \ ; , : " 要转义
+static size_t qr_escape(char *dst, size_t len, const char *src)
+{
+    size_t n = 0;
+    for (; *src && n + 2 < len; src++) {
+        if (strchr("\\;,:\"", *src)) dst[n++] = '\\';
+        dst[n++] = *src;
+    }
+    dst[n] = 0;
+    return n;
+}
+
+// detail 是「热点名\t密码」，没有 \t 是开放热点
+static void prov_set(int32_t value, const char *detail, uint32_t now)
+{
+    (void)value;
+    (void)now;
+    char ssid[STATUS_DETAIL_MAX] = {0}, pass[STATUS_DETAIL_MAX] = {0};
+    const char *tab = strchr(detail, '\t');
+    if (tab) {
+        size_t n = (size_t)(tab - detail);
+        memcpy(ssid, detail, n < sizeof(ssid) - 1 ? n : sizeof(ssid) - 1);
+        snprintf(pass, sizeof(pass), "%s", tab + 1);
+    } else {
+        snprintf(ssid, sizeof(ssid), "%s", detail);
+    }
+    lv_label_set_text(s_ssid, ssid);
+    lv_label_set_text(s_pass, pass[0] ? pass : s_both ? "None" : L("无密码", "None"));
+    lv_obj_set_style_text_color(s_pass, pass[0] ? UI_C_ACCENT : UI_C_T3, 0);
+
+    char es[2 * STATUS_DETAIL_MAX], ep[2 * STATUS_DETAIL_MAX], qr[5 * STATUS_DETAIL_MAX];
+    qr_escape(es, sizeof(es), ssid);
+    qr_escape(ep, sizeof(ep), pass);
+    int n = pass[0] ? snprintf(qr, sizeof(qr), "WIFI:T:WPA;S:%s;P:%s;;", es, ep)
+                    : snprintf(qr, sizeof(qr), "WIFI:T:nopass;S:%s;;", es);
+    lv_qrcode_update(s_qr, qr, (uint32_t)n);
+}
+
+const ui_page_t ui_page_prov = {
+    .view = {.name = "page.prov", .layer = UI_LAYER_TOP, .build = prov_build, .update = prov_tick},
+    .set = prov_set,
+};

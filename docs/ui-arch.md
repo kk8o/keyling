@@ -163,6 +163,12 @@ typedef struct {
 
   **`UI_SLOT_HOME` 是以后表盘的接入点**：表盘就是另一个 `ui_view_t`，登记进这个槽。
 - `stick_ui.c` 只剩编排：初始化、tick（`ui_model_update` → 逐个视图 `update`）、槽位表、重建。
+- **实现（12-02，工作包 C）**与上面的差别：
+  - `ui_view_t` 多一个可空的 `rebuild(why)`：状态栏、提示条换语言时原地改字（不闪一帧空白、不重放动画），没有 `rebuild` 的主页槽清容器再 `build`。
+  - 盖在内容区上的视图（监视页，以后的屏保、媒体）用 `ui_cover_t { view, shown, bar_name }`，经 `ui_cover_set/get` 放进 MONITOR / IDLE / MEDIA 槽；这三个槽不能用 `ui_view_set` 放普通视图。
+  - 系统页用 `ui_page_t { view, set(value, detail, now) }`，`ui_page_set(id, const ui_page_t *)`：先查登记表、再查内置表（开机、配网、更新、找设备、重启），都没有用通用页。
+  - 文件：`ui_bar.c`、`ui_toast.c`、`ui_border.c`、`ui_home.c`、`ui_led.c`、`ui_light.c`、`ui_page_boot.c`、`ui_page_prov.c`、`ui_page_ota.c`、`ui_page_identify.c`、`ui_page_reboot.c`；公共小工具 `ui_util.c`（合并了原来重复的 `text_w`、`label_at`、`anim_go`）、`ui_font.c`、`ui_status.c`。
+  - `ui_rebuild` 不在重建后立刻 `update`：和原来的换语言一样等下一个 tick（≤ 50 ms），免得主页时钟的 1 秒节拍提前。
 
 ### 2.4 统一重建 `ui_rebuild`
 

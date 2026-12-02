@@ -5,6 +5,7 @@
 #include "nvs.h"
 #include "stick_display.h"
 #include "ui_priv.h"
+#include "ui_view.h"
 
 static const char *TAG = "ui_lang";
 
@@ -46,8 +47,8 @@ void ui_lang_load(void)
     nvs_close(h);
 }
 
-// stick_ui.c 里有真正的实现（重建常驻部件、当前系统页）；没链接到时什么也不做
-__attribute__((weak)) void ui_lang_apply(void) {}
+// stick_ui.c 里有真正的实现（各槽视图按新语言重建、当前系统页重建）；没链接到时什么也不做
+__attribute__((weak)) void ui_rebuild(ui_rebuild_why_t why) { (void)why; }
 
 esp_err_t ui_lang_set_code(const char *code)
 {
@@ -70,7 +71,7 @@ esp_err_t ui_lang_set_code(const char *code)
     ESP_LOGI(TAG, "界面语言 %s", CODES[l]);
     if (changed) {
         if (!display_lock(2000)) return ESP_ERR_TIMEOUT;
-        ui_lang_apply();
+        ui_rebuild(UI_REBUILD_LANG);
         display_unlock();
     }
     return ESP_OK;

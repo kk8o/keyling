@@ -716,6 +716,38 @@ def cmd_lang(a, out):
     return out.emit(ops.lang(make_connect(a)(), a.lang), h_lang)
 
 
+def _idle_text(s: int) -> str:
+    return f"{s // 3600} 小时" if s and s % 3600 == 0 else f"{s // 60} 分钟" if s and s % 60 == 0 else f"{s} 秒"
+
+
+def h_display(r: dict) -> str:
+    dim = f"空闲 {_idle_text(r['dim_s'])}调暗到 {min(r['dim_pct'], r['brightness'])}%" if r["dim_s"] else "不调暗"
+    off = f"空闲 {_idle_text(r['off_s'])}关背光" if r["off_s"] else "不关背光（常亮）"
+    head = ("已改：" if r.get("changed") else "没变：") if "changed" in r else ""
+    return f"{head}亮度 {r['brightness']}%  ·  {dim}  ·  {off}"
+
+
+def _idle_arg(v: str) -> int:
+    """「never」/「0」= 不调暗 / 不关；也认 90、5m、1h。"""
+    v = v.strip().lower()
+    if v in ("never", "0", "off", "no"):
+        return 0
+    mult = {"s": 1, "m": 60, "h": 3600}.get(v[-1:], 0)
+    try:
+        return int(v[:-1]) * mult if mult else int(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"要是秒数、5m / 1h 或 never：{v}")
+
+
+def cmd_display(a, out):
+    b, dim, off = a.brightness, a.dim, a.off
+    if a.always_on:
+        dim, off = 0, 0
+    if a.default:
+        b, dim, off = (ops.DISPLAY_DEFAULT[k] for k in ("brightness", "dim_s", "off_s"))
+    return out.emit(ops.display(make_connect(a)(), b, dim, off), h_display)
+
+
 def cmd_usb(a, out):
     return out.emit(ops.usb_mode(make_connect(a)(), a.mode), lambda r: f"USB 模式设为 {r['mode']}，重启中：{r['note']}")
 
@@ -1155,6 +1187,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("mode", choices=["hid", "serial"])
     s = add("lang", cmd_lang, "设备屏幕的语言：zh 中文 / en 英文，立即生效；省略只看")
     s.add_argument("lang", nargs="?", choices=["zh", "en"])
+    s = add("display", cmd_display, "屏幕设置：常亮亮度、空闲多久调暗、多久关背光（只关背光，设备照常运行）；什么都不给只看")
+    s.add_argument("--brightness", type=int, metavar="10-100", help="常亮亮度（%%）")
+    s.add_argument("--dim", type=_idle_arg, metavar="秒|5m|never", help="空闲多久调暗；never = 不调暗")
+    s.add_argument("--off", type=_idle_arg, metavar="秒|5m|1h|never", help="空闲多久关背光；never = 不关")
+    s.add_argument("--always-on", action="store_true", help="常亮：不调暗也不关")
+    s.add_argument("--default", action="store_true", help="恢复出厂：80%%、1 分钟调暗、5 分钟关")
     s = add("tz", cmd_tz, "设备时区设成本机时区（或给 IANA 名）；deploy 确认后也会自动同步")
     s.add_argument("zone", nargs="?", help="IANA 时区名，如 Asia/Shanghai；省略用本机时区")
     s.add_argument("--show", action="store_true", help="只看设备与本机的时区，不改")

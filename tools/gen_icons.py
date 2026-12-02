@@ -19,7 +19,7 @@ import ui_mockup as mk  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "components" / "stick_ui" / "icons" / "ui_icons.c"
 SIZES = (18, 24)
-LOGO_S = 42                             # 标志字形 ui_logo_mark 的边长 = ui_pages.c 的 LOGO_S
+LOGO_S = 42                             # 标志字形 ui_logo_mark 的边长 = ui_page_boot.c 的 LOGO_S
 DIM = 0.30
 # (枚举名后缀, 画法名, Wi-Fi 格数)；顺序 = ui_icon_t（UI_IC_NONE 之后）
 ICONS = [

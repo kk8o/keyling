@@ -56,3 +56,4 @@ void apps_ui_routes(void);
 // 从 NVS 读时区并生效（没设过用 CST-8）；sntp_begin 里调用
 void apps_tz_load(void);
 void apps_time_routes(void);
+void apps_display_routes(void);   // GET / POST /v1/display（屏幕设置）

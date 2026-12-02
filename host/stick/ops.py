@@ -349,6 +349,21 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
 LANGS = ("zh", "en")
 
 
+DISPLAY_DEFAULT = {"brightness": 80, "dim_s": 60, "off_s": 300}
+
+
+def display(c: Client, brightness: Optional[int] = None, dim_s: Optional[int] = None,
+            off_s: Optional[int] = None) -> dict:
+    """屏幕设置（interfaces.md 第 4 节「屏幕设置」）：常亮亮度、多久调暗、多久关背光；0 = 不调暗 / 不关。
+    都不给只看；给了的才改，设备校验（不合规 400 bad_display）。"""
+    if brightness is None and dim_s is None and off_s is None:
+        return _ok(c.display())
+    before = _ok(c.display())
+    r = _ok(c.set_display(brightness=brightness, dim_s=dim_s, off_s=off_s))
+    r["changed"] = any(before.get(k) != r.get(k) for k in DISPLAY_DEFAULT)
+    return r
+
+
 def lang(c: Client, code: Optional[str] = None) -> dict:
     """设备屏幕的语言（interfaces.md 第 4 节「界面语言」）。给 code 就设（zh / en，立即生效），不给只看。"""
     if code is None:

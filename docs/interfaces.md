@@ -132,6 +132,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | GET /v1/ui/preview | HMAC | 只在内核 | 整屏样张预览的状态。看样张预览是否在显示、还剩几秒。 |
 | PUT /v1/ui/preview?seconds=.. | HMAC | 只在内核 | 整屏显示一张 320×172 样张（RGB565）。把一张 320×172 样张盖在屏幕最上层（连状态栏、HID 安全描边一起盖住），seconds 秒后自动撤掉；再推一张就换图、重新计时，期间背光常亮。体是 110080 字节，格式同 GET /v1/snap。只看样张用，不改任何设置。主机：stick preview 样张.png。错误：400 `bad_args`、409 `bad_orientation`、503 `busy`。 |
 | DELETE /v1/ui/preview | HMAC | 只在内核 | 撤掉样张预览。立即撤掉样张预览；没在显示也回成功。 |
+| GET /v1/display | HMAC | 只在内核 | 屏幕设置：常亮亮度、多久调暗、多久关背光。设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。存进设备，立即生效；内核与恢复固件都照它点背光，接口只在内核。 |
+| POST /v1/display | HMAC | 只在内核 | 改屏幕设置，存下并立即生效。只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮。错误：400 `bad_json`、400 `bad_display`、500 `nvs`。 |
 | POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、400 `wrong_key`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`。 |
 | POST /v1/ota/confirm | HMAC | 内核与恢复固件 | 确认待确认的内核。新内核开机后 60 秒内调，标记有效、不再回滚；超时或待确认期间崩溃就回滚到上一版本。stick deploy 做完健康检查自动调。错误：409 `not_pending`、500 `confirm`。 |
 | POST /v1/ota/rollback | HMAC | 内核与恢复固件 | 切到另一个内核槽并重启。引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。风险：会重启。错误：409 `no_fallback`、500 `set_boot`。 |
@@ -208,6 +210,13 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - 三处可设：配网页（第 2 节 `POST /prov/lang`，没人选过时按手机语言自动设一次）、`POST /v1/lang`（主机 `stick lang zh|en`、MCP `stick_lang`、设备网页「设置」）。改了立即生效：常驻部件（主页、状态栏、提示条）与当前系统页按新语言重建，不重启。
 - 只管系统界面。应用自己的文字、日志、串口命令说明、接口回复里的 `message` 不随它变（错误以 `error` 代码为准）。
 - `/v1/info` 带 `"lang"`。代码里系统界面的文字写成 `L("中文", "English")`（`stick_ui.h` 的 `UI_TR`），英文名照 `site/i18n/glossary.md` 的「界面文字」。
+
+### 屏幕设置（2026-12-02）
+
+- 设备闲着时先调暗、再关背光：**只关背光，设备照常运行**（Wi-Fi、HID、应用都在跑）。三项设置存 NVS `ui` 命名空间（`bl`、`dim`、`off`），内核与恢复固件都照它点背光；设的接口 `GET / POST /v1/display` 只在内核。主机 `stick display`、MCP `stick_display`、设备网页「设置 → 屏幕」。
+- `brightness` 常亮亮度 10–100（%），出厂 80；`dim_s` 空闲多少秒调暗（调到 20%，常亮亮度更低时取常亮亮度），出厂 60；`off_s` 空闲多少秒关背光，出厂 300。`0` = 不调暗 / 不关；非 0 时 10–86400，两个都不为 0 时 `off_s` 要大于 `dim_s`，否则 400 `bad_display`。`POST` 只改带了的字段，改完算一次有动静（屏幕马上按新亮度点亮）。
+- 「有动静」（空闲计时从头算）：按 BOOT；系统页、提示条、HID 安全描边在显示；`monitor.set` / `POST /v1/monitor`；整屏样张预览；改屏幕设置。前台应用改界面、主机调其它接口不算（以后的闲暇模式再细分，见 docs/ui-arch.md 第 2.8 节）。
+- 背光变化 400 ms 渐变。代码：`stick_ui/include/ui_display.h`、`src/ui_display.c`，闲暇与目标亮度在 `src/ui_model.c` 算。
 
 ## 5. 状态总线
 

@@ -1,6 +1,7 @@
 // HID 监视页：应用区上方一层，左边画电脑正在收到的键盘 / 鼠标输入，右边画状态（docs/interfaces.md 第 8 节「监视页」）。
 // 线程模型同 stick_ui.c：状态由应用 / 主机经 ui_monitor_set 写进内存（s_mux），输入快照在 LVGL 任务里向 stick_hid 取，
-// 只在 LVGL 任务里画（mon_tick，每 50 ms）。只更新变了的部件。
+// 只在 LVGL 任务里画（mon_update，每 50 ms）。只更新变了的部件。
+// 只在内核：stick_hid 登记数据源时经 ui_cover_set 挂进 UI_SLOT_MONITOR；恢复固件不登记，这个文件不链接。
 // 画法照水晶样张（tools/ui_mockup.py --crystal 的 monitor、stopped）；动画只让小块区域重画。
 #include <math.h>
 #include <stdio.h>
@@ -8,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "ui_priv.h"
+#include "ui_view.h"
 
 #define FLASH_MS        150     // 单击 / 点按后键帽、胶囊、鼠标键亮多久
 #define RECENT_MS       400     // 最近多久内的鼠标动作算「正在」
@@ -193,13 +195,6 @@ static lv_obj_t *text(lv_obj_t *p, int size, lv_color_t c, int x, int base, int 
     ui_label_lines(l, 1);
     ui_label_base(l, x, base);
     return l;
-}
-
-static int32_t text_w(const char *s, int size)
-{
-    lv_point_t sz;
-    lv_text_get_size(&sz, s, ui_font(size), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    return sz.x;
 }
 
 // ---------- 动效 ----------
@@ -491,7 +486,7 @@ static lv_color_t state_color(ui_mon_state_t s)
 static int cap_font_for(const char *lbl, bool sym)
 {
     if (sym || strlen(lbl) <= 3) return UI_FONT_TITLE;
-    return text_w(lbl, UI_FONT_BODY) <= CAP_TEXT_W ? UI_FONT_BODY : UI_FONT_SMALL;
+    return ui_text_w(lbl, UI_FONT_BODY) <= CAP_TEXT_W ? UI_FONT_BODY : UI_FONT_SMALL;
 }
 
 static void cap_label_place(int font)
@@ -572,7 +567,7 @@ static void draw_keyboard(const ui_hid_snap_t *h, uint32_t now)
             const bool sep = i > from && (strlen(tok[i]) > 1 || strlen(tok[i - 1]) > 1);
             n += snprintf(next + n, sizeof(next) - n, "%s%s", sep ? " " : "", tok[i]);
         }
-        if (text_w(next, UI_FONT_SMALL) > 122) break;
+        if (ui_text_w(next, UI_FONT_SMALL) > 122) break;
         snprintf(line, sizeof(line), "%s", next);
     }
     if (!h->nrecent) snprintf(line, sizeof(line), "%s", L("等待按键", "No keys yet"));
@@ -739,7 +734,7 @@ static void draw_right(const ui_mon_status_t *st, bool have, const ui_hid_snap_t
         snprintf(pct, sizeof(pct), "%d%%", progress);
         set_txt(s_pct, &pct_c, pct);
     }
-    if (!pct_reserve) pct_reserve = text_w("100%", UI_FONT_SMALL) + 8;
+    if (!pct_reserve) pct_reserve = ui_text_w("100%", UI_FONT_SMALL) + 8;
     const int lx = progress >= 0 ? 166 + (int)pct_reserve : 166;
     const int key = lx * 2 + (progress >= 0);
     if (key != l2_key) {
@@ -783,8 +778,11 @@ static void side_anims_off(void)
     sweep_set(false);
 }
 
-static void mon_tick(uint32_t now, bool stopped_new, const char *stop_why)
+// 每个刷新周期（stick_ui.c 在 ui_model_update 之后、ui_model_finish 之前调）：急停事件取这一轮快照里的
+static void mon_update(const ui_model_t *m, uint32_t now)
 {
+    const bool stopped_new = m->hid.stop_new;
+    const char *stop_why = m->hid.stop_why;
     if (!s_src) return;
     s_prev = s_h;
     s_src(&s_h);
@@ -850,12 +848,17 @@ static void mon_tick(uint32_t now, bool stopped_new, const char *stop_why)
 static bool mon_visible(void) { return s_visible; }
 static const char *mon_bar_name(void) { return s_bar_name; }
 
-static const ui_mon_hooks_t s_hooks = {.tick = mon_tick, .visible = mon_visible, .bar_name = mon_bar_name};
+// 第一次要显示时才建对象（build 空），文字每个周期按语言重算（rebuild 空）
+static const ui_cover_t s_view = {
+    .view = {.name = "monitor", .layer = UI_LAYER_SCREEN, .update = mon_update},
+    .shown = mon_visible,
+    .bar_name = mon_bar_name,
+};
 
 bool ui_monitor_visible(void) { return s_visible; }
 
 void ui_monitor_source(ui_hid_source_t fn)
 {
     s_src = fn;
-    g_ui_mon = fn ? &s_hooks : NULL;
+    ui_cover_set(UI_SLOT_MONITOR, fn ? &s_view : NULL);
 }

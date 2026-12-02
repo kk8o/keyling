@@ -529,6 +529,14 @@ class Client:
     def set_lang(self, lang: str) -> dict:
         return self.post_json("/v1/lang", {"lang": lang})
 
+    # ---- 屏幕设置（第 4 节「屏幕设置」，只在内核） ----
+    def display(self) -> dict:
+        return self.get_json("/v1/display")
+
+    def set_display(self, **fields) -> dict:
+        """只改给了的字段：brightness、dim_s、off_s。"""
+        return self.post_json("/v1/display", {k: v for k, v in fields.items() if v is not None})
+
 
 TAG_RE = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
 
