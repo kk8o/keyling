@@ -24,24 +24,24 @@ DEV_ID, DEV_IP, WIFI = "stick-a1b2c3", "192.168.1.50", "MyWiFi"
 # 示例宏：名字、模式、备注、步骤、放哪（fs 设备 / sd TF 卡）
 SAMPLES = [
     ("保存并关闭", "once", "保存当前文档，等半秒再关窗口。", "fs", [
-        {"key": "ctrl+s", "label": "保存"},
+        {"tap": "S", "mods": ["ctrl"], "label": "保存"},
         {"wait": 500},
-        {"key": "alt+f4", "label": "关闭窗口"},
+        {"tap": "F4", "mods": ["alt"], "label": "关闭窗口"},
     ]),
     ("填单", "loop", "每轮填一行：姓名、编号，回车到下一行。运行前把光标放在第一格。", "fs", [
-        {"type": "Zhang San", "label": "姓名"},
-        {"key": "tab"},
-        {"type": "A-1024", "label": "编号"},
-        {"key": "tab"},
+        {"text": "Zhang San", "label": "姓名"},
+        {"tap": "TAB"},
+        {"text": "A-1024", "label": "编号"},
+        {"tap": "TAB"},
         {"repeat": 3, "label": "三个选项", "steps": [
-            {"key": "space"},
-            {"key": "tab"},
+            {"tap": "SPACE"},
+            {"tap": "TAB"},
         ]},
-        {"key": "enter", "label": "下一行"},
+        {"tap": "ENTER", "label": "下一行"},
         {"wait": [800, 1500], "label": "等页面"},
     ]),
     ("截图到剪贴板", "once", "Win+Shift+S 框选整屏。", "fs", [
-        {"key": "gui+shift+s", "label": "截图工具"},
+        {"tap": "S", "mods": ["gui", "shift"], "label": "截图工具"},
         {"wait": 600},
         {"moveto": [2, 4]},
         {"press": "left"},
@@ -49,13 +49,13 @@ SAMPLES = [
         {"release": "left"},
     ]),
     ("每周报表", "once", "放在 TF 卡上的长宏示例。", "sd", [
-        {"key": "gui+r"},
+        {"tap": "R", "mods": ["gui"]},
         {"wait": 500},
-        {"type": "excel\n", "label": "打开表格"},
+        {"text": "excel\n", "label": "打开表格"},
         {"wait": 3000},
         {"repeat": 12, "label": "逐行", "steps": [
-            {"key": "down"},
-            {"key": "ctrl+c"},
+            {"tap": "DOWN"},
+            {"tap": "C", "mods": ["ctrl"]},
             {"wait": 200},
         ]},
     ]),
@@ -64,24 +64,24 @@ SAMPLES = [
 # 英文页截图用的示例宏（--lang en）：同样的步骤，名字、备注、标签换成英文
 SAMPLES_EN = [
     ("Save and close", "once", "Save the current document, wait half a second, then close the window.", "fs", [
-        {"key": "ctrl+s", "label": "Save"},
+        {"tap": "S", "mods": ["ctrl"], "label": "Save"},
         {"wait": 500},
-        {"key": "alt+f4", "label": "Close window"},
+        {"tap": "F4", "mods": ["alt"], "label": "Close window"},
     ]),
     ("Fill form", "loop", "Fills one row per run: name and ID, then Enter to the next row. Put the cursor in the first cell first.", "fs", [
-        {"type": "Zhang San", "label": "Name"},
-        {"key": "tab"},
-        {"type": "A-1024", "label": "ID"},
-        {"key": "tab"},
+        {"text": "Zhang San", "label": "Name"},
+        {"tap": "TAB"},
+        {"text": "A-1024", "label": "ID"},
+        {"tap": "TAB"},
         {"repeat": 3, "label": "Three options", "steps": [
-            {"key": "space"},
-            {"key": "tab"},
+            {"tap": "SPACE"},
+            {"tap": "TAB"},
         ]},
-        {"key": "enter", "label": "Next row"},
+        {"tap": "ENTER", "label": "Next row"},
         {"wait": [800, 1500], "label": "Wait for page"},
     ]),
     ("Screenshot to clipboard", "once", "Win+Shift+S, select the whole screen.", "fs", [
-        {"key": "gui+shift+s", "label": "Snipping tool"},
+        {"tap": "S", "mods": ["gui", "shift"], "label": "Snipping tool"},
         {"wait": 600},
         {"moveto": [2, 4]},
         {"press": "left"},
@@ -89,13 +89,13 @@ SAMPLES_EN = [
         {"release": "left"},
     ]),
     ("Weekly report", "once", "A long macro kept on the microSD card.", "sd", [
-        {"key": "gui+r"},
+        {"tap": "R", "mods": ["gui"]},
         {"wait": 500},
-        {"type": "excel\n", "label": "Open spreadsheet"},
+        {"text": "excel\n", "label": "Open spreadsheet"},
         {"wait": 3000},
         {"repeat": 12, "label": "Row by row", "steps": [
-            {"key": "down"},
-            {"key": "ctrl+c"},
+            {"tap": "DOWN"},
+            {"tap": "C", "mods": ["ctrl"]},
             {"wait": 200},
         ]},
     ]),
@@ -129,7 +129,7 @@ def seed(url: str, key: bytes, lang: str = "zh") -> None:
     else:
         webops.macro_put(c, file=str(paint), write_back=False)   # 不改仓库里的文件
     for name, mode, note, where, steps in (SAMPLES_EN if lang == "en" else SAMPLES):
-        doc = {"v": 1, "name": name, "mode": mode, "author": "blocks", "rev": 1, "note": note, "steps": steps}
+        doc = {"name": name, "mode": mode, "author": "blocks", "rev": 1, "note": note, "steps": steps}
         webops.macro_put(c, doc=doc, sd=(where == "sd"))
     webops.macro_select(c, CURRENT[lang])
 

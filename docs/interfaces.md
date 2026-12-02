@@ -132,8 +132,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | GET /v1/ui/preview | HMAC | 只在内核 | 整屏样张预览的状态。看样张预览是否在显示、还剩几秒。 |
 | PUT /v1/ui/preview?seconds=.. | HMAC | 只在内核 | 整屏显示一张 320×172 样张（RGB565）。把一张 320×172 样张盖在屏幕最上层（连状态栏、HID 安全描边一起盖住），seconds 秒后自动撤掉；再推一张就换图、重新计时，期间背光常亮。体是 110080 字节，格式同 GET /v1/snap。只看样张用，不改任何设置。主机：stick preview 样张.png。错误：400 `bad_args`、409 `bad_orientation`、503 `busy`。 |
 | DELETE /v1/ui/preview | HMAC | 只在内核 | 撤掉样张预览。立即撤掉样张预览；没在显示也回成功。 |
-| GET /v1/display | HMAC | 只在内核 | 屏幕设置：常亮亮度、多久调暗、多久关背光。设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。存进设备，立即生效；内核与恢复固件都照它点背光，接口只在内核。 |
-| POST /v1/display | HMAC | 只在内核 | 改屏幕设置，存下并立即生效。只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮。错误：400 `bad_json`、400 `bad_display`、500 `nvs`。 |
+| GET /v1/display | HMAC | 只在内核 | 屏幕设置：亮度、调暗、关背光、界面风格。设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。界面风格是系统界面（主页、监视页、系统页、状态栏、提示条）的样子，styles 列出可选的。存进设备，立即生效；内核与恢复固件都照它点背光，恢复固件的界面风格固定是 b，接口只在内核。 |
+| POST /v1/display | HMAC | 只在内核 | 改屏幕设置或界面风格，存下并立即生效。只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮。带 style 就换界面风格：不重启，系统界面立即按新风格重建，正在显示的系统页、提示条、监视页跟着换，应用画的界面不动。错误：400 `bad_json`、400 `bad_display`、500 `nvs`。 |
 | POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、400 `wrong_key`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`。 |
 | POST /v1/ota/confirm | HMAC | 内核与恢复固件 | 确认待确认的内核。新内核开机后 60 秒内调，标记有效、不再回滚；超时或待确认期间崩溃就回滚到上一版本。stick deploy 做完健康检查自动调。错误：409 `not_pending`、500 `confirm`。 |
 | POST /v1/ota/rollback | HMAC | 内核与恢复固件 | 切到另一个内核槽并重启。引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。风险：会重启。错误：409 `no_fallback`、500 `set_boot`。 |
@@ -213,10 +213,15 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 ### 屏幕设置（2026-12-02）
 
-- 设备闲着时先调暗、再关背光：**只关背光，设备照常运行**（Wi-Fi、HID、应用都在跑）。三项设置存 NVS `ui` 命名空间（`bl`、`dim`、`off`），内核与恢复固件都照它点背光；设的接口 `GET / POST /v1/display` 只在内核。主机 `stick display`、MCP `stick_display`、设备网页「设置 → 屏幕」。
+- 设备闲着时先调暗、再关背光：**只关背光，设备照常运行**（Wi-Fi、HID、应用都在跑）。三项设置存 NVS `ui` 命名空间（`bl`、`dim`、`off`），内核与恢复固件都照它点背光；设的接口 `GET / POST /v1/display` 只在内核。界面风格也在这一组接口里（见下面「界面风格」）。主机 `stick display`、MCP `stick_display`、设备网页「设置 → 屏幕」。
 - `brightness` 常亮亮度 10–100（%），出厂 80；`dim_s` 空闲多少秒调暗（调到 20%，常亮亮度更低时取常亮亮度），出厂 60；`off_s` 空闲多少秒关背光，出厂 300。`0` = 不调暗 / 不关；非 0 时 10–86400，两个都不为 0 时 `off_s` 要大于 `dim_s`，否则 400 `bad_display`。`POST` 只改带了的字段，改完算一次有动静（屏幕马上按新亮度点亮）。
 - 「有动静」（空闲计时从头算）：按 BOOT；系统页、提示条、HID 安全描边在显示；`monitor.set` / `POST /v1/monitor`；整屏样张预览；改屏幕设置。前台应用改界面、主机调其它接口不算（以后的闲暇模式再细分，见 docs/ui-arch.md 第 2.8 节）。
 - 背光变化 400 ms 渐变。代码：`stick_ui/include/ui_display.h`、`src/ui_display.c`，闲暇与目标亮度在 `src/ui_model.c` 算。
+- **界面风格**（2026-12-02，docs/ui-arch.md 第 0.1 节）：系统界面（主页、监视页、系统页、状态栏、提示条、安全描边）的样子。`GET /v1/display` 回 `style`（当前风格的 id）与 `styles`（可选的，按登记顺序、默认的在最前，每项 `{"id","name","name_en"}`）；`POST` 带 `style` 就换，不认识的 id 回 400 `bad_display`（message 列出可选值），先校验全部字段、都合规才改。
+  - 现有两种：`b` 柔光（默认、出厂）；`classic` 水晶（12-02 之前的样式，先当第二套测切换；以后加 `a` 极简、`c` 仪器，`classic` 留不留由站长定）。
+  - 存 NVS `ui` 命名空间的 `style`；开机按它选，没存过或存的 id 不认识都用 `b`。**恢复固件永远用 `b`**，不读这个设置（风格登记表 `stick_ui/src/ui_theme_reg.c` 与水晶主题都只在内核链接）。
+  - 换风格**不重启**：设备持 LVGL 锁把整套系统界面按新风格拆掉重建（`ui_rebuild(UI_REBUILD_THEME)`，docs/ui-arch.md 第 2.4 节）——背景、状态栏、提示条、安全描边、主页，正在显示的系统页立即重建（不放入场动画），监视页拆掉、下次要显示时按新风格再建，样张预览撤掉。**应用画的界面（应用区）不动**。2 秒拿不到 LVGL 锁时已存、下次开机生效，回复里的 `style` 是眼下实际在用的（同 `/v1/lang`）。
+  - 显示名（中英）只在接口里（`stick_apps/apps_display.c`），不上设备屏幕，不进系统界面的内置字库。
 
 ## 5. 状态总线
 
@@ -326,7 +331,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 认不出的写法、键名或超范围：400 `bad_action`，`message` 写明第几个动作哪里不对，整批不入队。
 
-宏 JSON v2（2026-12-02，`web/spec/macro.schema.json`，见 docs/web.md 第 7 节）的步骤沿用这套写法：不带宏扩展（`repeat`、随机 `wait`、`moveto`、`click` 的 `n`、`label`、超出上面范围的 `wait` / `text`）的步骤就是一个合法动作。改这里的写法或名字表要同步宏格式。
+宏 JSON（`web/spec/macro.schema.json`，见 docs/web.md 第 7 节）的步骤沿用这套写法：不带宏扩展（`repeat`、随机 `wait`、`moveto`、`click` 的 `n`、`label`、超出上面范围的 `wait` / `text`）的步骤就是一个合法动作。改这里的写法或名字表要同步宏格式。
 
 <!-- 由 web/spec/openapi.json 生成，勿手改（names） -->
 - 标准 87 键（`KeyName87`，不分大小写）：`A` `B` `C` `D` `E` `F` `G` `H` `I` `J` `K` `L` `M` `N` `O` `P` `Q` `R` `S` `T` `U` `V` `W` `X` `Y` `Z` `1` `2` `3` `4` `5` `6` `7` `8` `9` `0` `ENTER` `ESC` `BACKSPACE` `TAB` `SPACE` `MINUS` `EQUAL` `LBRACKET` `RBRACKET` `BACKSLASH` `SEMICOLON` `QUOTE` `GRAVE` `COMMA` `PERIOD` `SLASH` `CAPSLOCK` `F1` `F2` `F3` `F4` `F5` `F6` `F7` `F8` `F9` `F10` `F11` `F12` `PRINTSCREEN` `SCROLLLOCK` `PAUSE` `INSERT` `HOME` `PGUP` `DELETE` `END` `PGDN` `RIGHT` `LEFT` `DOWN` `UP` `MENU` `LCTRL` `LSHIFT` `LALT` `LGUI` `RCTRL` `RSHIFT` `RALT` `RGUI`

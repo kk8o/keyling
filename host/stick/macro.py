@@ -1,11 +1,11 @@
-"""宏 JSON v2（docs/web.md 第 7 节、web/spec/macro.schema.json）：v1 → v2 升级、校验、展开步数、名字规则。
+"""宏 JSON（docs/web.md 第 7 节、web/spec/macro.schema.json）：校验、展开步数、名字规则。
 纯函数，命令行、MCP、假设备共用。
 
-v2 的步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义：tap / down / up（键名用标准 87 键的规范写法，
+步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义：tap / down / up（键名用标准 87 键的规范写法，
 mods 是修饰名数组）、text、media、move、click、press、release、wheel、hwheel、wait；moveto、repeat、label、
-click 的 n、等待区间与超过接口上限的等待 / 打字是宏独有的扩展。
-v1（{"key":"ctrl+s"}、{"type":…}、{"scroll":…}）读到一律先 upgrade() 升级再查；写出一律 v2。
-upgrade() 与网页的 web/src/core/macro-v2.js、播放器 apps/macro/main.lua 同义，对照样例在 web/test/macro_vectors.json。
+click 的 n、等待区间与超过接口上限的等待 / 打字是宏独有的扩展。宏 JSON 只有这一种格式，不带版本字段。
+校验与网页的 web/src/core/macro-format.js、播放器 apps/macro/main.lua 同结论，对照样例在 web/test/macro_vectors.json。
+不认识的写法（{"key":"ctrl+s"}、{"type":…}、{"scroll":…}、顶层的 v）报错并给出该怎么写，不自动改。
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from typing import Any, Optional
 
 from . import hidtl
 
-VERSION = 2
 STEPS_MAX = 500            # 展开前的步骤对象总数（含 repeat 本身与里面的步骤）
 FILE_MAX = 16 * 1024       # 文件上限（按上传的紧凑 JSON 算）
 DEPTH_MAX = 4              # repeat 最多嵌套几层
@@ -37,14 +36,14 @@ BUTTONS = tuple(hidtl.BUTTONS)
 MEDIA = tuple(hidtl.MEDIA)
 MODS = tuple(hidtl.MODS)                       # ctrl shift alt gui rctrl rshift ralt rgui
 KEYS87 = tuple(hidtl.KEYS_87_NAMES)            # 规范写法（大写）
-TOP_KEYS = ("v", "name", "mode", "author", "rev", "note", "steps")
-# 步骤种类，顺序同 macro-v2.js 的 KINDS
+TOP_KEYS = ("name", "mode", "author", "rev", "note", "steps")
+# 步骤种类，顺序同 macro-format.js 的 KINDS
 KINDS = ("tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
          "wait", "repeat")
 # 步骤里除了类型键与 label 还允许的字段
 EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"}}
-V1_KINDS = ("key", "down", "up", "type", "wait", "move", "moveto", "click", "press", "release", "scroll", "repeat")
-V1_RENAMED = {"key": "tap + mods", "type": "text", "scroll": "wheel"}
+# 不认识的步骤键 → 该写成什么（只用来给出改法，不自动改）
+RENAMED = {"key": "tap + mods", "type": "text", "scroll": "wheel"}
 
 # 存放位置：设备存储区（/v1/fs 路径）与 TF 卡（/v1/sd 路径）；Lua 里是 fs.* 与 sd.* 的应用目录
 APP_ID = "macro"
@@ -84,8 +83,8 @@ def _ci_in(v, names) -> bool:
     return isinstance(v, str) and v.lower() in {n.lower() for n in names}
 
 
-# ---- v1 → v2 ----
-# 美式布局：可打字符 → (键名, 要不要 Shift)（同 hidtl.ASCII、macro-v2.js 的 charKey）
+# ---- 报错时给出改法用的解析（不自动改文档） ----
+# 美式布局：可打字符 → (键名, 要不要 Shift)（同 hidtl.ASCII）
 SYM = {"'": "QUOTE", ",": "COMMA", "-": "MINUS", ".": "PERIOD", "/": "SLASH", ";": "SEMICOLON", "=": "EQUAL",
        "[": "LBRACKET", "\\": "BACKSLASH", "]": "RBRACKET", "`": "GRAVE"}
 SHIFTED = {"!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
@@ -109,7 +108,7 @@ def char_key(ch: str) -> Optional[tuple[str, bool]]:
 
 
 def parse_combo(combo) -> dict:
-    """v1 的组合 "ctrl+shift+s" → {"tap": "S", "mods": ["ctrl", "shift"]}。最后一段是键名，前面是修饰名（转小写、去重）；
+    """组合写法 "ctrl+shift+s" → {"tap": "S", "mods": ["ctrl", "shift"]}（报错时给出改法）。最后一段是键名，前面是修饰名（转小写、去重）；
     "+" 本身写 "+" 或 "ctrl++"；单个要 Shift 的符号自动加 shift。认不出的原样放进 tap / mods，让校验报出来。"""
     if not isinstance(combo, str):
         return {"tap": combo}
@@ -141,7 +140,7 @@ def parse_combo(combo) -> dict:
 
 
 def parse_single(name):
-    """v1 的按住 / 松开：修饰名 → 左右的修饰键（shift → LSHIFT，rctrl → RCTRL），87 键名 → 大写，
+    """按住 / 松开写成修饰名或符号时的改法：修饰名 → 左右的修饰键（shift → LSHIFT，rctrl → RCTRL），87 键名 → 大写，
     不用 Shift 的符号 → 键名（"/" → SLASH）；别的原样（去掉首尾空白）。"""
     if not isinstance(name, str):
         return name
@@ -153,53 +152,6 @@ def parse_single(name):
         return n.upper()
     c = char_key(n)
     return c[0] if c and not c[1] else n
-
-
-def _up_step(s):
-    if not isinstance(s, dict):
-        return s
-    o: dict = {}
-    used = set()
-    if "key" in s:
-        o.update(parse_combo(s["key"]))
-        used = {"key"}
-    elif "down" in s:
-        o["down"], used = parse_single(s["down"]), {"down"}
-    elif "up" in s:
-        o["up"], used = parse_single(s["up"]), {"up"}
-    elif "type" in s:
-        o["text"], used = s["type"], {"type"}
-    elif "scroll" in s:
-        o["wheel"], used = s["scroll"], {"scroll"}
-    elif "repeat" in s:
-        o["repeat"], used = s["repeat"], {"repeat", "steps"}
-        if "steps" in s:
-            o["steps"] = [_up_step(x) for x in s["steps"]] if isinstance(s["steps"], list) else s["steps"]
-    for k, v in s.items():
-        if k not in used:          # wait move moveto click n press release label 原样；多出来的字段也原样，让校验报
-            o[k] = copy.deepcopy(v)
-    return o
-
-
-def is_v1(doc) -> bool:
-    return isinstance(doc, dict) and _int(doc.get("v")) and doc.get("v") == 1
-
-
-def upgrade(doc):
-    """v1 文档 → v2 文档；不是 v1（v 不是 1）的深拷贝原样返回。顶层其余字段原样保留，顺序 v name mode author rev note … steps。"""
-    if not is_v1(doc):
-        return copy.deepcopy(doc)
-    c = copy.deepcopy(doc)
-    out: dict = {"v": VERSION}
-    for k in ("name", "mode", "author", "rev", "note"):
-        if k in c:
-            out[k] = c[k]
-    for k in c:
-        if k not in out and k not in ("v", "steps"):
-            out[k] = c[k]
-    if "steps" in c:
-        out["steps"] = [_up_step(s) for s in c["steps"]] if isinstance(c["steps"], list) else c["steps"]
-    return out
 
 
 # ---- 名字 ----
@@ -236,7 +188,7 @@ def is_macro_file(fname: str) -> bool:
     return fname.endswith(".json") and not fname.startswith((".", "_")) and fname != KV_FILE and len(fname) > 5
 
 
-# ---- 校验（v2） ----
+# ---- 校验 ----
 def _key_why(v, field: str, allow_all: bool = False) -> Optional[str]:
     """tap / down / up 的键名：标准 87 键（不分大小写）；up 还认 all。"""
     if allow_all and isinstance(v, str) and v.lower() == "all":
@@ -253,7 +205,7 @@ def _key_why(v, field: str, allow_all: bool = False) -> Optional[str]:
         pc = parse_combo(v)
         if field == "up":
             return f"未知键名 {v}（up 只写一个键，如 {json.dumps(pc['tap'])}）"
-        return f"未知键名 {v}（v2 不写组合：写 {_j({field: pc['tap'], **({'mods': pc['mods']} if 'mods' in pc else {})})}）"
+        return f"未知键名 {v}（组合键写 {_j({field: pc['tap'], **({'mods': pc['mods']} if 'mods' in pc else {})})}）"
     c = char_key(v)
     if c:
         if c[1] and field != "up":
@@ -269,9 +221,9 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
         return
     kinds = [k for k in KINDS if k in s]
     if not kinds:
-        old = [k for k in V1_RENAMED if k in s]
+        old = [k for k in RENAMED if k in s]
         if old:
-            errs.append(f"{path}：{old[0]} 是 v1 的写法，v2 写 {V1_RENAMED[old[0]]}（v 写 1 的文档会自动升级）")
+            errs.append(f"{path}：没有 {old[0]} 这种步骤，{_fix(old[0], s[old[0]])}")
         else:
             errs.append(f"{path}：不认识的步骤（要有 {' / '.join(KINDS)} 之一）")
         return
@@ -356,21 +308,30 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
             _step_errors(x, f"{path}.steps[{i}]", depth + 1, errs, counter)
 
 
+def _fix(old: str, v) -> str:
+    """不认识的步骤键 key / type / scroll 该怎么写（给出具体的 JSON）。"""
+    if old == "key":
+        return f"写 {_j(parse_combo(v))}" if isinstance(v, str) and v else "写 {\"tap\":键名,\"mods\":[修饰名…]}"
+    if old == "type":
+        return f"写 {_j({'text': v})}" if isinstance(v, str) and len(v) <= 40 else "改成 text"
+    return f"写 {_j({'wheel': v})}" if _int(v) else "改成 wheel"
+
+
 def compact(doc) -> bytes:
     """上传到设备的样子：紧凑 JSON，UTF-8，中文不转义。"""
     return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def check(doc: Any) -> list[str]:
-    """按 v2 查（不升级）：返回中文错误列表（空 = 合法），每条带位置，如「steps[3].steps[0]：未知键名 F25」。"""
+    """返回中文错误列表（空 = 合法），每条带位置，如「steps[3].steps[0]：未知键名 F25」。"""
     if not isinstance(doc, dict):
         return ["宏要是 JSON 对象"]
     errs: list[str] = []
-    extra = set(doc) - set(TOP_KEYS)
+    if "v" in doc:
+        errs.append("v：宏 JSON 不带版本字段，删掉 v")
+    extra = set(doc) - set(TOP_KEYS) - {"v"}
     if extra:
         errs.append(f"多余字段 {', '.join(sorted(extra))}（只认 {' '.join(TOP_KEYS)}）")
-    if not (_int(doc.get("v")) and doc.get("v") == VERSION):
-        errs.append(f"v：要是 {VERSION}（v1 的文档会自动升级）")
     if "name" in doc:
         why = check_name(doc["name"])
         if why:
@@ -398,9 +359,7 @@ def check(doc: Any) -> list[str]:
     return errs
 
 
-def validate(doc: Any) -> list[str]:
-    """v1 先升级成 v2 再查（check(upgrade(doc))）；错误位置两版一样（升级不改结构）。"""
-    return check(upgrade(doc))
+validate = check
 
 
 def count_steps(doc: dict) -> int:
@@ -424,15 +383,15 @@ def expand_count(doc: dict) -> int:
 
 
 def summary(doc: dict) -> dict:
-    """列表里显示的摘要：v、mode、author、rev、步数、展开后步数。"""
-    return {"v": doc.get("v"), "mode": doc.get("mode", "once"), "author": doc.get("author"), "rev": doc.get("rev"),
+    """列表里显示的摘要：mode、author、rev、步数、展开后步数。"""
+    return {"mode": doc.get("mode", "once"), "author": doc.get("author"), "rev": doc.get("rev"),
             "steps": count_steps(doc), "expanded": expand_count(doc), "note": doc.get("note") or ""}
 
 
 def web_tables() -> dict:
-    """网页积木编辑器与 schema 生成器（web/tools/gen_macro_v2.mjs）用的表（web/spec/keys.json；tests/test_macro_web.py
+    """网页积木编辑器与 schema 生成器（web/tools/gen_macro_schema.mjs）用的表（web/spec/keys.json；tests/test_macro_web.py
     核对两边一致）。改了 hidtl 的键表或上面的上限后：uv run python -c "from stick import macro; macro.write_web_tables()"，
-    再 node web/tools/gen_macro_v2.mjs。"""
+    再 node web/tools/gen_macro_schema.mjs。"""
     asc = {ch: sh for ch, (_, sh) in hidtl.ASCII.items() if ch not in "\n\t "}
     return {
         "_": "生成文件，别手改：from stick import macro; macro.write_web_tables()（来源 host/stick/macro.py、hidtl.py）",
@@ -467,7 +426,7 @@ def set_rev_text(text: str, rev: int) -> Optional[str]:
 
 
 def with_rev(doc: dict, rev: int) -> dict:
-    """doc 的副本，rev 改成新值；原来没有 rev 就插在 steps 前面（顺序同 upgrade()）。"""
+    """doc 的副本，rev 改成新值；原来没有 rev 就插在 steps 前面。"""
     out: dict = {}
     for k, v in doc.items():
         if k == "steps" and "rev" not in doc:

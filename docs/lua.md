@@ -586,21 +586,21 @@ end)
 
 ### 6.5 宏播放器（apps/macro）
 
-播宏 JSON v2（格式见 `web/spec/macro.schema.json`、docs/web.md 第 7 节；v1 文件载入时在内存里升级成 v2，语义同 `web/src/core/macro-v2.js` 的 `upgrade()`，文件不改）的正式应用，`perms` 有 `hid`。宏文件放 `fs` 的应用目录（`/fs/data/macro/<宏名>.json`）或卡上（`/sd/stick/data/macro/<宏名>.json`），主机用 `stick macro put` 传，网页也能编辑。
+播宏 JSON（格式见 `web/spec/macro.schema.json`、docs/web.md 第 7 节）的正式应用，`perms` 有 `hid`。宏文件放 `fs` 的应用目录（`/fs/data/macro/<宏名>.json`）或卡上（`/sd/stick/data/macro/<宏名>.json`），主机用 `stick macro put` 传，网页也能编辑。
 
 ```
 stick push apps/macro                 # 装上并启动
 stick macro put 填单.json              # 校验后传到设备（--sd 传卡上）
 stick macro select 填单                # 设为当前宏；之后单击 BOOT 跑一遍，运行中单击停止并复位，双击换下一个
 stick macro run                        # 主机让它跑（会真的按键）；stick macro run 别的宏 = 试跑一遍
-stick msg '{"cmd":"plan","name":"填单"}'  # 演练：只载入、升级、检查，报步数、估计用时与前几步会调的 hid.*，不发 HID
+stick msg '{"cmd":"plan","name":"填单"}'  # 演练：只载入、检查，报步数、估计用时与前几步会调的 hid.*，不发 HID
 stick monitor / stick events -f        # 第几轮第几步、started / step / done / stopped / error 事件
 ```
 
 写法上值得照搬的几点（细节见 `apps/macro/main.lua`）：
 
-- **一次回调只走一步**：`pump` 先看 `hid.busy()`，队列没空就 `timer.after(10, pump)` 再看；空了才执行下一步并按步骤要等的毫秒数 `timer.after(ms, pump)`。等待不进 HID 队列，停止只要取消定时器再 `hid.up("all")`，最多再执行完当前这一步（打字按 16 个字符一批入队；`hid.text` 一次最多 256，v2 的 `text` 最长 1000 也照此拆开发）。整轮拼成时间线 `hid.play` 节奏更准，但 Lua 清不掉自己已入队的项，只有急停停得下来。
-- **载入时查完、规范化**：v1 先升级；每步只能有一种动作、不认识的字段报错，键名转大写、修饰名 / 鼠标键 / 多媒体键转小写，执行时不再查。顶层只查 `v` `mode` `steps`，`name` `author` `rev` `note` 不查（文件名才是宏名）。
+- **一次回调只走一步**：`pump` 先看 `hid.busy()`，队列没空就 `timer.after(10, pump)` 再看；空了才执行下一步并按步骤要等的毫秒数 `timer.after(ms, pump)`。等待不进 HID 队列，停止只要取消定时器再 `hid.up("all")`，最多再执行完当前这一步（打字按 16 个字符一批入队；`hid.text` 一次最多 256，宏的 `text` 最长 1000 也照此拆开发）。整轮拼成时间线 `hid.play` 节奏更准，但 Lua 清不掉自己已入队的项，只有急停停得下来。
+- **载入时查完、规范化**：每步只能有一种动作、不认识的字段报错（`key` / `type` / `scroll` 报出该改成什么），键名转大写、修饰名 / 鼠标键 / 多媒体键转小写，执行时不再查。顶层只查 `mode` `steps` 与不许有的 `v`，`name` `author` `rev` `note` 不查（文件名才是宏名）。
 - **演练用假的 hid**：`exec` 经 `r.hid` 发动作，`plan` 换成把调用记成字符串的表，走的是同一段执行代码。
 - **repeat 不展开**：用一个栈 `{steps, i, left}` 逐个取叶子步骤，几十万步的宏也只占几个表；展开后的总步数载入时算一次，给进度用。
 - **急停**：回调的 `stop` 为真时只停止并复位，这一按后面的 `up`、`click` 也带 `stop`，都不当单击处理。

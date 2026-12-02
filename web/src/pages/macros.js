@@ -1,5 +1,5 @@
 // 宏列表：设备 / TF 卡两组，当前宏，运行状态；设为当前、试运行、复制、移动、导入导出、删除（样张 web/mock 「宏」）。
-// 导入的 v1 宏升级成 v2 再写；复制、移动原样搬（播放器两种都认）。
+// 导入：写法不对（顶层 v、key / type / scroll）的不收，说清楚怎么改；复制、移动原样搬。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Mode, AUTHOR, More, Sheet, download, errText } from '../core/ui.js';
 import { useStore, toast, set } from '../core/store.js';
@@ -105,9 +105,11 @@ export default function Macros({ pair }) {
     if (!f) return;
     guard((async () => {
       const raw = JSON.parse(await f.text());
-      if (!raw || (raw.v !== 1 && raw.v !== 2) || !Array.isArray(raw.steps)) throw new Error(L('不是宏 JSON（要有 "v":2 或 1 与 steps）', 'Not macro JSON: needs "v": 2 (or 1) and steps'));
-      const { upgrade } = await import('../core/macro-v2.js');   // 按需载入（带着宏结构定义）
-      const d = upgrade(raw);   // v1 升级成 v2 再写
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.steps)) throw new Error(L('不是宏 JSON（要有 steps）', 'Not macro JSON: needs steps'));
+      const { oldStyle } = await import('../core/macro-format.js');   // 按需载入（带着宏结构定义）
+      const bad = oldStyle(raw);
+      if (bad) throw new Error(bad);
+      const d = raw;
       let base = String(d.name || f.name.replace(/\.json$/i, '')).replace(/^[._\s]+/, '').slice(0, 40) || L('导入的宏', 'Imported macro');
       if (base === 'kv') base = L('kv 宏', 'kv macro');   // "_" 开头与 kv 留给播放器
       const n = M.freeName(base, names);

@@ -4362,11 +4362,11 @@
           "屏幕"
         ],
         "operationId": "get_v1_display",
-        "summary": "屏幕设置：常亮亮度、多久调暗、多久关背光",
-        "description": "设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。存进设备，立即生效；内核与恢复固件都照它点背光，接口只在内核",
+        "summary": "屏幕设置：亮度、调暗、关背光、界面风格",
+        "description": "设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。界面风格是系统界面（主页、监视页、系统页、状态栏、提示条）的样子，styles 列出可选的。存进设备，立即生效；内核与恢复固件都照它点背光，恢复固件的界面风格固定是 b，接口只在内核",
         "x-en": {
-          "summary": "Screen settings: brightness, when to dim, when to turn the backlight off",
-          "description": "When idle the device first dims, then turns the backlight off (only the backlight; the device keeps running). Pressing BOOT, a system page or toast, setting the monitor page and a preview all count as activity and light it up. Saved on the device and applied at once; both kernel and rescue firmware use it, the endpoint is kernel only"
+          "summary": "Screen settings: brightness, dimming, backlight off, interface style",
+          "description": "When idle the device first dims, then turns the backlight off (only the backlight; the device keeps running). Pressing BOOT, a system page or toast, setting the monitor page and a preview all count as activity and light it up. The interface style is the look of the system interface (home, monitor, system pages, status bar, toasts); styles lists the choices. Saved on the device and applied at once; both kernel and rescue firmware use the backlight settings, rescue always uses style b, the endpoint is kernel only"
         },
         "responses": {
           "200": {
@@ -4394,11 +4394,11 @@
           "屏幕"
         ],
         "operationId": "post_v1_display",
-        "summary": "改屏幕设置，存下并立即生效",
-        "description": "只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮",
+        "summary": "改屏幕设置或界面风格，存下并立即生效",
+        "description": "只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮。带 style 就换界面风格：不重启，系统界面立即按新风格重建，正在显示的系统页、提示条、监视页跟着换，应用画的界面不动",
         "x-en": {
-          "summary": "Change screen settings; saved and applied at once",
-          "description": "Only the fields given change; replies like GET. Counts as activity, so the screen lights up at the new brightness right away"
+          "summary": "Change screen settings or the interface style; saved and applied at once",
+          "description": "Only the fields given change; replies like GET. Counts as activity, so the screen lights up at the new brightness right away. With style the interface style changes: no restart, the system interface is rebuilt in the new style at once (the system page, toast and monitor page on screen follow), what apps draw is left alone"
         },
         "requestBody": {
           "required": true,
@@ -4439,6 +4439,15 @@
                     "dim_s": 60,
                     "off_s": 300
                   }
+                },
+                "style": {
+                  "summary": "换回默认风格（柔光）",
+                  "x-en": {
+                    "summary": "Back to the default style (Soft glow)"
+                  },
+                  "value": {
+                    "style": "b"
+                  }
                 }
               }
             }
@@ -4472,16 +4481,16 @@
           },
           "bad_display": {
             "status": 400,
-            "description": "取值不合规（见 message）：亮度 10–100；dim_s、off_s 为 0 或 10–86400，两个都不为 0 时 off_s 要大于 dim_s。什么也没改",
+            "description": "取值不合规（见 message）：亮度 10–100；dim_s、off_s 为 0 或 10–86400，两个都不为 0 时 off_s 要大于 dim_s；style 不在 styles 里（message 列出可选值）。什么也没改",
             "x-en": {
-              "description": "Invalid value (see message): brightness 10–100; dim_s and off_s are 0 or 10–86400, and off_s must exceed dim_s when both are set. Nothing changed"
+              "description": "Invalid value (see message): brightness 10–100; dim_s and off_s are 0 or 10–86400, and off_s must exceed dim_s when both are set; style not in styles (message lists the choices). Nothing changed"
             }
           },
           "nvs": {
             "status": 500,
-            "description": "存储写入失败：已生效，重启后回到旧设置。重试；仍失败看 stick logs",
+            "description": "存储写入失败：背光设置已生效、重启后回到旧设置；风格没有换。重试；仍失败看 stick logs",
             "x-en": {
-              "description": "Saving failed: applied, but the old settings return after a restart. Retry; if it persists, check stick logs"
+              "description": "Saving failed: the backlight settings are applied but the old ones return after a restart; the style did not change. Retry; if it persists, check stick logs"
             }
           }
         },
@@ -9568,10 +9577,10 @@
       },
       "AppsMacroCommand": {
         "title": "宏播放器命令",
-        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、stopped、plan、error 等事件（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json（v2；v1 读到时升级）",
+        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、stopped、plan、error 等事件（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json",
         "x-en": {
           "title": "Macro player command",
-          "description": "data for the macro player (app macro). Results arrive as selected, started, stopped, plan, error and other events in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json (v2; v1 is upgraded on read)"
+          "description": "data for the macro player (app macro). Results arrive as selected, started, stopped, plan, error and other events in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json"
         },
         "type": "object",
         "required": [
@@ -9579,9 +9588,9 @@
         ],
         "properties": {
           "cmd": {
-            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试跑那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、升级、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
+            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试跑那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
             "x-en": {
-              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load, upgrade and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
+              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
             },
             "type": "string",
             "enum": [
@@ -9593,9 +9602,9 @@
             ]
           },
           "doc": {
-            "description": "只给 plan：直接给宏内容（宏对象或它的 JSON 字符串，v1 或 v2），代替 name / where 读文件",
+            "description": "只给 plan：直接给宏内容（宏对象或它的 JSON 字符串），代替 name / where 读文件",
             "x-en": {
-              "description": "plan only: the macro itself (a macro object or its JSON string, v1 or v2) instead of reading a file by name / where"
+              "description": "plan only: the macro itself (a macro object or its JSON string) instead of reading a file by name / where"
             },
             "type": [
               "object",
@@ -9613,9 +9622,9 @@
             "default": 20
           },
           "json": {
-            "description": "只给 plan：事件里带回升级、规范化后的 v2 JSON（事件超过 4 KB 时先去掉）",
+            "description": "只给 plan：事件里带回规范化后的宏 JSON（事件超过 4 KB 时先去掉）",
             "x-en": {
-              "description": "plan only: include the upgraded, normalized v2 JSON in the event (dropped first when the event would exceed 4 KB)"
+              "description": "plan only: include the normalized macro JSON in the event (dropped first when the event would exceed 4 KB)"
             },
             "type": "boolean",
             "default": false
@@ -10296,10 +10305,10 @@
       },
       "DeviceDisplay": {
         "title": "屏幕设置",
-        "description": "屏幕设置：亮度、调暗、关背光",
+        "description": "屏幕设置：亮度、调暗、关背光、界面风格",
         "x-en": {
           "title": "Screen settings",
-          "description": "Screen settings: brightness, dimming, backlight off"
+          "description": "Screen settings: brightness, dimming, backlight off, interface style"
         },
         "type": "object",
         "required": [
@@ -10350,6 +10359,55 @@
             "x-en": {
               "description": "Brightness when dimmed (%), fixed at 20; the active brightness if that is lower"
             }
+          },
+          "style": {
+            "type": "string",
+            "description": "当前界面风格（styles 里的 id），出厂 b（柔光）",
+            "x-en": {
+              "description": "Current interface style (an id from styles), default b (Soft glow)"
+            }
+          },
+          "styles": {
+            "type": "array",
+            "description": "可选的界面风格，按登记顺序，默认的在最前",
+            "x-en": {
+              "description": "Available interface styles in registration order, the default first"
+            },
+            "items": {
+              "type": "object",
+              "description": "一种界面风格",
+              "x-en": {
+                "description": "One interface style"
+              },
+              "required": [
+                "id",
+                "name",
+                "name_en"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "风格的 id（小写 ASCII），POST 的 style 用它",
+                  "x-en": {
+                    "description": "Style id (lowercase ASCII), used as style in POST"
+                  }
+                },
+                "name": {
+                  "type": "string",
+                  "description": "中文名，如「柔光」",
+                  "x-en": {
+                    "description": "Chinese name, e.g. 柔光"
+                  }
+                },
+                "name_en": {
+                  "type": "string",
+                  "description": "英文名，如 Soft glow",
+                  "x-en": {
+                    "description": "English name, e.g. Soft glow"
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -10387,6 +10445,13 @@
             "description": "空闲多少秒关背光；0 = 不关（常亮）；否则 10–86400 且大于 dim_s，出厂 300",
             "x-en": {
               "description": "Seconds idle before the backlight turns off; 0 = never (always on); otherwise 10–86400 and greater than dim_s, default 300"
+            }
+          },
+          "style": {
+            "type": "string",
+            "description": "换界面风格：styles 里的 id 之一。存进设备，立即按新风格重建系统界面（不重启，应用画的界面不动）",
+            "x-en": {
+              "description": "Switch the interface style: one of the ids in styles. Saved on the device; the system interface is rebuilt in the new style at once (no restart; what apps draw is left alone)"
             }
           }
         },

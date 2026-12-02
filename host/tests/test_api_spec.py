@@ -339,7 +339,7 @@ def _setup_macro(c, fake, body) -> None:
     with fake.dev.lock:
         fake.dev.mkdirs("/data/macro")
         fake.dev.files["/data/macro/每日签到.json"] = json.dumps(
-            {"v": 1, "steps": [{"key": "F5"}]}, ensure_ascii=False).encode("utf-8")
+            {"steps": [{"tap": "F5"}]}, ensure_ascii=False).encode("utf-8")
     c.app_start("macro")
 
 

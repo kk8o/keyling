@@ -4,7 +4,7 @@
 前提：主屏 1920×1080、100% 缩放；画图（Windows 10 经典版）开出来最大化、默认画布 1152×648；
 输入法是英文（任务栏显示「英」），否则 mspaint 与英文句子会被拼音输入法吞掉。键盘设备打不了中文，宏里只写英文。
 
-用法：uv run --project host python tools/gen_demo_macro.py   → 写文件并用 macro.check 自查（宏 JSON v2）
+用法：uv run --project host python tools/gen_demo_macro.py   → 写文件并用 macro.check 自查
 上设备：stick macro put examples/macros/画图测试.json，再 stick macro select 画图测试，单击 BOOT。
 """
 import json
@@ -126,7 +126,7 @@ try:      # 留着已有文件的 rev（stick macro put 会写回 rev，重新�
     REV = max(1, int(json.loads(out.read_text(encoding="utf-8")).get("rev", 1)))
 except (OSError, ValueError, AttributeError, TypeError):
     REV = 1
-doc = {"v": 2, "name": "画图测试", "mode": "once", "author": "hand", "rev": REV,
+doc = {"name": "画图测试", "mode": "once", "author": "hand", "rev": REV,
        "note": "演示与回归测试：打开画图，画鹈鹕骑自行车，鸟嘴涂橙色，写一行英文。前提：主屏 1920×1080、100% 缩放，"
                "输入法是英文，运行时别碰鼠标键盘。由 tools/gen_demo_macro.py 生成。",
        "steps": steps}

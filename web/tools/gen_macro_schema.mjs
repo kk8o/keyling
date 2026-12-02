@@ -1,8 +1,8 @@
-// 生成宏 JSON v2 的结构 web/spec/macro.schema.json（JSON Schema 2020-12）：积木编辑器、播放器、主机工具与 Agent 共用。
+// 生成宏 JSON 的结构 web/spec/macro.schema.json（JSON Schema 2020-12）：积木编辑器、播放器、主机工具与 Agent 共用。
 // 名字表（KeyName87 / ModName / MouseButton / MediaName）与接口上限从 web/spec/openapi.json 抄，保证和 POST /v1/hid 同名同义；
 // 宏独有的上限（等待 600000、打字 1000、嵌套 4 层……）从 web/spec/keys.json 的 limits 取（来源 host/stick/macro.py）。
-// 结构管不到的规则在 web/src/core/macro-v2.js 的 ruleErrors 与 host/stick/macro.py 的 check（两边同义，对照样例 web/test/macro_vectors.json）。
-// 用法：node web/tools/gen_macro_v2.mjs（改了 host/stick/macro.py 的上限先重新生成 keys.json）
+// 结构管不到的规则在 web/src/core/macro-format.js 的 ruleErrors 与 host/stick/macro.py 的 check（两边同义，对照样例 web/test/macro_vectors.json）。
+// 用法：node web/tools/gen_macro_schema.mjs（改了 host/stick/macro.py 的上限先重新生成 keys.json）
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,36 +57,25 @@ const STEP = {
   ],
 };
 
-const DESC_ZH = '键灵宏 JSON v2：设备上的宏播放器（apps/macro）、积木编辑器、主机 stick macro 与 Agent 共用，见 docs/web.md 第 7 节。'
+const DESC_ZH = '键灵宏 JSON：设备上的宏播放器（apps/macro）、积木编辑器、主机 stick macro 与 Agent 共用，见 docs/web.md 第 7 节。'
   + '步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；标了 x-macro-only 的是宏独有的扩展。字节上限用 x-max-bytes；'
   + `结构管不到的规则（等待区间先小后大、滚轮不为 0、修饰键不重复、repeat 最多嵌套 ${LIM.depth} 层、展开前最多 ${LIM.steps} 个步骤对象、紧凑 JSON 最多 ${LIM.file} 字节）由编辑器、主机与播放器另查。`
-  + 'v1 文档（"v":1）各工具照收，读到时自动升级成 v2（对照见 x-v1）；写出一律 v2。';
-const DESC_EN = 'Keyling macro JSON v2, shared by the on-device macro player (apps/macro), the block editor, the host tool stick macro and agents; see docs/web.md section 7. '
+  + '宏 JSON 只有这一种格式，不带版本字段。';
+const DESC_EN = 'Keyling macro JSON, shared by the on-device macro player (apps/macro), the block editor, the host tool stick macro and agents; see docs/web.md section 7. '
   + 'Each step uses the same field names as the HID API action (POST /v1/hid, HidAction); fields marked x-macro-only are macro extensions. Byte limits use x-max-bytes; '
   + `rules a schema cannot express (wait range min ≤ max, wheel not 0, no duplicate modifiers, repeat nesting at most ${LIM.depth} levels, at most ${LIM.steps} step objects before expansion, compact JSON at most ${LIM.file} bytes) are checked by the editor, the host and the player. `
-  + 'v1 documents ("v":1) are still accepted by every tool and upgraded to v2 on read (mapping in x-v1); tools always write v2.';
-const V1_ZH = 'v1 → v2 升级（web/src/core/macro-v2.js 与 host/stick/macro.py 的 upgrade，播放器同义）：v 改成 2；'
-  + '{"key":"ctrl+shift+s"} → {"tap":"S","mods":["ctrl","shift"]}（修饰名转小写、去重；键名转大写；单个符号按美式布局换成键名，要 Shift 的补上 shift："?" → {"tap":"SLASH","mods":["shift"]}）；'
-  + '{"down":"shift"} / {"up":"rctrl"} → {"down":"LSHIFT"} / {"up":"RCTRL"}（修饰名换成左右修饰键，"/" → SLASH）；{"type":…} → {"text":…}；{"scroll":n} → {"wheel":n}；'
-  + 'wait、move、moveto、click（含 n）、press、release、repeat、label 与顶层其余字段不变。v 不是 1 的文档不升级。';
-const V1_EN = 'v1 → v2 upgrade (upgrade in web/src/core/macro-v2.js and host/stick/macro.py; the player does the same): v becomes 2; '
-  + '{"key":"ctrl+shift+s"} → {"tap":"S","mods":["ctrl","shift"]} (modifier names lowercased and deduplicated; key names uppercased; a single symbol becomes its US-layout key name, adding shift when needed: "?" → {"tap":"SLASH","mods":["shift"]}); '
-  + '{"down":"shift"} / {"up":"rctrl"} → {"down":"LSHIFT"} / {"up":"RCTRL"} (modifier names become left / right modifier keys, "/" → SLASH); {"type":…} → {"text":…}; {"scroll":n} → {"wheel":n}; '
-  + 'wait, move, moveto, click (with n), press, release, repeat, label and other top-level fields are unchanged. Documents whose v is not 1 are not upgraded.';
-
+  + 'This is the only macro format; it has no version field.';
 const NAME_RE = '^(?![._ ])(?!.* $)(?![kK][vV]$)[^/\\\\:*?"<>|\\u0000-\\u001f\\u007f]+$';
 
 const S = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'https://keyling.dev/spec/macro.schema.json',
-  title: '键灵宏 JSON v2', 'x-en': { title: 'Keyling macro JSON v2', description: DESC_EN },
+  title: '键灵宏 JSON', 'x-en': { title: 'Keyling macro JSON', description: DESC_EN },
   description: DESC_ZH,
-  'x-generated': '生成文件，别手改：node web/tools/gen_macro_v2.mjs',
-  'x-v1': { description: V1_ZH, 'x-en': { description: V1_EN } },
+  'x-generated': '生成文件，别手改：node web/tools/gen_macro_schema.mjs',
   'x-limits': { steps: LIM.steps, file: LIM.file, depth: LIM.depth },
-  type: 'object', required: ['v', 'steps'], additionalProperties: false,
+  type: 'object', required: ['steps'], additionalProperties: false,
   properties: {
-    v: d('格式版本', 'Format version', { const: 2 }),
     name: d(`宏名：最多 ${LIM.name} 字节，不以 . _ 或空格开头、不以空格结尾，不含 / \\ : * ? " < > | 与控制字符，不能叫 kv`,
       `Macro name: at most ${LIM.name} bytes; must not start with . _ or a space or end with a space; no / \\ : * ? " < > | or control characters; not kv`,
       { type: 'string', minLength: 1, 'x-max-bytes': LIM.name, pattern: NAME_RE }),
@@ -112,19 +101,19 @@ const S = {
     Label: label,
   },
   examples: [
-    { v: 2, name: '保存并关闭', mode: 'once', author: 'blocks', rev: 1, steps: [
+    { name: '保存并关闭', mode: 'once', author: 'blocks', rev: 1, steps: [
       { tap: 'S', mods: ['ctrl'], label: '保存' }, { wait: 300 }, { tap: 'F4', mods: ['alt'] }, { wait: [200, 400] }, { tap: 'ENTER' }] },
-    { v: 2, name: '填表', mode: 'once', author: 'blocks', rev: 3, note: '三行表格逐格填写', steps: [
+    { name: '填表', mode: 'once', author: 'blocks', rev: 3, note: '三行表格逐格填写', steps: [
       { moveto: [32, 28], label: '第一格' }, { click: 'left', n: 2 }, { tap: 'A', mods: ['ctrl'] },
       { repeat: 3, label: '每一行', steps: [
         { text: 'hello' }, { tap: 'TAB' },
         { repeat: 2, steps: [{ text: '42' }, { repeat: 2, steps: [{ tap: 'RIGHT' }, { wait: 50 }] }] },
         { tap: 'ENTER' }, { wait: [100, 250] }] },
       { tap: 'S', mods: ['ctrl', 'shift'] }] },
-    { v: 2, name: '拖动画线', mode: 'once', author: 'blocks', rev: 2, steps: [
+    { name: '拖动画线', mode: 'once', author: 'blocks', rev: 2, steps: [
       { moveto: [20, 30] }, { press: 'left' }, { move: [200, 0] }, { move: [0, 120] }, { moveto: [60, 70], label: '终点' }, { release: 'left' },
       { wheel: -3 }, { hwheel: 2 }, { click: 'right' }] },
-    { v: 2, name: '媒体与按住', mode: 'loop', author: 'agent', rev: 5, steps: [
+    { name: '媒体与按住', mode: 'loop', author: 'agent', rev: 5, steps: [
       { media: 'volume_down' }, { wait: 1000 }, { down: 'LSHIFT' }, { tap: 'RIGHT' }, { up: 'LSHIFT' },
       { down: 'A', mods: ['ctrl'] }, { up: 'all' }, { text: 'Line 1\nLine 2\tend' }, { media: 'play_pause' }, { wait: 60000 }] },
   ],

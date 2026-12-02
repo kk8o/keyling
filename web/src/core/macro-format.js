@@ -1,6 +1,6 @@
-// 宏 v2（web/spec/macro.schema.json）的纯函数：v1 → v2 升级、步骤种类与默认值、结构管不到的规则、宏名检查、统计。
-// v2 步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；repeat、moveto、click 的 n、label、等待区间与超长是宏独有的扩展。
-// 升级规则与主机 host/stick/macro.py、播放器 apps/macro 同义（对照样例 web/test/macro_vectors.json）。编辑器 pages/edit.js 用它。
+// 宏 JSON（web/spec/macro.schema.json）的纯函数：步骤种类与默认值、结构管不到的规则、不认识的写法、宏名检查、统计。
+// 步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；repeat、moveto、click 的 n、label、等待区间与超长是宏独有的扩展。
+// 校验结论与主机 host/stick/macro.py、播放器 apps/macro 相同（对照样例 web/test/macro_vectors.json）。编辑器 pages/edit.js 用它。
 import D from '../../spec/macro.schema.json' with { type: 'json' };
 import { validate } from './schema.js';
 import { L } from './i18n.js';
@@ -32,75 +32,23 @@ export function make(kind) {
   }[kind];
 }
 
-// ---- v1 → v2 ----
-// 美式布局：可打字符 → [键名, 要不要 Shift]（同 host/stick/hidtl.ASCII）
-const SYM = { "'": 'QUOTE', ',': 'COMMA', '-': 'MINUS', '.': 'PERIOD', '/': 'SLASH', ';': 'SEMICOLON', '=': 'EQUAL', '[': 'LBRACKET', '\\': 'BACKSLASH', ']': 'RBRACKET', '`': 'GRAVE' };
-const SHIFTED = { '!': '1', '@': '2', '#': '3', $: '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', _: 'MINUS', '+': 'EQUAL',
-  '{': 'LBRACKET', '}': 'RBRACKET', '|': 'BACKSLASH', ':': 'SEMICOLON', '"': 'QUOTE', '<': 'COMMA', '>': 'PERIOD', '?': 'SLASH', '~': 'GRAVE' };
-/** 一个字符 → [键名, shift]；不是美式布局可打字符返回 null */
-export function charKey(ch) {
-  if (ch.length !== 1) return null;
-  if (/[a-z0-9]/.test(ch)) return [ch.toUpperCase(), false];
-  if (/[A-Z]/.test(ch)) return [ch, true];
-  if (SYM[ch]) return [SYM[ch], false];
-  if (SHIFTED[ch]) return [SHIFTED[ch], true];
-  return null;
-}
-
-/** v1 的组合 "ctrl+shift+s" → {tap, mods}（规则同 host/stick/macro.parse_key；认不出的原样放进 tap，让校验报出来） */
-export function parseCombo(combo) {
-  if (typeof combo !== 'string') return { tap: combo };
-  let heads, main;
-  if (combo === '+' || combo.endsWith('++')) { const head = combo.slice(0, -1); heads = head ? head.slice(0, -1).split('+') : []; main = '+'; }
-  else { const parts = combo.split('+'); heads = parts.slice(0, -1); main = parts[parts.length - 1]; }
-  const mods = [];
-  const add = m => { if (!mods.includes(m)) mods.push(m); };
-  for (const p of heads) add(p.trim().toLowerCase());
-  const m = main === '+' ? main : main.trim();
-  let tap = m;
-  if (KEYSET.has(m.toUpperCase())) tap = m.toUpperCase();
-  else { const c = charKey(m); if (c) { tap = c[0]; if (c[1]) add('shift'); } }
-  return mods.length ? { tap, mods } : { tap };
-}
-
-/** v1 的按住 / 松开：修饰名 → 左右的修饰键（shift → LSHIFT，rctrl → RCTRL），87 键名 → 大写，不用 Shift 的符号 → 键名 */
-export function parseSingle(name) {
-  if (typeof name !== 'string') return name;
-  const n = name.trim(), lo = n.toLowerCase();
-  if (MODS.includes(lo)) return (lo.startsWith('r') ? 'R' : 'L') + lo.replace(/^r/, '').toUpperCase();
-  if (KEYSET.has(n.toUpperCase())) return n.toUpperCase();
-  const c = charKey(n);
-  return c && !c[1] ? c[0] : n;
-}
-
-function upStep(s) {
-  if (!s || typeof s !== 'object' || Array.isArray(s)) return s;
-  const o = {};
-  let used = [];
-  if ('key' in s) { Object.assign(o, parseCombo(s.key)); used = ['key']; }
-  else if ('down' in s) { o.down = parseSingle(s.down); used = ['down']; }
-  else if ('up' in s) { o.up = parseSingle(s.up); used = ['up']; }
-  else if ('type' in s) { o.text = s.type; used = ['type']; }
-  else if ('scroll' in s) { o.wheel = s.scroll; used = ['scroll']; }
-  else if ('repeat' in s) {
-    o.repeat = s.repeat; used = ['repeat', 'steps'];
-    if ('steps' in s) o.steps = Array.isArray(s.steps) ? s.steps.map(upStep) : s.steps;
-  }
-  // wait move moveto click n press release label 原样；多出来的字段（含第二个类型键）也原样，让校验报
-  for (const [k, v] of Object.entries(s)) if (!used.includes(k)) o[k] = JSON.parse(JSON.stringify(v));
-  return o;
-}
-
-/** v1 文档 → v2 文档；v 不是 1 的（v2、没写 v、别的）深拷贝原样返回。顶层顺序 v name mode author rev note … steps（同 host/stick/macro.upgrade） */
-export function upgrade(doc) {
-  if (!doc || typeof doc !== 'object') return doc;
-  const c = JSON.parse(JSON.stringify(doc));
-  if (c.v !== 1) return c;
-  const out = { v: 2 };
-  for (const k of ['name', 'mode', 'author', 'rev', 'note']) if (k in c) out[k] = c[k];
-  for (const k of Object.keys(c)) if (!(k in out) && k !== 'v' && k !== 'steps') out[k] = c[k];
-  if ('steps' in c) out.steps = Array.isArray(c.steps) ? c.steps.map(upStep) : c.steps;
-  return out;
+// ---- 不认识的写法：不自动改，说清楚怎么改 ----
+const RENAMED = { key: 'tap + mods', type: 'text', scroll: 'wheel' };
+/** 文档里有顶层 v 或 key / type / scroll 步骤时返回一句改法（按当前语言），否则 null。编辑器打开、导入时先查 */
+export function oldStyle(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const fix = [];
+  if ('v' in doc) fix.push(L('删掉 v（宏 JSON 不带版本字段）', 'remove v (macro JSON has no version field)'));
+  const seen = new Set();
+  const walk = steps => Array.isArray(steps) && steps.forEach(s => {
+    if (!s || typeof s !== 'object') return;
+    for (const k of Object.keys(RENAMED)) if (k in s && !KINDS.some(x => x in s)) seen.add(k);
+    if ('repeat' in s) walk(s.steps);
+  });
+  walk(doc.steps);
+  for (const k of seen) fix.push(L(`${k} 改成 ${RENAMED[k]}`, `change ${k} to ${RENAMED[k]}`));
+  return fix.length ? L(`这个宏的写法不对，打不开：${fix.join('；')}。格式见 keyling.dev/docs/macros`,
+    `This macro can't be opened: ${fix.join('; ')}. See keyling.dev/en/docs/macros for the format.`) : null;
 }
 
 // ---- 结构管不到的规则 ----
@@ -163,7 +111,7 @@ export function nameError(name) {
 // ---- 统计 ----
 export const countSteps = steps => (steps || []).reduce((n, s) => n + 1 + (s && s.repeat ? countSteps(s.steps) : 0), 0);
 export const expandCount = steps => (steps || []).reduce((n, s) => n + (s && 'repeat' in s ? (s.repeat || 0) * expandCount(s.steps) : 1), 0);
-/** 粗估一轮多久（毫秒）：等待取中值、打字按每字 30 ms、其它每步 20 ms（同 v1 编辑器） */
+/** 粗估一轮多久（毫秒）：等待取中值、打字按每字 30 ms、其它每步 20 ms */
 export function estimateMs(steps) {
   let t = 0;
   for (const s of steps || []) {

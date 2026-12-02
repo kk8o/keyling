@@ -1,14 +1,14 @@
-// 积木编辑器（#/edit/fs/<宏名>、#/edit/sd/<宏名>、#/edit/new，不进导航）：Blockly 风格（自己写，不嵌 Blockly 库），宏格式 v2（core/macro-v2.js）。
+// 积木编辑器（#/edit/fs/<宏名>、#/edit/sd/<宏名>、#/edit/new，不进导航）：Blockly 风格（自己写，不嵌 Blockly 库），宏 JSON（core/macro-format.js）。
 // 左边积木箱（分类配色）、中间工作区（开始帽子块 + 一串积木，重复是 C 形）、右边 JSON（实时、选中的积木高亮）。
 // 指针事件拖放（鼠标与触屏）：拖一块带着它下面的一串（按住 Alt 只拖这一块），松手吸附到最近的连接点（不散放），
 // 拖回积木箱或垃圾桶删除；Delete 只删选中的这一块（重复连同里面的），下面的补上。窄屏：分类条 + 弹层点选追加，积木靠左边把手拖动，长按出菜单。
-// 读设备上的宏：v1 在编辑器里升级成 v2；保存一律写 v2（author blocks、rev 加 1），先核对 rev，被别人（Agent）改过就问。
-// 校验：结构 web/spec/macro.schema.json（core/schema.js）+ 规则 core/macro-v2.js 的 ruleErrors，错误挂到积木下面。
+// 读设备上的宏：写法不对（顶层 v、key / type / scroll）的不打开，说清楚怎么改；保存写 author blocks、rev 加 1，先核对 rev，被别人（Agent）改过就问。
+// 校验：结构 web/spec/macro.schema.json（core/schema.js）+ 规则 core/macro-format.js 的 ruleErrors，错误挂到积木下面。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { html, Icon, Sheet, More, copyText, download, errText } from '../core/ui.js';
 import { useStore, toast } from '../core/store.js';
 import { L } from '../core/i18n.js';
-import * as V from '../core/macro-v2.js';
+import * as V from '../core/macro-format.js';
 import * as M from '../core/macros.js';
 import * as api from '../core/api.js';
 import { Countdown } from '../core/trial.js';
@@ -197,10 +197,10 @@ function nodeOf(step) {
   if ('repeat' in s) n.kids = (Array.isArray(steps) ? steps : []).map(nodeOf);
   return n;
 }
-const META = ['v', 'name', 'mode', 'author', 'rev', 'note'];
+const META = ['name', 'mode', 'author', 'rev', 'note'];
 function stateOf(doc) {
-  const meta = { v: 2 };
-  for (const k of META.slice(1)) if (k in doc) meta[k] = doc[k];
+  const meta = {};
+  for (const k of META) if (k in doc) meta[k] = doc[k];
   for (const k of Object.keys(doc)) if (!META.includes(k) && k !== 'steps') meta[k] = doc[k];
   return { meta, nodes: (Array.isArray(doc.steps) ? doc.steps : []).map(nodeOf) };
 }
@@ -458,22 +458,25 @@ function Modal({ onClose, children, cls = '' }) {
   return html`<div class="scrim" onClick=${e => e.target === e.currentTarget && onClose()}><div class=${'card sheet ' + cls}>${children}</div></div>`;
 }
 
-/** 贴入 v1（或 v2）宏 JSON，看升级后的 v2，载入后替换积木、模式与备注（宏名不变） */
+/** 贴入宏 JSON，载入后替换积木、模式与备注（宏名不变） */
 function Import({ onLoad, onClose }) {
   const [txt, setTxt] = useState('');
   let out = null, err = null;
   if (txt.trim()) {
-    try { const d = JSON.parse(txt); out = V.upgrade(d); if (!out || typeof out !== 'object' || !Array.isArray(out.steps)) { err = L('要是宏 JSON：{"v":1, "steps":[…]}', 'Expected a macro: {"v":1, "steps":[…]}'); out = null; } }
-    catch (e) { err = L('JSON 格式不对：', 'Invalid JSON: ') + e.message; }
+    try {
+      const d = JSON.parse(txt);
+      if (!d || typeof d !== 'object' || !Array.isArray(d.steps)) err = L('要是宏 JSON：{"steps":[…]}', 'Expected a macro: {"steps":[…]}');
+      else if (V.oldStyle(d)) err = V.oldStyle(d);
+      else out = d;
+    } catch (e) { err = L('JSON 格式不对：', 'Invalid JSON: ') + e.message; }
   }
   const n = out ? V.check(out).length : 0;
-  return html`<${Modal} onClose=${onClose} cls="bk-imp"><div class="row"><${Icon} n="import" /><h2 class="grow" style="margin:0">${L('导入 v1 JSON', 'Import v1 JSON')}</h2>
+  return html`<${Modal} onClose=${onClose} cls="bk-imp"><div class="row"><${Icon} n="import" /><h2 class="grow" style="margin:0">${L('导入 JSON', 'Import JSON')}</h2>
       <button class="btn sm ghost icon-only" onClick=${onClose}>✕</button></div>
-    <p class="dim" style="font-size:13px;margin:8px 0 0">${L('贴入 v1 宏，右边是自动升级的 v2：', 'Paste a v1 macro; the upgraded v2 is on the right: ')}
-      <code>key</code> → <code>tap</code> + <code>mods</code> · <code>type</code> → <code>text</code> · <code>scroll</code> → <code>wheel</code> · <code>shift</code> → <code>LSHIFT</code></p>
-    <div class="g"><textarea class="json" spellcheck="false" value=${txt} placeholder='{"v": 1, "steps": [{"key": "ctrl+s"}]}' onInput=${e => setTxt(e.target.value)} />
-      <pre class="code">${out ? lines(stateOf(out)).map(l => l.t).join('\n') : err && html`<span class="err">${err}</span>`}</pre></div>
-    <div class="row" style="margin-top:12px;flex-wrap:wrap"><span class=${'grow ' + (n ? 'err' : 'dim')} style="font-size:13px">${out && (n ? L(`升级后有 ${n} 处错误，载入后标红`, `${n} errors after upgrade; marked in red after loading`) : L('升级后校验通过', 'Valid after upgrade'))}</span>
+    <p class="dim" style="font-size:13px;margin:8px 0 0">${L('贴入宏 JSON，右边是载入后的样子：', 'Paste macro JSON; the result is on the right: ')}</p>
+    <div class="g"><textarea class="json" spellcheck="false" value=${txt} placeholder='{"steps": [{"tap": "S", "mods": ["ctrl"]}]}' onInput=${e => setTxt(e.target.value)} />
+      <pre class="code">${out ? lines(stateOf(out)).map(l => l.t).join('\n') : err && html`<span class="err" style="white-space:pre-wrap">${err}</span>`}</pre></div>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><span class=${'grow ' + (n ? 'err' : 'dim')} style="font-size:13px">${out && (n ? L(`有 ${n} 处错误，载入后标红`, `${n} errors; marked in red after loading`) : L('校验通过', 'Valid'))}</span>
       <button class="btn" disabled=${!out} onClick=${() => onLoad(out)}>${L('载入编辑器', 'Load into editor')}</button></div><//>`;
 }
 
@@ -495,7 +498,7 @@ export default function Edit({ pair }) {
   const st = useStore();
   const [src, setSrc] = useState(parseHash);
   const [H, setH] = useState(null);           // {cur, past, future, ck, t}
-  const [base, setBase] = useState(null);     // 打开时：{rev, text（统一顺序的 v2 文本）, v1}
+  const [base, setBase] = useState(null);     // 打开时：{rev, text（统一顺序的文本）}
   const [restore, setRestore] = useState(null);   // 本浏览器里留着的没保存的修改
   const [busy, setBusy] = useState(false);
   const [dlg, setDlg] = useState(null);       // 冲突 {theirs, cur} | {trial:true}
@@ -518,13 +521,15 @@ export default function Edit({ pair }) {
     return () => document.body.classList.remove('bk-wide');
   }, []);
 
-  /** 换成一份文档（打开、载入设备上的版本）：v1 先升级；撤销历史清空 */
+  /** 换成一份文档（打开、载入设备上的版本）；写法不对的抛错（调用处提示）；撤销历史清空 */
   function open(raw, keepRestore) {
-    const doc = V.upgrade(raw);
+    const bad = V.oldStyle(raw);
+    if (bad) throw new Error(bad);
+    const doc = JSON.parse(JSON.stringify(raw));
     if (!('name' in doc)) doc.name = src.name || '';
     const text = norm(doc);
     setH({ cur: stateOf(doc), past: [], future: [], ck: null, t: 0 });
-    setBase({ rev: raw.rev || 0, text, v1: raw.v === 1 });
+    setBase({ rev: raw.rev || 0, text });
     setSel(null);
     if (keepRestore) {
       try { const d = JSON.parse(ls(DRAFT_LS)); if (d && d.k === dkey && d.rev === (raw.rev || 0) && norm(d.doc) !== text) setRestore(d.doc); } catch {}
@@ -532,7 +537,7 @@ export default function Edit({ pair }) {
   }
   useEffect(() => {
     if (!st.paired) return;
-    if (!src.name) return open({ v: 2, name: '', mode: 'once', author: 'blocks', rev: 0, steps: [] }, true);
+    if (!src.name) return open({ name: '', mode: 'once', author: 'blocks', rev: 0, steps: [] }, true);
     M.readMacro(src.where, src.name).then(d => {
       if (!d || typeof d !== 'object' || !Array.isArray(d.steps)) throw new Error(L('文件不是宏 JSON', 'The file is not macro JSON'));
       open(d, true);
@@ -767,7 +772,7 @@ export default function Edit({ pair }) {
   }
   const nameErr = V.nameError(cur.meta.name);
   const nErr = top.length + [...errs.values()].reduce((a, l) => a + l.length, 0);
-  const canSave = !nErr && !nameErr && !busy && (dirty || base.v1);
+  const canSave = !nErr && !nameErr && !busy && dirty;
 
   async function save(force = false, asName = null, baseRev = base.rev) {
     setBusy(true);
@@ -783,7 +788,7 @@ export default function Edit({ pair }) {
         const now = await M.readMacro(where, src.name).catch(() => null);
         if (now && (now.rev || 0) !== baseRev) { setDlg({ theirs: now.rev || 0, cur: now }); return; }
       }
-      const out = { v: 2, name, mode: d.mode === 'loop' ? 'loop' : 'once', author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
+      const out = { name, mode: d.mode === 'loop' ? 'loop' : 'once', author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
       if (d.note) out.note = d.note;
       out.steps = d.steps;
       await M.writeMacro(where, name, out);
@@ -797,12 +802,12 @@ export default function Edit({ pair }) {
       ls(DRAFT_LS, null); setRestore(null);
       if (!src.name || renamed || asName) { setH(null); setBase(null); location.replace(`#/edit/${where}/${encodeURIComponent(name)}`); setSrc({ where, name }); return; }   // 按新地址重新打开
       commit(c => { c.meta = stateOf(out).meta; });
-      setBase({ rev: out.rev, text: norm(out), v1: false });
+      setBase({ rev: out.rev, text: norm(out) });
     } catch (e) { toast(errText(e), 'err'); } finally { setBusy(false); }
   }
   const back = () => { if (!dirty || confirm(L('还没保存，确定离开？', 'You have unsaved changes. Leave anyway?'))) location.hash = '#/macros'; };
   const trial = () => {
-    if (dirty || base.v1) return toast(L('先保存再试运行', 'Save before a test run'), 'err');
+    if (dirty) return toast(L('先保存再试运行', 'Save before a test run'), 'err');
     setDlg({ trial: true });
   };
 
@@ -839,12 +844,11 @@ export default function Edit({ pair }) {
       <${More} items=${[
         { icon: 'play', text: L('试运行', 'Test run'), onClick: trial, disabled: !src.name && L('先保存', 'Save first') },
         { icon: 'export', text: L('导出 JSON', 'Export JSON'), onClick: () => download(`${cur.meta.name || L('宏', 'macro')}.json`, JSON.stringify(doc, null, 2)) },
-        { icon: 'import', text: L('导入 v1 JSON', 'Import v1 JSON'), onClick: () => setSheet('import') },
+        { icon: 'import', text: L('导入 JSON', 'Import JSON'), onClick: () => setSheet('import') },
       ]} />
-      <button class="btn sm" disabled=${!canSave} title="Ctrl+S" onClick=${() => save()}>${busy ? L('保存中…', 'Saving…') : dirty || base.v1 ? L('保存', 'Save') : L('已保存', 'Saved')}</button>
+      <button class="btn sm" disabled=${!canSave} title="Ctrl+S" onClick=${() => save()}>${busy ? L('保存中…', 'Saving…') : dirty ? L('保存', 'Save') : L('已保存', 'Saved')}</button>
     </div>
     ${nameErr && (cur.meta.name !== '' || dirty) && html`<div class="err bk-nerr">${nameErr}</div>`}
-    ${base.v1 && html`<div class="note"><${Icon} n="macro" cls="warn" /><span class="grow">${L('这个宏是旧格式（v1），已在编辑器里升级为 v2，保存时写成 v2。', 'This macro uses the old v1 format. It is upgraded to v2 here and saved as v2.')}</span></div>`}
     ${restore && html`<div class="note"><${Icon} n="edit" cls="warn" /><span class="grow">${L('这个浏览器里有上次没保存的修改。', 'This browser has unsaved changes from last time.')}</span>
       <button class="btn sm" onClick=${() => { const d = restore; setRestore(null); commit(cc => { const s = stateOf(d); cc.meta = s.meta; cc.nodes = s.nodes; }); }}>${L('恢复', 'Restore')}</button>
       <button class="btn sm ghost" onClick=${() => { setRestore(null); ls(DRAFT_LS, null); }}>${L('丢弃', 'Discard')}</button></div>`}
@@ -864,7 +868,7 @@ export default function Edit({ pair }) {
         </div>
         <div class=${'bk-trash' + (dv ? ' drag' : '') + (dv?.del ? ' on' : '')} ref=${trash} title=${L('拖到这里删除', 'Drop here to delete')}><${Icon} n="trash" /></div>
       </div>
-      <aside class="bk-json"><div class="hd"><span class="grow">JSON · v2</span>
+      <aside class="bk-json"><div class="hd"><span class="grow">JSON</span>
           <button class="btn sm ghost" onClick=${async () => toast(await copyText(LN.map(l => l.t).join('\n')) ? L('已复制', 'Copied') : L('复制失败', 'Copy failed'), '')}><${Icon} n="copy" />${L('复制', 'Copy')}</button></div>
         <pre>${LN.map(l => html`<div class=${'ln' + (l.id && selIds.has(l.id) ? ' on' : '') + (l.id && badIds.has(l.id) ? ' bad' : '')} onClick=${() => l.id && setSel(l.id)}>${l.t}</div>`)}</pre></aside>
     </div>

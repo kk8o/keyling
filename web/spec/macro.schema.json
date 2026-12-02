@@ -1,19 +1,13 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://keyling.dev/spec/macro.schema.json",
- "title": "键灵宏 JSON v2",
+ "title": "键灵宏 JSON",
  "x-en": {
-  "title": "Keyling macro JSON v2",
-  "description": "Keyling macro JSON v2, shared by the on-device macro player (apps/macro), the block editor, the host tool stick macro and agents; see docs/web.md section 7. Each step uses the same field names as the HID API action (POST /v1/hid, HidAction); fields marked x-macro-only are macro extensions. Byte limits use x-max-bytes; rules a schema cannot express (wait range min ≤ max, wheel not 0, no duplicate modifiers, repeat nesting at most 4 levels, at most 500 step objects before expansion, compact JSON at most 16384 bytes) are checked by the editor, the host and the player. v1 documents (\"v\":1) are still accepted by every tool and upgraded to v2 on read (mapping in x-v1); tools always write v2."
+  "title": "Keyling macro JSON",
+  "description": "Keyling macro JSON, shared by the on-device macro player (apps/macro), the block editor, the host tool stick macro and agents; see docs/web.md section 7. Each step uses the same field names as the HID API action (POST /v1/hid, HidAction); fields marked x-macro-only are macro extensions. Byte limits use x-max-bytes; rules a schema cannot express (wait range min ≤ max, wheel not 0, no duplicate modifiers, repeat nesting at most 4 levels, at most 500 step objects before expansion, compact JSON at most 16384 bytes) are checked by the editor, the host and the player. This is the only macro format; it has no version field."
  },
- "description": "键灵宏 JSON v2：设备上的宏播放器（apps/macro）、积木编辑器、主机 stick macro 与 Agent 共用，见 docs/web.md 第 7 节。步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；标了 x-macro-only 的是宏独有的扩展。字节上限用 x-max-bytes；结构管不到的规则（等待区间先小后大、滚轮不为 0、修饰键不重复、repeat 最多嵌套 4 层、展开前最多 500 个步骤对象、紧凑 JSON 最多 16384 字节）由编辑器、主机与播放器另查。v1 文档（\"v\":1）各工具照收，读到时自动升级成 v2（对照见 x-v1）；写出一律 v2。",
- "x-generated": "生成文件，别手改：node web/tools/gen_macro_v2.mjs",
- "x-v1": {
-  "description": "v1 → v2 升级（web/src/core/macro-v2.js 与 host/stick/macro.py 的 upgrade，播放器同义）：v 改成 2；{\"key\":\"ctrl+shift+s\"} → {\"tap\":\"S\",\"mods\":[\"ctrl\",\"shift\"]}（修饰名转小写、去重；键名转大写；单个符号按美式布局换成键名，要 Shift 的补上 shift：\"?\" → {\"tap\":\"SLASH\",\"mods\":[\"shift\"]}）；{\"down\":\"shift\"} / {\"up\":\"rctrl\"} → {\"down\":\"LSHIFT\"} / {\"up\":\"RCTRL\"}（修饰名换成左右修饰键，\"/\" → SLASH）；{\"type\":…} → {\"text\":…}；{\"scroll\":n} → {\"wheel\":n}；wait、move、moveto、click（含 n）、press、release、repeat、label 与顶层其余字段不变。v 不是 1 的文档不升级。",
-  "x-en": {
-   "description": "v1 → v2 upgrade (upgrade in web/src/core/macro-v2.js and host/stick/macro.py; the player does the same): v becomes 2; {\"key\":\"ctrl+shift+s\"} → {\"tap\":\"S\",\"mods\":[\"ctrl\",\"shift\"]} (modifier names lowercased and deduplicated; key names uppercased; a single symbol becomes its US-layout key name, adding shift when needed: \"?\" → {\"tap\":\"SLASH\",\"mods\":[\"shift\"]}); {\"down\":\"shift\"} / {\"up\":\"rctrl\"} → {\"down\":\"LSHIFT\"} / {\"up\":\"RCTRL\"} (modifier names become left / right modifier keys, \"/\" → SLASH); {\"type\":…} → {\"text\":…}; {\"scroll\":n} → {\"wheel\":n}; wait, move, moveto, click (with n), press, release, repeat, label and other top-level fields are unchanged. Documents whose v is not 1 are not upgraded."
-  }
- },
+ "description": "键灵宏 JSON：设备上的宏播放器（apps/macro）、积木编辑器、主机 stick macro 与 Agent 共用，见 docs/web.md 第 7 节。步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；标了 x-macro-only 的是宏独有的扩展。字节上限用 x-max-bytes；结构管不到的规则（等待区间先小后大、滚轮不为 0、修饰键不重复、repeat 最多嵌套 4 层、展开前最多 500 个步骤对象、紧凑 JSON 最多 16384 字节）由编辑器、主机与播放器另查。宏 JSON 只有这一种格式，不带版本字段。",
+ "x-generated": "生成文件，别手改：node web/tools/gen_macro_schema.mjs",
  "x-limits": {
   "steps": 500,
   "file": 16384,
@@ -21,18 +15,10 @@
  },
  "type": "object",
  "required": [
-  "v",
   "steps"
  ],
  "additionalProperties": false,
  "properties": {
-  "v": {
-   "description": "格式版本",
-   "x-en": {
-    "description": "Format version"
-   },
-   "const": 2
-  },
   "name": {
    "description": "宏名：最多 48 字节，不以 . _ 或空格开头、不以空格结尾，不含 / \\ : * ? \" < > | 与控制字符，不能叫 kv",
    "x-en": {
@@ -728,7 +714,6 @@
  },
  "examples": [
   {
-   "v": 2,
    "name": "保存并关闭",
    "mode": "once",
    "author": "blocks",
@@ -762,7 +747,6 @@
    ]
   },
   {
-   "v": 2,
    "name": "填表",
    "mode": "once",
    "author": "blocks",
@@ -836,7 +820,6 @@
    ]
   },
   {
-   "v": 2,
    "name": "拖动画线",
    "mode": "once",
    "author": "blocks",
@@ -885,7 +868,6 @@
    ]
   },
   {
-   "v": 2,
    "name": "媒体与按住",
    "mode": "loop",
    "author": "agent",

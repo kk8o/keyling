@@ -139,10 +139,6 @@ The device remembers which keys the computer sees as held. After it reconnects t
 
 A macro can't be saved while any block is marked red. Common causes: a key name outside the 87-key set, Chinese characters in typed text, a random wait with min above max, a scroll of 0 notches, more than 500 steps, or a file larger than 16 KB.
 
-### Do older macros still work
-
-Yes. Macros in the v1 format are upgraded to v2 when read, and saved as v2. For the mapping, see [Macros](/en/docs/macros#v1-macros).
-
 ### The macro runs slower than expected
 
 The macro player runs one step at a time, with an extra 10–20 ms between steps. For sequences that need precise timing, use a timeline; see [HTTP API](/en/docs/http-api).

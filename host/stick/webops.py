@@ -363,8 +363,6 @@ def macro_get(c: Client, name: str, sd: bool = False, out: Optional[str] = None)
     errs = mac.validate(doc)
     if errs:
         res["errors"] = errs
-    if mac.is_v1(doc):
-        res["note"] = "这是 v1 宏：设备照播，各工具读到自动升级；stick macro put 上传时会改写成 v2"
     if out:
         p = Path(out)
         if p.is_dir():
@@ -377,8 +375,7 @@ def macro_get(c: Client, name: str, sd: bool = False, out: Optional[str] = None)
 
 def macro_put(c: Client, file: Optional[str] = None, doc: Optional[dict] = None, sd: bool = False,
               name: Optional[str] = None, force: bool = False, write_back: bool = True) -> dict:
-    """v1 先升级成 v2 → 校验 → rev 冲突检测（设备上已有且 rev 不同就拒绝，force 覆盖）→ rev 加 1 上传（一律 v2）；
-    file 给的本地文件 rev 跟着改（是 v1 的整个改写成 v2）。
+    """校验 → rev 冲突检测（设备上已有且 rev 不同就拒绝，force 覆盖）→ rev 加 1 上传；file 给的本地文件 rev 跟着改。
     宏名：name > 文档的 name > 文件名；上传的文档 name 改成宏名。当前宏被更新且播放器空闲时让它 reload。"""
     if (file is None) == (doc is None):
         raise StickError("bad_args", "给宏文件或宏 JSON 其中一个")
@@ -394,8 +391,7 @@ def macro_put(c: Client, file: Optional[str] = None, doc: Optional[dict] = None,
             raise StickError("bad_macro", f"{file} 不是合法 JSON：{e}") from e
     if not isinstance(doc, dict):
         raise StickError("bad_macro", "宏要是 JSON 对象")
-    upgraded = mac.is_v1(doc)
-    doc = mac.upgrade(doc)
+    doc = dict(doc)
     name = _name(name or doc.get("name") or (Path(file).stem if file else ""))
     doc["name"] = name
     errs = mac.validate(doc)
@@ -425,13 +421,10 @@ def macro_put(c: Client, file: Optional[str] = None, doc: Optional[dict] = None,
         c.fs_put(path, data)
     res = {"ok": True, "name": name, "where": where, "path": path, "rev": doc["rev"], "size": len(data),
            "replaced": old is not None, **{k: v for k, v in mac.summary(doc).items() if k in ("steps", "expanded")}}
-    if upgraded:
-        res["upgraded"] = True
     if text is not None and write_back:
-        new_text = None if upgraded else mac.set_rev_text(text, doc["rev"])
-        if new_text is None:   # 没有 rev 字段，或是 v1：整个重写（v1 改写成 v2）
-            orig = json.loads(text)
-            new_text = json.dumps(mac.with_rev(mac.upgrade(orig), doc["rev"]), ensure_ascii=False, indent=2) + "\n"
+        new_text = mac.set_rev_text(text, doc["rev"])
+        if new_text is None:   # 没有 rev 字段：整个重写
+            new_text = json.dumps(mac.with_rev(json.loads(text), doc["rev"]), ensure_ascii=False, indent=2) + "\n"
         _local_path(file).write_bytes(new_text.encode("utf-8"))
         res["local_rev"] = doc["rev"]
     cur = macro_current(c)

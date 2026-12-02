@@ -71,7 +71,6 @@
 | 当前宏 | current macro |
 | 积木编辑器 | block editor |
 | 积木箱 | toolbox |
-| 宏 v2 / v1（格式版本） | macro v2 / v1 |
 | 字段名（JSON） | field name |
 | 扩展字段（宏独有，接口没有） | extension field |
 | 主机 | host |

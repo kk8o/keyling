@@ -1,10 +1,10 @@
--- 宏播放器：播宏 JSON v2（docs/web.md 第 7 节、web/spec/macro.schema.json）；v1 载入时就地升级成 v2
--- （语义同 web/src/core/macro-v2.js 的 upgrade() 与主机 host/stick/macro.py），执行只认 v2。
+-- 宏播放器：播宏 JSON（docs/web.md 第 7 节、web/spec/macro.schema.json；检查结论同 web/src/core/macro-format.js
+-- 与主机 host/stick/macro.py）。不认识的写法（顶层 v、key / type / scroll 步骤）载入时报错，不自动改。
 -- 宏文件：/fs/data/macro/<宏名>.json（fs.*）与卡上 /sd/stick/data/macro/<宏名>.json（sd.*）；文件名就是宏名。
 -- BOOT：单击 = 运行（once 跑一遍、loop 开）；运行中单击 = 停止并复位；双击 = 换下一个宏；急停的那一按 = 停止并复位。
 -- 主机 / 网页：POST /v1/apps/msg 的 data = {"cmd":"select"|"run"|"stop"|"reload"|"plan", ...}；状态看 /v1/monitor，事件看 /v1/apps/events。
 -- 执行方式：逐步发 hid.*，等队列空了再走下一步；等待用定时器（不占 HID 队列），所以停止最多晚一步（打字按 16 字符一批）。
--- plan：只载入、升级、检查，再用假的 hid 走前几步，报步数、估计用时、每步会调的 hid.*（不发 HID）。
+-- plan：只载入、检查，再用假的 hid 走前几步，报步数、估计用时、每步会调的 hid.*（不发 HID）。
 
 local REC = "<I2BBbb"                    -- 时间线记录：dt, op, a, b, c（docs/lua.md 5.9）
 local OP_WHEEL, OP_ABS_X, OP_MOVETO, ABS_MAX = 6, 9, 10, 32767
@@ -39,107 +39,11 @@ local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n
 local LABEL_ONLY = set("label")
 for _, k in ipairs(KINDS) do EXTRA[k] = EXTRA[k] or LABEL_ONLY end
 
-local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
--- ---- v1 → v2（同 macro-v2.js 的 charKey / parseCombo / parseSingle / upStep / upgrade） ----
-local SYM = {["'"] = "QUOTE", [","] = "COMMA", ["-"] = "MINUS", ["."] = "PERIOD", ["/"] = "SLASH", [";"] = "SEMICOLON",
-             ["="] = "EQUAL", ["["] = "LBRACKET", ["\\"] = "BACKSLASH", ["]"] = "RBRACKET", ["`"] = "GRAVE"}
-local SHIFTED = {["!"] = "1", ["@"] = "2", ["#"] = "3", ["$"] = "4", ["%"] = "5", ["^"] = "6", ["&"] = "7", ["*"] = "8",
-                 ["("] = "9", [")"] = "0", ["_"] = "MINUS", ["+"] = "EQUAL", ["{"] = "LBRACKET", ["}"] = "RBRACKET",
-                 ["|"] = "BACKSLASH", [":"] = "SEMICOLON", ["\""] = "QUOTE", ["<"] = "COMMA", [">"] = "PERIOD",
-                 ["?"] = "SLASH", ["~"] = "GRAVE"}
+-- 不认识的步骤键 → 该写成什么（只用来报错，不自动改）
+local RENAMED = {key = "tap + mods", type = "text", scroll = "wheel"}
 
--- 一个字符 → 键名, 要不要 Shift（美式布局）；不是可打字符返回 nil
-local function char_key(ch)
-  if #ch ~= 1 then return nil end
-  if ch:find("^[a-z0-9]$") then return ch:upper(), false end
-  if ch:find("^[A-Z]$") then return ch, true end
-  if SYM[ch] then return SYM[ch], false end
-  if SHIFTED[ch] then return SHIFTED[ch], true end
-end
-
-local function split_plus(s)
-  local out = {}
-  for p in (s .. "+"):gmatch("([^+]*)%+") do out[#out + 1] = p end
-  return out
-end
-
--- "ctrl+shift+s" → tap, mods（没有修饰返回 nil）；认不出的原样放进 tap，留给检查报错
-local function parse_combo(c)
-  if type(c) ~= "string" then return c end
-  local heads, main
-  if c == "+" or c:sub(-2) == "++" then
-    local head = c:sub(1, -2)
-    heads, main = head ~= "" and split_plus(head:sub(1, -2)) or {}, "+"
-  else
-    heads = split_plus(c)
-    main = table.remove(heads)
-  end
-  local mods, seen = {}, {}
-  local function add(m) if not seen[m] then seen[m] = true; mods[#mods + 1] = m end end
-  for _, p in ipairs(heads) do add(trim(p):lower()) end
-  local m = main == "+" and main or trim(main)
-  local tap = m
-  if KEYS87[m:upper()] then
-    tap = m:upper()
-  else
-    local k, sh = char_key(m)
-    if k then tap = k; if sh then add("shift") end end
-  end
-  return tap, #mods > 0 and mods or nil
-end
-
--- 按住 / 松开的一个键：修饰名 → 左右修饰键（shift → LSHIFT，rctrl → RCTRL），87 键名 → 大写，不用 Shift 的符号 → 键名
-local function parse_single(name)
-  if type(name) ~= "string" then return name end
-  local n = trim(name)
-  local lo = n:lower()
-  if MODS[lo] then return (lo:sub(1, 1) == "r" and "R" or "L") .. (lo:gsub("^r", "")):upper() end
-  if KEYS87[n:upper()] then return n:upper() end
-  local k, sh = char_key(n)
-  if k and not sh then return k end
-  return n
-end
-
-local V1_FIELDS = {"key", "down", "up", "type", "scroll", "repeat", "steps"}
-local V1_RENAMED = {key = "tap", type = "text", scroll = "wheel"}
-
--- 就地改一步（与 upStep 同义：先按 v1 的类型键换成 v2 的，其余字段原样，原样字段同名时它优先）
-local function up_step(s, depth, yield)
-  if type(s) ~= "table" then return end
-  if yield then yield() end
-  local new = {}
-  if s.key ~= nil then new.tap, new.mods = parse_combo(s.key)
-  elseif s.down ~= nil then new.down = parse_single(s.down)
-  elseif s.up ~= nil then new.up = parse_single(s.up)
-  elseif s.type ~= nil then new.text = s.type
-  elseif s.scroll ~= nil then new.wheel = s.scroll
-  elseif s["repeat"] ~= nil then
-    new["repeat"], new.steps = s["repeat"], s.steps
-    if type(s.steps) == "table" and depth < DEPTH_MAX + 1 then   -- 更深的检查时会报嵌套太深，不用再升级
-      for _, c in ipairs(s.steps) do up_step(c, depth + 1, yield) end
-    end
-  end
-  -- 只去掉被转换的那个类型键（repeat 连同 steps），别的原样留下让检查报出来（同主机与网页）
-  for i = 1, #V1_FIELDS - 1 do   -- 不含末尾的 steps：没有 repeat 时 steps 原样留下
-    local f = V1_FIELDS[i]
-    if s[f] ~= nil then
-      s[f] = nil
-      if f == "repeat" then s.steps = nil end
-      break
-    end
-  end
-  for f, v in pairs(new) do if s[f] == nil then s[f] = v end end
-end
-
-local function upgrade(doc, yield)
-  doc.v = 2
-  if type(doc.steps) == "table" then
-    for _, s in ipairs(doc.steps) do up_step(s, 0, yield) end
-  end
-end
-
--- ---- 检查 v2 步骤（就地规范化：键名大写，修饰名 / 鼠标键 / 多媒体键小写，"all" 小写，空 mods 去掉） ----
+-- ---- 检查步骤（就地规范化：键名大写，修饰名 / 鼠标键 / 多媒体键小写，"all" 小写，空 mods 去掉） ----
 local function kind(s)
   if type(s) ~= "table" then return nil end
   for _, k in ipairs(KINDS) do
@@ -229,7 +133,7 @@ local function check_leaf(k, s)
 end
 
 -- 检查步骤数组；返回展开后一轮的步数与估计用时（毫秒），坏了返回 nil, "steps[3].steps[0]：原因"（下标从 0 起，同主机）
--- st.objs 累计步骤对象个数。用时粗估同 macro-v2.js estimateMs：等待取中值、打字每字 30 ms、其它每步 20 ms
+-- st.objs 累计步骤对象个数。用时粗估同 macro-format.js estimateMs：等待取中值、打字每字 30 ms、其它每步 20 ms
 local function check(steps, depth, path, st, yield)
   if type(steps) ~= "table" or #steps == 0 then return nil, path .. "：要是非空数组" end
   local n, ms = 0, 0
@@ -241,7 +145,7 @@ local function check(steps, depth, path, st, yield)
     local k = kind(s)
     if not k then
       local old = type(s) == "table" and (s.key ~= nil and "key" or s.type ~= nil and "type" or s.scroll ~= nil and "scroll")
-      if old then return nil, p .. "：" .. old .. " 是 v1 的写法（v2 写 " .. V1_RENAMED[old] .. "）" end
+      if old then return nil, p .. "：" .. old .. " 改成 " .. RENAMED[old] end
       return nil, p .. "：不认识的步骤"
     end
     local extra = EXTRA[k]
@@ -284,7 +188,7 @@ local function cut(s, n)                 -- 按 UTF-8 字节截断，不切开�
   return s:sub(1, i)
 end
 
-local cur = nil      -- 当前宏 {where, name, doc, mode, total, est, from, text?}；读不了时 {where, name, err}
+local cur = nil      -- 当前宏 {where, name, doc, mode, total, est, text?}；读不了时 {where, name, err}
 local run = nil      -- 正在跑 {m, trial, mode, stack, i, round, t, typing, t0, held, hid}
 local warned = false
 
@@ -320,7 +224,7 @@ local function read_file(where, name)
   return s
 end
 
--- 加载（读文件、解析 JSON、升级、检查步骤）放进协程，分好几次回调做完：每段之间让出一次，升级与检查时每 SLICE_MS 毫秒再让出。
+-- 加载（读文件、解析 JSON、检查步骤）放进协程，分好几次回调做完：每段之间让出一次，检查时每 SLICE_MS 毫秒再让出。
 -- 200 ms 回调时限按墙钟算，Lua 任务优先级低，HTTP 忙时一次 30 ms 的活也可能拖过 200 ms，整个应用进 error（12-01 实测：
 -- 271 步的宏在网页轮询时选不上、播放器出错）。分小段后哪段都离时限很远。
 local SLICE_MS = 20
@@ -343,22 +247,17 @@ local function load_read(where, name)
   return s, cached
 end
 
--- 已解析的文档 → {doc, mode, total, est, from, objs}；v1 就地升级。在协程里调
+-- 已解析的文档 → {doc, mode, total, est, objs}。在协程里调
 local function prepare(doc, name)
   if type(doc) ~= "table" then return nil, name .. " 不是 JSON 对象" end
-  local from = doc.v
-  if from ~= 1 and from ~= 2 then return nil, name .. "：v 要是 1 或 2" end
+  if doc.v ~= nil then return nil, name .. "：删掉顶层的 v（宏 JSON 不带版本字段）" end
   local mode = doc.mode
   if mode == nil or mode == json.null then mode = "once" end
   if mode ~= "once" and mode ~= "loop" then return nil, name .. "：mode 只认 once / loop" end
-  if from == 1 then
-    upgrade(doc, slicer())
-    coroutine.yield()
-  end
   local st = {objs = 0}
   local total, est = check(doc.steps, 0, "steps", st, slicer())
   if not total then return nil, name .. "：" .. est end
-  return {doc = doc, mode = mode, total = total, est = est, from = from, objs = st.objs}
+  return {doc = doc, mode = mode, total = total, est = est, objs = st.objs}
 end
 
 local function decode(s, name)
@@ -666,8 +565,8 @@ end
 
 -- ---- 演练（plan）：不发 HID，只报会做什么；不改当前宏、不停正在跑的 ----
 -- 消息 {"cmd":"plan", "name":"..","where":"fs"|"sd"} 读文件，或 {"cmd":"plan","doc":<宏对象或 JSON 字符串>}；
--- 可带 "trace":n（走前 n 步，0–200，默认 20）、"json":true（带回升级、规范化后的 v2 JSON）。
--- 回事件 {ev:"plan", ok:true, name, where?, from:1|2, upgraded?, mode, objects（步骤对象数）, total（展开后一轮步数）,
+-- 可带 "trace":n（走前 n 步，0–200，默认 20）、"json":true（带回规范化后的 JSON）。
+-- 回事件 {ev:"plan", ok:true, name, where?, mode, objects（步骤对象数）, total（展开后一轮步数）,
 -- est_ms（一轮估计用时）, trace:["i [label] 说明 → hid 调用 ; 等 ms", ...], json?, json_bytes?, json_cut?, trace_cut?}
 -- 或 {ev:"plan", ok:false, name?, message}。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
 local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO"}
@@ -751,7 +650,7 @@ local function plan_body(d)
   m.name, m.where = name, from_file and where or nil
   coroutine.yield()
   local limit = math.type(d.trace) == "integer" and math.max(0, math.min(200, d.trace)) or 20
-  local ev = {ev = "plan", ok = true, name = name, where = m.where, from = m.from, upgraded = m.from == 1 or nil,
+  local ev = {ev = "plan", ok = true, name = name, where = m.where,
               mode = m.mode, objects = m.objs, total = m.total, est_ms = m.est, trace = trace(m, limit)}
   coroutine.yield()
   if d.json then
@@ -795,8 +694,7 @@ local function select_macro(where, name, by)
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = by,
-             upgraded = m.from == 1 or nil}
+    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = by}
     show_idle()
     timer.after(0, function() save_current(m) end)   -- 写 Flash 另占一次回调
   end)
@@ -824,7 +722,7 @@ local function select_next()
     end
     cur = m
     app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = "boot",
-             index = idx % #list + 1, count = #list, upgraded = m.from == 1 or nil}
+             index = idx % #list + 1, count = #list}
     show_idle((idx % #list + 1) .. "/" .. #list .. " · " .. m.total .. " 步 · " .. src(m.where))
     timer.after(0, function() save_current(m) end)
   end)
@@ -842,8 +740,7 @@ local function reload()
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, reload = true,
-             upgraded = m.from == 1 or nil}
+    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, reload = true}
     show_idle()
     timer.after(0, function() save_current(m) end)
   end)

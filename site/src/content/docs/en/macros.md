@@ -1,6 +1,6 @@
 ---
 title: Macros
-summary: What macros are, how to use the block editor, run once vs. loop, BOOT controls, macro JSON v2 and how v1 maps to it, macros on the microSD card, and the default key set.
+summary: What macros are, how to use the block editor, run once vs. loop, BOOT controls, macro JSON, macros on the microSD card, and the default key set.
 group: use
 order: 50
 ---
@@ -94,7 +94,7 @@ In the web app, the current macro must be stored on the device, so that BOOT kee
 Macro steps use the same names and meanings as the HID API actions; see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid). A step without extension fields and with values in the API ranges is, as written, a valid API action.
 
 ```json
-{"v": 2, "name": "示例", "mode": "once", "steps": [
+{"name": "示例", "mode": "once", "steps": [
   {"tap": "A", "mods": ["ctrl"], "label": "全选"},
   {"text": "hello"},
   {"wait": 500},
@@ -133,20 +133,8 @@ Macro-only extensions:
 | `"label"` | Allowed on any step, up to 24 bytes, shown on the screen when that step runs |
 | Long waits and text | `wait` up to 600000 ms (API: 5000), `text` up to 1000 characters (API: 256) |
 
-- Top-level fields: `v` (2), `name`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
+- Top-level fields: `name`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
 - `rev` is a revision number that goes up by 1 on every save; it is used to detect conflicts.
-
-### v1 macros
-
-v1 macros still work: the editor, the host tools and the macro player upgrade v1 to v2 when they read it, and always save v2.
-
-| v1 | v2 |
-|---|---|
-| `{"key":"ctrl+s"}` | `{"tap":"S","mods":["ctrl"]}` |
-| `{"down":"shift"}` / `{"up":"shift"}` | `{"down":"LSHIFT"}` / `{"up":"LSHIFT"}` |
-| `{"type":"hello"}` | `{"text":"hello"}` |
-| `{"scroll":-3}` | `{"wheel":-3}` |
-| `wait` `move` `moveto` `click` `n` `press` `release` `repeat` `label` | Unchanged |
 
 ### Limits
 
@@ -200,7 +188,7 @@ Arm output before playing a timeline file; `--wait` shows progress and renews th
 | `stick macro stop` | Stop the running macro |
 | `stick macro rm <name>` | Delete |
 
-- `put` validates first; if the macro is invalid, it lists every error and where it is. A v1 file is upgraded to v2 first.
+- `put` validates first; if the macro is invalid, it lists every error, where it is and how to fix it.
 - If the device already has a macro with the same name and a different `rev`, `put` refuses to upload; add `--force` when you are sure you want to overwrite it.
 - `run` really presses keys, so check the foreground window first.
 

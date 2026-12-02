@@ -1,6 +1,6 @@
 ---
 title: 宏
-summary: 宏是什么、积木编辑器的用法、单次与循环、BOOT 操作、宏 JSON v2 与 v1 的对应、TF 卡上的宏与默认键集。
+summary: 宏是什么、积木编辑器的用法、单次与循环、BOOT 操作、宏 JSON、TF 卡上的宏与默认键集。
 group: use
 order: 50
 ---
@@ -94,7 +94,7 @@ order: 50
 宏的步骤与 HID 接口的动作同名同义，见[接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)。不带扩展字段、数值在接口范围内的步骤，原样就是一个合法的接口动作。
 
 ```json
-{"v": 2, "name": "示例", "mode": "once", "steps": [
+{"name": "示例", "mode": "once", "steps": [
   {"tap": "A", "mods": ["ctrl"], "label": "全选"},
   {"text": "hello"},
   {"wait": 500},
@@ -131,20 +131,8 @@ order: 50
 | `"label"` | 任一步可带，最长 24 字节，运行到这一步时显示在屏幕上 |
 | 长等待、长文字 | `wait` 最长 600000 毫秒（接口 5000），`text` 最长 1000 个字符（接口 256） |
 
-- 顶层字段：`v`（2）、`name`、`mode`、`author`、`rev`、`note`、`steps`。多余的字段算错误。
+- 顶层字段：`name`、`mode`、`author`、`rev`、`note`、`steps`。多余的字段算错误。
 - `rev` 是版本号，每次保存加 1，用来发现冲突。
-
-### v1 宏
-
-v1 的宏照样能用：编辑器、主机工具与宏播放器读到 v1 自动升级成 v2，保存一律写 v2。
-
-| v1 | v2 |
-|---|---|
-| `{"key":"ctrl+s"}` | `{"tap":"S","mods":["ctrl"]}` |
-| `{"down":"shift"}` / `{"up":"shift"}` | `{"down":"LSHIFT"}` / `{"up":"LSHIFT"}` |
-| `{"type":"hello"}` | `{"text":"hello"}` |
-| `{"scroll":-3}` | `{"wheel":-3}` |
-| `wait` `move` `moveto` `click` `n` `press` `release` `repeat` `label` | 不变 |
 
 ### 限制
 
@@ -198,7 +186,7 @@ stick sd play /stick/macros/x.tl --wait
 | `stick macro stop` | 停下正在跑的宏 |
 | `stick macro rm <名>` | 删除 |
 
-- `put` 先校验，不合法会列出全部错误及位置。v1 文件先升级成 v2。
+- `put` 先校验，不合法会列出全部错误、位置与改法。
 - 设备上已有同名宏且 `rev` 不同，`put` 拒绝上传；确认要覆盖时加 `--force`。
 - `run` 会真的按键，先确认前台窗口。
 
