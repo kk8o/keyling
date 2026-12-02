@@ -78,7 +78,7 @@ static esp_err_t h_post(httpd_req_t *req)
             else strcpy((char *)&st + s_fields[i].off, it->valuestring);
         } else if (!strcmp(k, "state")) {
             if (!cJSON_IsString(it) || !ui_mon_state_parse(it->valuestring, &st.state))
-                snprintf(msg, sizeof(msg), "state 只能是 ready running stopped error");
+                snprintf(msg, sizeof(msg), "state 只能是 ready running done stopped error");
         } else if (!strcmp(k, "progress")) {
             if (cJSON_IsNull(it)) st.progress = -1;
             else if (!cJSON_IsNumber(it) || it->valuedouble < 0 || it->valuedouble > 100)

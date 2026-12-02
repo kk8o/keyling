@@ -138,7 +138,8 @@ def test_select_run_stop(player, client, tmp_path):
     assert e.value.code == "bad_args"
     # 播放器停了：stop 什么都不做
     ops.stop(client)
-    assert webops.macro_stop(client) == {"ok": True, "running": False, "note": "宏播放器没在跑"}
+    assert webops.macro_stop(client) == {"ok": True, "running": False, "was_running": False,
+                                         "note": "宏播放器没在跑，也就没有宏在跑"}
 
 
 def test_put_reloads_current(player, client, tmp_path):

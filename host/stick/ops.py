@@ -363,10 +363,21 @@ def display(c: Client, brightness: Optional[int] = None, dim_s: Optional[int] = 
     """屏幕设置（interfaces.md 第 4 节「屏幕设置」）：常亮亮度、多久调暗、多久关背光（0 = 不调暗 / 不关）、
     界面风格 style（id，可选的见回复的 styles；立即重建、不重启）。都不给只看；给了的才改，设备校验（不合规 400 bad_display）。"""
     if brightness is None and dim_s is None and off_s is None and style is None:
-        return _ok(c.display())
+        return _with_lang(c, _ok(c.display()))
     before = _ok(c.display())
     r = _ok(c.set_display(brightness=brightness, dim_s=dim_s, off_s=off_s, style=style))
     r["changed"] = any(before.get(k) != r.get(k) for k in (*DISPLAY_DEFAULT, "style"))
+    return _with_lang(c, r)
+
+
+def _with_lang(c: Client, r: dict) -> dict:
+    """屏幕设置的回复带上界面语言（lang；读不到就不写），看屏幕时不用另查。"""
+    try:
+        lg = c.lang()
+        if lg.get("lang"):
+            r["lang"] = lg["lang"]
+    except StickError:
+        pass
     return r
 
 
@@ -411,7 +422,16 @@ def snap(c: Client, path: Optional[str] = None) -> dict:
     w, h, fmt, data = c.snap()
     if fmt != "rgb565le":
         raise StickError("bad_response", f"截屏格式 {fmt} 不认识")
-    p = Path(path) if path else out_dir() / "snap" / time.strftime("snap-%Y%m%d-%H%M%S.png")
+    if path:
+        p = Path(path)
+    else:
+        now = time.time()
+        stem = time.strftime("snap-%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
+        p = out_dir() / "snap" / f"{stem}.png"
+        k = 1
+        while p.exists():   # 同一毫秒截了两张：不覆盖前一张
+            p = out_dir() / "snap" / f"{stem}-{k}.png"
+            k += 1
     p.parent.mkdir(parents=True, exist_ok=True)
     png.write(p, w, h, data)
     return {"ok": True, "path": rel(p), "width": w, "height": h}
@@ -636,10 +656,48 @@ def parse_actions(actions) -> list:
     return actions
 
 
+def hid_counts(st0: Optional[dict], st: Optional[dict]) -> dict:
+    """两次 GET /v1/hid 之间设备执行与丢弃了多少项（新固件的累计计数 executed / dropped 之差；队列项，wait 也算一项，
+    其间别的来源执行的也算进去）。st 的 last_drop 变了就带上。旧固件没有这些字段时返回 {}。"""
+    if not isinstance(st0, dict) or not isinstance(st, dict):
+        return {}
+    out: dict = {}
+    for k in ("executed", "dropped"):
+        a, b = st0.get(k), st.get(k)
+        if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and not isinstance(b, bool):
+            out[k] = max(0, b - a)
+    if out and st.get("last_drop") and st.get("last_drop") != st0.get("last_drop"):
+        out["last_drop"] = st["last_drop"]
+    return out
+
+
+def counts_text(n: dict) -> str:
+    """hid_counts 的结果 → 「（这批已执行 x 项、丢弃 y 项）」；没有计数返回空串。"""
+    if "executed" not in n and "dropped" not in n:
+        return ""
+    parts = []
+    if "executed" in n:
+        parts.append(f"已执行 {n['executed']} 项")
+    if "dropped" in n:
+        parts.append(f"丢弃 {n['dropped']} 项")
+    return "（这批" + "、".join(parts) + "；wait 也算一项）"
+
+
+def _lease_left(st: Optional[dict]) -> Optional[float]:
+    """GET /v1/hid 的租约剩余秒数；没解锁或读不到返回 None。"""
+    if not isinstance(st, dict) or not st.get("armed"):
+        return None
+    try:
+        return float(st.get("armed_left_s"))
+    except (TypeError, ValueError):
+        return None
+
+
 def hid_send(c: Client, actions, wait: bool = False, tag: Optional[str] = None, extended: bool = False) -> dict:
     """发 JSON 动作（POST /v1/hid）。键名默认只认标准 87 键（hidtl.KEYS_87）；extended=True 放开 F13–F24、NUMLOCK
     （自检与演练用）。wait 时由主机等（设备不再替主机等）：按 hidtl.from_actions 估规划时长，
-    睡到结束再查 done_seq；规划结束后 10 秒还没执行完回 done:false。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired。"""
+    睡到结束再查 done_seq；规划结束后 10 秒还没执行完回 done:false。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired
+    （新固件时 data 带这批的 executed / dropped）。wait=False 时规划时长超过租约剩余就在结果里带 warning。"""
     from . import hidtl
 
     acts = parse_actions(actions)
@@ -649,14 +707,29 @@ def hid_send(c: Client, actions, wait: bool = False, tag: Optional[str] = None, 
         planned = hidtl.duration_ms(hidtl.from_actions(acts, keyset="full" if extended else "87"))
     except ValueError as e:
         raise StickError("bad_action", str(e)) from e
+    try:
+        st0 = c.hid()
+    except StickError:
+        if wait:
+            raise
+        st0 = None
     if not wait:
-        return _ok(c.hid_send(acts, tag=tag))
-    stopped0 = c.hid().get("stopped")
+        r = _ok(c.hid_send(acts, tag=tag))
+        left = _lease_left(st0)
+        if left is not None and planned / 1000 > left:
+            r["planned_ms"] = planned
+            r["warning"] = (f"规划 {planned / 1000:.1f} 秒，租约只剩 {left:.0f} 秒：到期时设备会清掉没执行的部分并上锁。"
+                            f"先续租约（stick hid-arm {min(600, math.ceil(planned / 1000) + 15)} / stick_hid_arm "
+                            f"seconds={min(600, math.ceil(planned / 1000) + 15)}），或改用时间线下发（hid-play / "
+                            "stick_hid_play，等待期间会自己续期）")
+        return r
+    stopped0 = st0.get("stopped")
     t0 = time.monotonic()
     r = _ok(c.hid_send(acts, tag=tag))
     try:
-        hid_wait(c, r.get("seq"), t0 + planned / 1000, stopped0)
+        st = hid_wait(c, r.get("seq"), t0 + planned / 1000, stopped0, base=st0)
         r["done"] = True
+        r.update(hid_counts(st0, st))
     except StickError as e:
         if e.code != "timeout":
             raise
@@ -690,16 +763,24 @@ def usb_mode(c: Client, mode: str) -> dict:
     return r
 
 
+HID_CHECK_SETTLE_MAX = 10.0
+
+
 def hid_check(c: Client, settle: float = 0.8, arm_seconds: int = 30) -> dict:
-    """Windows：Raw Input 只收本设备的输入，发 F13–F24 各一次与 move ±40，逐项核对。"""
+    """Windows：Raw Input 只收本设备的输入，自己解锁 arm_seconds 秒，发 F13–F24 各一次与 move ±40，逐项核对。
+    结束时正常上锁（hid_lock：松开全部、上锁，不急停、不暂停设备上应用的 HID）；旧固件没有 lock 时回落到急停，
+    结果带 fallback 与 app_paused。settle（0–10 秒）在发键之前就查。"""
     from . import rawinput
 
+    if isinstance(settle, bool) or not isinstance(settle, (int, float)) or not 0 <= settle <= HID_CHECK_SETTLE_MAX:
+        raise StickError("bad_args", f"settle 要是 0–{HID_CHECK_SETTLE_MAX:g} 秒，现在是 {settle!r}（什么也没发）")
     rawinput.require_windows()
     st = c.hid()
     if st.get("usb") != "hid" or not st.get("mounted"):
-        raise StickError("not_mounted", "设备没有作为 HID 枚举：确认 USB 已插、USB 模式是 hid（stick usb hid）",
-                         data={"hid": st})
+        raise StickError("not_mounted", "设备没有作为 HID 枚举：确认 USB 已插、USB 模式是 hid"
+                                        "（stick usb hid / stick_usb mode=hid）", data={"hid": st})
     actions = rawinput.test_actions()
+    lock = None
     with rawinput.Listener() as lis:
         c.hid_arm(arm_seconds)
         try:
@@ -707,12 +788,16 @@ def hid_check(c: Client, settle: float = 0.8, arm_seconds: int = 30) -> dict:
             time.sleep(settle)
         finally:
             try:
-                c.hid_disarm()
+                lock = hid_lock(c)
             except StickError:
                 pass
     events = lis.snapshot()
     res = rawinput.analyze(events)
-    res.update(send=sent, devices=sorted(lis.devices), other_input=lis.other)
+    res.update(send=sent, devices=sorted(lis.devices), other_input=lis.other, locked=lock is not None)
+    if lock and lock.get("fallback"):
+        res["fallback"] = lock["fallback"]
+    if lock and "app_paused" in lock:
+        res["app_paused"] = bool(lock["app_paused"])
     if not events:
         raise StickError("no_input", f"没收到 {rawinput.DEVICE_TAG} 的输入：确认设备插在这台电脑上", data=res)
     if not res["ok"]:
@@ -730,19 +815,24 @@ LEASE_GAIN_S = 10     # 续了也多不出这么久就不续（剩余规划超�
 LEASE_POLL_S = 5.0    # 要续期时，等待期间至少每隔这么久查一次
 
 
-def hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optional[dict] = None) -> dict:
+def hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optional[dict] = None,
+             base: Optional[dict] = None) -> dict:
     """查 GET /v1/hid：stopped 变了抛 hid_lease_expired（why lease）或 hid_stopped；过了 deadline 抛 timeout。
-    hid_play、hid_wait 与软件层的执行器共用。"""
+    base 是开始前查到的 GET /v1/hid：新固件有 executed / dropped 计数时，报错的 data 与 message 带上这批执行与丢弃了
+    多少项（hid_counts）；旧固件没有就不写。hid_play、hid_wait 与软件层的执行器共用。"""
     st = c.hid()
     extra = {"hid": st, **(data or {})}
     if st.get("stopped") != stopped0:
         why = (st.get("stopped") or {}).get("why", "?")
+        n = hid_counts(base, st)
+        extra.update(n)
+        cnt = counts_text(n)
         if why == "lease":
-            raise StickError("hid_lease_expired", f"HID 解锁租约到期，设备已清队列、松开全部并上锁{what}", data=extra)
+            raise StickError("hid_lease_expired", f"HID 解锁租约到期，设备已清队列、松开全部并上锁{what}{cnt}", data=extra)
         if why == "idle":   # 按着键太久没有新动作，设备按租约到期处理（12-02 固件）
-            raise StickError("hid_lease_expired", f"按着键太久没有新动作，设备按租约到期处理：已清队列、松开全部并上锁{what}",
-                             data=extra)
-        raise StickError("hid_stopped", f"HID 被急停（{why}）{what}", data=extra)
+            raise StickError("hid_lease_expired", f"按着键太久没有新动作，设备按租约到期处理：已清队列、松开全部并上锁"
+                                                  f"{what}{cnt}", data=extra)
+        raise StickError("hid_stopped", f"HID 被急停（{why}）{what}{cnt}", data=extra)
     if time.monotonic() > deadline:
         raise StickError("timeout", f"等 HID 执行超时{what}", data=extra)
     return st
@@ -750,10 +840,11 @@ def hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optiona
 
 def hid_wait(c: Client, seq: int, end: float, stopped0=None, deadline: Optional[float] = None,
              on_poll: Optional[Callable[[dict], None]] = None, poll_every: Optional[float] = None,
-             what: str = "", data: Optional[dict] = None) -> dict:
+             what: str = "", data: Optional[dict] = None, base: Optional[dict] = None) -> dict:
     """等批次 seq 执行完：睡到规划结束时刻 end（time.monotonic() 刻度）再查 GET /v1/hid，done_seq ≥ seq 即完成，
     返回最后查到的状态；没完成每 DONE_POLL_S 再查。stopped0 是发之前查到的 stopped：变了就抛
     hid_lease_expired（why 为 lease）或 hid_stopped；过了 deadline（默认 end + 10 秒）抛 timeout。
+    注意 done_seq 是「执行完或已丢弃」：被清队列时它照样前进，所以先看 stopped（这里会抛错）。base 见 hid_poll。
     poll_every 给了就在睡的期间也每隔这么久查一次；每次查完调 on_poll(st)（续期用）。"""
     if deadline is None:
         deadline = end + WAIT_GRACE_S
@@ -761,7 +852,7 @@ def hid_wait(c: Client, seq: int, end: float, stopped0=None, deadline: Optional[
         left = end - time.monotonic()
         if left > 0.03:
             time.sleep(min(left - 0.02, poll_every) if poll_every else left - 0.02)
-        st = hid_poll(c, stopped0, deadline, what, data)
+        st = hid_poll(c, stopped0, deadline, what, data, base=base)
         if on_poll:
             on_poll(st)
         if seq is not None and int(st.get("done_seq") or 0) >= seq:
@@ -806,14 +897,46 @@ def batch_len(recs: list, k: int, n: int) -> int:
     return n
 
 
+def _quiet_lock(c: Client) -> Optional[dict]:
+    try:
+        return hid_lock(c)
+    except StickError:
+        return None
+
+
 def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] = None,
-             poll: float = 0.2, tag: Optional[str] = None, renew: bool = True, extended: bool = False) -> dict:
+             poll: float = 0.2, tag: Optional[str] = None, renew: bool = True, extended: bool = False,
+             lock_after: bool = False) -> dict:
     """下发时间线：按设备 queue_max 与队列剩余空间分批，批间轮询 GET /v1/hid 续传；
-    wait 时睡到规划结束再查到 done_seq ≥ 最后一批的 seq（hid_wait）。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired。
+    wait 时睡到规划结束再查到 done_seq ≥ 最后一批的 seq（hid_wait）。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired
+    （新固件时 data 带这批的 executed / dropped）。
     不替用户解锁；开始时已解锁（且 renew）就在下发与等待期间自己续期：剩余不到 15 秒或不到剩余规划时长时
-    续到 max(30, 剩余规划 + 15) 秒（≤ 600），返回 renewals 次数。wait=False 入队就返回，之后不再续。
+    续到 max(30, 剩余规划 + 15) 秒（≤ 600），返回 renewals 次数；播完不改回原来的租约（仍是解锁状态）。
+    renew=False 不续：租约到期设备清掉没执行的部分并上锁。wait=False 入队就返回，之后不再续。
+    lock_after=True（要和 wait 一起用）播完上锁（hid_lock，不急停），出错也上锁；结果带 locked。
     键默认只认标准 87 键（hidtl.keys87_error，有别的键报 bad_action、什么也不发）；extended=True 放开 F13–F24、NUMLOCK
     （自检与演练用）。"""
+    if lock_after and not wait:
+        raise StickError("bad_args", "lock_after 要和 wait 一起用（不等执行完就上锁会清掉还没执行的部分）")
+    sent: dict = {}
+    try:
+        r = _hid_play(c, recs_or_bytes, wait, chunk, poll, tag, renew, extended, sent)
+    except StickError:
+        if lock_after and sent:   # 已经发出去了才收尾；没发（校验不过、没解锁）不动设备
+            _quiet_lock(c)
+        raise
+    if lock_after:
+        lk = _quiet_lock(c)
+        r["locked"] = lk is not None
+        if lk and lk.get("fallback"):
+            r["lock_fallback"] = lk["fallback"]
+            if "app_paused" in lk:
+                r["app_paused"] = bool(lk["app_paused"])
+    return r
+
+
+def _hid_play(c: Client, recs_or_bytes, wait: bool, chunk: Optional[int], poll: float, tag: Optional[str],
+              renew: bool, extended: bool, sent: dict) -> dict:
     from . import hidtl
 
     if isinstance(recs_or_bytes, (bytes, bytearray)):
@@ -859,7 +982,7 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
         n = min(want, qmax - queue)
         if n < min(want, MIN_BATCH):
             time.sleep(poll)
-            st = hid_poll(c, stopped0, deadline, f"，已下发 {i}/{total} 条记录", {"sent_records": i})
+            st = hid_poll(c, stopped0, deadline, f"，已下发 {i}/{total} 条记录", {"sent_records": i}, base=st0)
             lease.feed(st, left_s())
             queue = int(st.get("queue") or 0)
             continue
@@ -878,36 +1001,39 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
                 continue
             raise
         seq = r.get("seq")
+        sent["any"] = True
         batches += 1
         i += n
         queue += n
     done = False
+    counts: dict = {}
     if wait:
         # 设备从第一批入队起执行：睡到规划的结束时刻再查，不在执行期间反复占设备的 HTTP 任务（要续期时才中途查）
         end = t_first + planned / 1000
-        hid_wait(c, seq, end, stopped0, deadline, on_poll=lambda s: lease.feed(s, end - time.monotonic()),
-                 poll_every=LEASE_POLL_S if lease.on else None,
-                 what=f"，已下发 {total}/{total} 条记录", data={"sent_records": total})
+        st_end = hid_wait(c, seq, end, stopped0, deadline, on_poll=lambda s: lease.feed(s, end - time.monotonic()),
+                          poll_every=LEASE_POLL_S if lease.on else None,
+                          what=f"，已下发 {total}/{total} 条记录", data={"sent_records": total}, base=st0)
         done = True
+        counts = hid_counts(st0, st_end)
     return {"ok": True, "records": total, "batches": batches, "planned_ms": planned,
             "elapsed_ms": int((time.monotonic() - t0) * 1000), "seq": seq, "done": done,
-            "renewals": lease.renewals}
+            "renewals": lease.renewals, "renew": bool(renew), **counts}
 
 
 def hid_play_file(c: Client, path: str, wait: bool = True, tag: Optional[str] = None,
-                  extended: bool = False) -> dict:
-    """读本地二进制时间线文件再 hid_play。"""
+                  extended: bool = False, renew: bool = True, lock_after: bool = False) -> dict:
+    """读本地二进制时间线文件再 hid_play（相对路径先按当前目录，找不到再按仓库根）。"""
     try:
         data = _local_path(path).read_bytes()
     except OSError as e:
         raise StickError("bad_args", f"读不了时间线文件 {path}：{e}") from e
-    r = hid_play(c, data, wait=wait, tag=tag, extended=extended)
+    r = hid_play(c, data, wait=wait, tag=tag, extended=extended, renew=renew, lock_after=lock_after)
     r["file"] = str(path)
     return r
 
 
 def hid_play_json(c: Client, records=None, actions=None, wait: bool = True, tag: Optional[str] = None,
-                  extended: bool = False) -> dict:
+                  extended: bool = False, renew: bool = True, lock_after: bool = False) -> dict:
     """不经文件下发时间线（MCP 用）：records 是记录对象列表 [{"dt","op","a","b","c"}]（op 写名字如 key_down，
     同 hidtl.Rec.to_dict），或 actions 是 JSON 动作列表（同 hid_send，经 hidtl.from_actions 按 8 ms 帧排好）。二选一。"""
     from . import hidtl
@@ -923,7 +1049,7 @@ def hid_play_json(c: Client, records=None, actions=None, wait: bool = True, tag:
             recs = hidtl.from_actions(parse_actions(actions), keyset="full" if extended else "87")
     except ValueError as e:
         raise StickError("bad_action", str(e)) from e
-    return hid_play(c, recs, wait=wait, tag=tag, extended=extended)
+    return hid_play(c, recs, wait=wait, tag=tag, extended=extended, renew=renew, lock_after=lock_after)
 
 
 # ==== 应用（第 9 节） ====
@@ -981,6 +1107,31 @@ def _collect(c: Client, marks: tuple[Optional[int], Optional[int]], app_id: str,
 
 
 SNAP_MIN_S = 1.5   # 启动应用后最早什么时候截图
+SNAP_MON_WAIT_S = 3.0   # 上一个应用的监视页还在收起时，最多再等这么久
+SNAP_ANIM_S = 0.4       # 监视页收起后再等这么久（切换动画）
+
+
+def _wait_monitor_gone(c: Client) -> None:
+    """截屏前：上一个应用（如宏播放器）的监视页还在收起（visible 而没人设状态）就等它收完，最多 SNAP_MON_WAIT_S 秒；
+    新应用自己设了状态（owner 不空）不等。网络来源解锁时监视页一直显示「实时控制」，不等。"""
+    try:
+        if c.hid().get("armed"):
+            return
+    except StickError:
+        return
+    end = time.monotonic() + SNAP_MON_WAIT_S
+    waited = False
+    while time.monotonic() < end:
+        try:
+            m = c.monitor()
+        except StickError:
+            return
+        if not m.get("visible") or m.get("owner"):
+            break
+        waited = True
+        time.sleep(0.2)
+    if waited:
+        time.sleep(SNAP_ANIM_S)
 
 
 def _run_app(c: Client, app_id: str, settle: float, snap_path=None) -> dict:
@@ -1008,6 +1159,7 @@ def _run_app(c: Client, app_id: str, settle: float, snap_path=None) -> dict:
         rest = SNAP_MIN_S - (time.monotonic() - t_start)
         if rest > 0:
             time.sleep(rest)
+        _wait_monitor_gone(c)
         res["snap"] = snap(c, None if snap_path is True else str(snap_path))["path"]
     return res
 
@@ -1084,6 +1236,7 @@ def read_manifest(d: Path, allow_tmp: bool = False) -> dict:
 def push(c: Client, app_dir: str, start: bool = True, settle: float = 1.0, snap_path=None,
          allow_tmp: bool = False) -> dict:
     """本地应用目录 → /apps/<id>/：校验清单 → 逐个上传 → 删掉本地已没有的 → 启动 → 带回结果。"""
+    _check_settle("settle", settle)
     d = _local_path(app_dir)
     if not d.is_dir():
         raise StickError("not_found", f"没有这个目录：{app_dir}")
@@ -1121,9 +1274,26 @@ def push(c: Client, app_dir: str, start: bool = True, settle: float = 1.0, snap_
     return res
 
 
+def _no_app(e: StickError, app_id: str) -> StickError:
+    """设备的 no_app（message 只有编号）→ 完整的一句话。"""
+    return StickError("no_app", f"设备上没有应用 {app_id}：看已装的应用用 stick apps（MCP stick_apps），"
+                                f"装新应用用 stick push <目录>（MCP stick_push）", e.status, e.data)
+
+
+def _check_settle(name: str, v, hi: float = 60.0) -> None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= hi:
+        raise StickError("bad_args", f"{name} 要是 0–{hi:g} 秒，现在是 {v!r}")
+
+
 def start(c: Client, app_id: str, settle: float = 1.0, snap_path=None) -> dict:
     check_app_id(app_id, allow_tmp=True)
-    return _run_app(c, app_id, settle, snap_path)
+    _check_settle("settle", settle)
+    try:
+        return _run_app(c, app_id, settle, snap_path)
+    except StickError as e:
+        if e.code == "no_app":
+            raise _no_app(e, app_id) from e
+        raise
 
 
 def stop(c: Client) -> dict:
@@ -1133,14 +1303,24 @@ def stop(c: Client) -> dict:
 def auto(c: Client, app_id: Optional[str]) -> dict:
     if app_id is not None:
         check_app_id(app_id)
-    r = _ok(c.app_auto(app_id))
+    try:
+        r = _ok(c.app_auto(app_id))
+    except StickError as e:
+        if e.code == "no_app":
+            raise _no_app(e, app_id) from e
+        raise
     r["auto"] = app_id
     return r
 
 
 def rm_app(c: Client, app_id: str) -> dict:
     check_app_id(app_id, allow_tmp=True)
-    r = _ok(c.app_delete(app_id))
+    try:
+        r = _ok(c.app_delete(app_id))
+    except StickError as e:
+        if e.code == "no_app":
+            raise _no_app(e, app_id) from e
+        raise
     r["id"] = app_id
     return r
 
@@ -1151,7 +1331,27 @@ def msg(c: Client, data) -> dict:
             data = json.loads(data)
         except ValueError as e:
             raise StickError("bad_args", f"消息不是合法 JSON：{e}") from e
-    return _ok(c.app_msg(data))
+    try:
+        return _ok(c.app_msg(data))
+    except StickError as e:
+        if e.code not in ("app_error", "no_handler"):
+            raise
+        app_id = None
+        try:
+            app_id = c.apps().get("running")
+        except StickError:
+            pass
+        who = f"应用 {app_id}" if app_id else "当前应用"
+        sid = app_id or "<应用>"
+        if e.code == "app_error":
+            raise StickError("app_error", f"{who}出错停着（error 态），消息没送到"
+                             + (f"：{e.message}" if e.message else "")
+                             + f"。先看原因：stick apps（MCP stick_apps）的 error 与日志里的回溯；改好后重启应用："
+                               f"stick start {sid}（MCP stick_start id={sid}）", e.status,
+                             dict(e.data, app=app_id)) from e
+        raise StickError("no_handler", f"{who}没注册 app.on_message，收不了消息：在 main.lua 里写 "
+                                       "app.on_message(function(data) … end)（docs/lua.md），再推上去（stick push / stick_push）",
+                         e.status, dict(e.data, app=app_id)) from e
 
 
 def events(c: Client, since: Optional[int] = None, max_n: Optional[int] = None) -> dict:
@@ -1190,6 +1390,7 @@ def try_(c: Client, code: Optional[str] = None, file: Optional[str] = None, seco
     """把一段代码（或一个 .lua 文件）作为 _try 应用推上去跑 seconds 秒，带回事件、日志、截屏。跑完不停。"""
     if (code is None) == (file is None):
         raise StickError("bad_args", "代码和文件给一个")
+    _check_settle("seconds", seconds)
     if file is not None:
         p = _local_path(file)
         if not p.is_file():
@@ -1211,9 +1412,20 @@ def try_(c: Client, code: Optional[str] = None, file: Optional[str] = None, seco
     return res
 
 
+EVAL_TIMEOUT_MAX = 10000
+
+
 def eval_(c: Client, code: str, timeout_ms: int = 2000) -> dict:
-    """在当前应用的 Lua 状态里跑（没有应用就用临时状态）；结果原样回。"""
-    return c.eval(code, timeout_ms)
+    """在当前应用的 Lua 状态里跑（没有应用就用临时状态）；结果原样回。跑超时（error=timeout）把 message 写成一句话，
+    设备原话放 detail。"""
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or not 1 <= timeout_ms <= EVAL_TIMEOUT_MAX:
+        raise StickError("bad_args", f"timeout_ms 要是 1–{EVAL_TIMEOUT_MAX} 的整数，现在是 {timeout_ms!r}")
+    r = c.eval(code, timeout_ms)
+    if isinstance(r, dict) and r.get("ok") is False and r.get("error") == "timeout":
+        r["detail"] = r.get("message")
+        r["message"] = (f"代码跑了 {timeout_ms} 毫秒还没跑完，设备已中止它（多半是死循环或等得太久）：检查代码，"
+                        f"或加大 timeout_ms（上限 {EVAL_TIMEOUT_MAX}）")
+    return r
 
 
 def ui_tree(c: Client, layer: str = "app") -> dict:
@@ -1223,7 +1435,8 @@ def ui_tree(c: Client, layer: str = "app") -> dict:
 
 
 MON_FIELDS = {"name": 48, "mode": 12, "source": 24, "title": 48, "line1": 48, "line2": 48}
-MON_STATES = ("ready", "running", "stopped", "error")
+MON_STATES = ("ready", "running", "done", "stopped", "error")   # done：12-03 起的固件（中性色「完成」）
+MON_TTL_MAX = 3600
 
 
 def monitor_check(status: dict) -> dict:
@@ -1289,13 +1502,33 @@ def monitor_get(c: Client) -> dict:
     return _ok(c.monitor())
 
 
-def monitor_set(c: Client, status: dict, ttl_s: int = 60) -> dict:
-    """设监视页显示的状态（整体替换），ttl_s 秒后自动清（1–3600）。state 省略为 running。"""
+def monitor_set(c: Client, status: dict, ttl_s: int = 60, echo: bool = True) -> dict:
+    """设监视页显示的状态（整体替换），ttl_s 秒后自动清（1–3600，没有「不过期」；长任务给大的 ttl_s，或每次更新时
+    重设）。state 省略为 running。旧固件不认 state=done 时改用 ready（progress 没给就 100），结果带 note。
+    echo 时再查一次 GET /v1/monitor，回显生效的内容（visible、owner、status、ttl_s）。"""
     body = monitor_check(status)
-    if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or not 1 <= ttl_s <= 3600:
-        raise StickError("bad_args", "ttl_s 要在 1–3600")
+    if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or not 1 <= ttl_s <= MON_TTL_MAX:
+        raise StickError("bad_args", f"ttl_s 要在 1–{MON_TTL_MAX}（秒；没有「不过期」，长任务给大的值或每次更新时重设）")
     body["ttl_s"] = ttl_s
-    return _ok(c.monitor_set(body))
+    note = None
+    try:
+        r = _ok(c.monitor_set(body))
+    except StickError as e:
+        if not (body.get("state") == "done" and e.code == "bad_args" and "state" in (e.message or "")):
+            raise
+        body["state"] = "ready"
+        body.setdefault("progress", 100)
+        r = _ok(c.monitor_set(body))
+        note = "这版固件还不认 state=done：改用 ready 显示（progress 100）"
+    if echo:
+        try:
+            m = c.monitor()
+            r.update({k: m.get(k) for k in ("visible", "owner", "status", "ttl_s")})
+        except StickError:
+            pass
+    if note:
+        r["note"] = note
+    return r
 
 
 def monitor_clear(c: Client) -> dict:
@@ -1358,13 +1591,25 @@ def ui_preview_status(c: Client) -> dict:
     return _ok(c.ui_preview_status())
 
 
+def _nf(f, where: str, path: str):
+    """调 f()；设备回 not_found（message 只有路径）时换成完整的一句话。where：存储区 / TF 卡。"""
+    try:
+        return f()
+    except StickError as e:
+        if e.code == "not_found":
+            raise StickError("not_found", f"{where}上没有 {path}：先列上级目录看看"
+                                          f"（{'stick sd ls / stick_sd_ls' if where == 'TF 卡' else 'stick fs ls / stick_fs_ls'}）",
+                             e.status, e.data) from e
+        raise
+
+
 def fs_ls(c: Client, path: str = "/") -> dict:
-    return _ok(c.fs_list(check_path(path)))
+    return _ok(_nf(lambda: c.fs_list(check_path(path)), "设备存储区", path))
 
 
 def fs_get(c: Client, path: str, out: Optional[str] = None) -> dict:
     """取文件。给 out 就存下来；不给时 64 KB 以内的 UTF-8 文本直接放进 text，否则存 out/fs/。"""
-    data = c.fs_get(check_path(path))
+    data = _nf(lambda: c.fs_get(check_path(path)), "设备存储区", path)
     res = {"ok": True, "path": path, "size": len(data)}
     if out is None and len(data) <= 64 * 1024:
         try:
@@ -1392,7 +1637,7 @@ def fs_put(c: Client, local: str, path: str) -> dict:
 
 
 def fs_rm(c: Client, path: str, recursive: bool = False) -> dict:
-    r = _ok(c.fs_delete(check_path(path), recursive))
+    r = _ok(_nf(lambda: c.fs_delete(check_path(path), recursive), "设备存储区", path))
     r["path"] = path
     return r
 
@@ -1481,7 +1726,7 @@ class _Meter:
 
 
 def sd_ls(c: Client, path: str = "/") -> dict:
-    return _ok(c.sd_list(check_sd_path(path)))
+    return _ok(_nf(lambda: c.sd_list(check_sd_path(path)), "TF 卡", path))
 
 
 def sd_get(c: Client, path: str, out: Optional[str] = None, progress: Progress = None) -> dict:
@@ -1499,7 +1744,7 @@ def sd_get(c: Client, path: str, out: Optional[str] = None, progress: Progress =
     have = part.stat().st_size if part.is_file() else 0
     t0 = time.monotonic()
     try:
-        data, total = c.sd_get_chunk(path, have, SD_CHUNK)
+        data, total = _nf(lambda: c.sd_get_chunk(path, have, SD_CHUNK), "TF 卡", path)
     except StickError as e:
         if not have or (e.code != "bad_offset" and e.status != 416):
             raise
@@ -1607,11 +1852,53 @@ def sd_put(c: Client, local: str, path: str, progress: Progress = None, outside:
     return {"ok": True, "path": path, "size": size, **_rate(meter.moved, meter.elapsed())}
 
 
+def sd_put_timeline(c: Client, path: str, records=None, actions=None, extended: bool = False,
+                    outside: bool = False, progress: Progress = None) -> dict:
+    """在主机把动作列表（同 hid_send 的 actions，经 hidtl.from_actions 按 8 ms 帧排好）或记录数组（同 hidtl.Rec.to_dict）
+    编成卡上时间线（6 字节一条，没有文件头），存一份到 out/tl/，再传到卡上 path。二选一。
+    设备播卡上的时间线不分 87 键（F13–F24 照放）；这里编码时默认仍只认标准 87 键，要 F13–F24、NUMLOCK 传 extended。
+    返回 records、duration_ms（规划时长）、local（本机那份）与 sd_put 的结果。"""
+    from . import hidtl
+
+    if (records is None) == (actions is None):
+        raise StickError("bad_args", "records 与 actions 给一个")
+    try:
+        if records is not None:
+            if not isinstance(records, list) or not records:
+                raise ValueError("records 要是非空数组")
+            recs = [hidtl.rec_from_dict(d, i) for i, d in enumerate(records)]
+        else:
+            recs = hidtl.from_actions(parse_actions(actions), keyset="full" if extended else "87")
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from e
+    if not extended:
+        why = hidtl.keys87_error(recs)
+        if why:
+            raise StickError("bad_action", why)
+    try:
+        data = hidtl.encode(recs)
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from e
+    _, bad = hidtl.check_play_file(data)
+    if bad:
+        raise StickError("bad_action", bad)
+    check_sd_path(path)
+    if path.endswith("/"):
+        raise StickError("bad_path", f"要给完整的目标文件路径，如 /stick/macros/a.tl：{path}")
+    check_sd_own(path, outside)
+    local = out_dir() / "tl" / path.rstrip("/").rsplit("/", 1)[-1]
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_bytes(data)
+    r = sd_put(c, str(local), path, progress=progress, outside=outside)
+    r.update(records=len(recs), duration_ms=hidtl.play_duration_ms(recs), local=rel(local))
+    return r
+
+
 def sd_rm(c: Client, path: str, recursive: bool = False, outside: bool = False) -> dict:
     if check_sd_path(path).rstrip("/") == "":
         raise StickError("bad_path", "不能删卡的根目录")
     check_sd_own(path.rstrip("/"), outside)
-    r = _ok(c.sd_delete(path, recursive, outside))
+    r = _ok(_nf(lambda: c.sd_delete(path, recursive, outside), "TF 卡", path))
     r["path"] = path
     return r
 
@@ -1734,16 +2021,128 @@ LOG_INLINE_MAX = 512 * 1024   # 不给 tail 时这么大以内全部放进 lines
 LOG_KEEP_LINES = 200          # 存盘后 lines 只放最后这么多行
 
 
-def log_boots(c: Client) -> dict:
-    """各次开机的黑匣子日志：编号 n、构建 build、开机原因 reason、大小 size、结束方式 ended
-    （下一个文件的开机原因；当前这次 running；最后一个且不是当前的 null；编号断开时 null，并带 unlogged_after
-    = 中间没留日志的开机次数），按 n 升序；current 是当前这次的编号，
-    blackbox 是 info 的同名段。没卡、没目录、恢复固件时 boots 为空并带 note。"""
+BOOTS_LIMIT = 20              # log_boots 默认只回最近这么多次（0 / None = 全部）
+CALIB_SCAN = 32 * 1024        # 找校时行最多读文件开头这么多字节
+# 校时行：新固件 「# 校时 2026-12-03T07:12:05+11:00 Australia/Sydney = 开机后 12345 ms」（带偏移与时区名）；
+# 旧固件 「# 校时 2026-12-02 17:17:05 = 开机后 12345 ms」（当时时区的本地时间，没写是哪个时区）。
+# 分组：1 日期、2 时刻、3 偏移（旧格式没有）、4 时区名（可能没有）、5 毫秒；开机时刻 = 校时时刻 − 毫秒
+CALIB = re.compile(r"^# 校时 (\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:([+-]\d{2}:\d{2})(?: (\S+))?)? = 开机后 (\d+) ms\r?$",
+                   re.M)
+CALIB_OLD_NOTE = "旧固件的校时行没写时区：started_from=calib_old 的开机时刻按设备现在的时区推算，那次开机时时区不同就会差几个小时"
+MTIME_NOTE = ("started_from=mtime 的是卡上文件的修改时间（日志没找到校时行时的退路）：FAT 按本地时间存、精度 2 秒，"
+              "改过时区会偏，而且多半是最后一次写入的时刻，不一定是开机时刻")
+# 文件名里的开机原因：基础原因 + 可选的发起方（新固件，如 sw_ota、panic_crash_test、int_wdt_crash_test）
+REASON = re.compile(r"^(poweron|sw|panic|int_wdt|task_wdt|wdt|brownout|deepsleep|other)(?:_([a-z_]+))?$")
+
+
+def split_reason(s: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """「sw_ota」→ ("sw", "ota")；「poweron」→ ("poweron", None)；认不出的原样当基础原因。"""
+    if not s:
+        return s, None
+    m = REASON.match(s)
+    return (m.group(1), m.group(2)) if m else (s, None)
+
+
+def _fmt_offset(td) -> str:
+    s = int(td.total_seconds()) if td is not None else 0
+    sign = "+" if s >= 0 else "-"
+    s = abs(s)
+    return f"{sign}{s // 3600:02d}:{s % 3600 // 60:02d}"
+
+
+def device_tz(c: Client) -> tuple:
+    """设备现在的时区 → (tzinfo, {"zone","offset"}, 设备时间 epoch 或 None)。有 IANA 名用 zoneinfo；没有就按
+    /v1/time 的本地时间与 epoch 之差当固定偏移；都拿不到用 UTC。"""
+    import zoneinfo
+    from datetime import datetime, timedelta, timezone
+
+    try:
+        t = c.time()
+    except StickError:
+        t = {}
+    zone = t.get("zone") or ""
+    epoch = t.get("epoch") if isinstance(t.get("epoch"), (int, float)) and not isinstance(t.get("epoch"), bool) else None
+    tz = None
+    if zone:
+        try:
+            tz = zoneinfo.ZoneInfo(zone)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+            tz = None
+    if tz is None and epoch is not None and isinstance(t.get("local"), str):
+        try:
+            loc = datetime.fromisoformat(t["local"]).replace(tzinfo=timezone.utc).timestamp()
+            tz = timezone(timedelta(minutes=round((loc - epoch) / 60)))
+        except ValueError:
+            tz = None
+    if tz is None:
+        tz = timezone.utc
+    now = datetime.fromtimestamp(epoch if epoch is not None else time.time(), tz)
+    return tz, {"zone": zone or None, "offset": _fmt_offset(now.utcoffset())}, epoch
+
+
+def _iso(epoch: float, tz) -> str:
+    from datetime import datetime
+
+    return datetime.fromtimestamp(epoch, tz).isoformat(timespec="seconds")
+
+
+def parse_calib(text: str, tz=None) -> Optional[tuple[float, str]]:
+    """日志里的第一条校时行 → (开机时刻 epoch, 来源 calib / calib_old)。带偏移的（新固件）是准的；旧格式没有偏移，
+    按 tz（设备现在的时区）解释本地时间（calib_old，不确定）。没有校时行返回 None。"""
+    from datetime import datetime, timezone
+
+    for m in CALIB.finditer(text):
+        try:
+            dt = datetime.fromisoformat(f"{m.group(1)} {m.group(2)}")
+        except ValueError:
+            continue
+        ms = int(m.group(5)) / 1000
+        if m.group(3):
+            sign = 1 if m.group(3)[0] == "+" else -1
+            hh, mm = m.group(3)[1:].split(":")
+            from datetime import timedelta
+            off = timezone(sign * timedelta(hours=int(hh), minutes=int(mm)))
+            return dt.replace(tzinfo=off).timestamp() - ms, "calib"
+        dt = dt.replace(tzinfo=tz or timezone.utc)   # zoneinfo 按那一刻的规则（夏令时）算偏移
+        return dt.timestamp() - ms, "calib_old"
+    return None
+
+
+def _mtime(b: dict) -> Optional[float]:
+    mt = b.get("mtime")
+    return float(mt) if isinstance(mt, (int, float)) and not isinstance(mt, bool) and mt > 0 else None
+
+
+def _boot_started(c: Client, b: dict, tz, cur_epoch: Optional[float], uptime_ms: Optional[int],
+                  is_current: bool, head_text: Optional[str] = None) -> tuple[Optional[float], Optional[str]]:
+    """一次开机的开机时刻（epoch）与来源，按可靠程度：当前这次用设备时间减运行时长（uptime）> 文件开头带偏移的校时行
+    （calib，读前 CALIB_SCAN 字节；head_text 是已经读到的开头）> 卡上文件的修改时间（mtime：FAT 存本地时间、
+    精度 2 秒、改时区会偏，且多半是最后写入时刻）> 旧固件不带时区的校时行（calib_old）；都没有 (None, None)。"""
+    if is_current and cur_epoch is not None and isinstance(uptime_ms, int):
+        return cur_epoch - uptime_ms / 1000, "uptime"
+    hit = None
+    if head_text is None:
+        try:
+            data, _ = c.sd_get_chunk(b["path"], 0, CALIB_SCAN)
+            head_text = data.decode("utf-8", "replace")
+        except StickError:
+            head_text = ""
+    hit = parse_calib(head_text, tz)
+    if hit and hit[1] == "calib":
+        return hit
+    mt = _mtime(b)
+    if mt is not None:
+        return mt, "mtime"
+    return hit if hit else (None, None)
+
+
+def _list_boots(c: Client) -> dict:
+    """黑匣子目录 → {"ok","boots"(全部，按 n 升序),"current","blackbox", 可能有 "note"}，另带 _info（内部用）。"""
     info = c.info()
     bb = info.get("blackbox") if isinstance(info.get("blackbox"), dict) else None
-    res = {"ok": True, "boots": [], "current": None, "blackbox": bb}
+    res = {"ok": True, "boots": [], "current": None, "blackbox": bb, "_info": info}
     if info.get("mode") == "rescue":
-        res["note"] = "恢复固件没有 TF 卡接口：stick boot kernel 后再看"
+        res["note"] = "恢复固件没有 TF 卡接口：先切回内核（stick boot kernel / stick_boot target=kernel）再看"
         return res
     try:
         ls = c.sd_list(LOG_DIR)
@@ -1762,17 +2161,24 @@ def log_boots(c: Client) -> dict:
         m = LOG_NAME.match(e.get("name", ""))
         if e.get("dir") or not m:
             continue
-        boots.append({"n": int(m.group(1)), "name": e["name"], "path": f"{LOG_DIR}/{e['name']}",
-                      "build": m.group(2), "reason": m.group(3), "size": e.get("size")})
+        base, cause = split_reason(m.group(3))
+        b = {"n": int(m.group(1)), "name": e["name"], "path": f"{LOG_DIR}/{e['name']}",
+             "build": m.group(2), "reason": base, "cause": cause, "size": e.get("size")}
+        if "mtime" in e:
+            b["mtime"] = e.get("mtime")
+        boots.append(b)
     boots.sort(key=lambda b: b["n"])
     for i, b in enumerate(boots):
+        b["ended_cause"] = None
         if b["name"] == cur_name:
             b["ended"] = "running"
             res["current"] = b["n"]
         elif i + 1 < len(boots):
             gap = boots[i + 1]["n"] - b["n"] - 1   # 编号 = 开机计数；断开 = 中间几次开机没留日志（全程没卡）
-            b["ended"] = boots[i + 1]["reason"] if gap == 0 else None
-            if gap > 0:
+            if gap == 0:     # 下一个文件的开机原因，同样拆成基础原因与发起方（新固件 sw_ota → sw + ota）
+                b["ended"], b["ended_cause"] = boots[i + 1]["reason"], boots[i + 1]["cause"]
+            else:
+                b["ended"] = None
                 b["unlogged_after"] = gap
         else:
             b["ended"] = None
@@ -1782,11 +2188,63 @@ def log_boots(c: Client) -> dict:
     return res
 
 
+def _add_started(c: Client, lst: dict, boots: list) -> dict:
+    """给 boots 里每条加 started_at（设备现在时区的 ISO 时间，带偏移；推不出为 null）与 started_from；
+    返回 {"zone","offset"}。"""
+    tz, tzinfo, epoch = device_tz(c)
+    info = lst.get("_info") or {}
+    up = info.get("uptime_ms") if isinstance(info.get("uptime_ms"), int) else None
+    srcs = set()
+    for b in boots:
+        t, src = _boot_started(c, b, tz, epoch, up, b["n"] == lst.get("current"))
+        _put_times(b, t, src, tz)
+        srcs.add(src)
+    return _tz_notes(tzinfo, srcs)
+
+
+def _put_times(b: dict, t: Optional[float], src: Optional[str], tz) -> None:
+    b["started_at"] = _iso(t, tz) if t is not None else None
+    b["started_from"] = src
+    mt = _mtime(b)
+    b["modified_at"] = _iso(mt, tz) if mt is not None else None   # 文件最后修改时刻（新固件，FAT 精度 2 秒）
+    b.pop("mtime", None)
+
+
+def _tz_notes(tzinfo: dict, srcs: set) -> dict:
+    notes = [n for s, n in (("calib_old", CALIB_OLD_NOTE), ("mtime", MTIME_NOTE)) if s in srcs]
+    return dict(tzinfo, note="；".join(notes)) if notes else tzinfo
+
+
+def log_boots(c: Client, limit: Optional[int] = BOOTS_LIMIT, started: bool = True) -> dict:
+    """各次开机的黑匣子日志：编号 n、构建 build、开机原因 reason（基础原因 poweron / sw / panic / *wdt / brownout …）
+    与 cause（发起方，新固件文件名带的，如 sw_ota 的 ota；没有为 null）、大小 size、结束方式 ended 与 ended_cause
+    （下一个文件的开机原因，同样拆开；当前这次 running；最后一个且不是当前的 null；编号断开时 null，并带
+    unlogged_after = 中间没留日志的开机次数），按 n 升序；current 是当前这次的编号，blackbox 是 info 的同名段；
+    name、path 是卡上文件。没卡、没目录、恢复固件时 boots 为空并带 note。
+    limit：只回最近几次（默认 20；0 或 None = 全部），total 是总数。started 时每条加 started_at（开机时刻，换算到设备
+    现在的时区、带偏移，tz 段说明时区）、started_from（uptime / calib / mtime / calib_old；推不出为 null）与
+    modified_at（文件修改时刻，新固件）。"""
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+        raise StickError("bad_args", "limit 要是非负整数（0 = 全部）")
+    lst = _list_boots(c)
+    allb = lst["boots"]
+    res = {k: v for k, v in lst.items() if not k.startswith("_")}
+    res["total"] = len(allb)
+    shown = allb[-limit:] if limit else allb
+    if limit and len(allb) > limit:
+        more = f"共 {len(allb)} 次开机，只列了最近 {limit} 次（要更多给 limit，0 = 全部）"
+        res["note"] = f"{res['note']}；{more}" if res.get("note") else more
+    if started and shown:
+        res["tz"] = _add_started(c, lst, shown)
+    res["boots"] = shown
+    return res
+
+
 def _resolve_boot(lst: dict, boot: int) -> dict:
     boots = lst["boots"]
     if not boots:
         raise StickError("no_boot", "没有开机日志" + (f"：{lst['note']}" if lst.get("note") else ""))
-    span = f"现有 {boots[0]['n']:06d}–{boots[-1]['n']:06d}（stick logs --boots 看列表）"
+    span = (f"现有 {boots[0]['n']:06d}–{boots[-1]['n']:06d}（列表：stick logs --boots / stick_logs boots=true）")
     if boot > 0:
         for b in boots:
             if b["n"] == boot:
@@ -1799,9 +2257,11 @@ def _resolve_boot(lst: dict, boot: int) -> dict:
     return boots[i]
 
 
-def _log_read(c: Client, path: str, hint: Optional[int], tail: Optional[int] = None) -> tuple[bytes, int, bool]:
+def _log_read(c: Client, path: str, hint: Optional[int], tail: Optional[int] = None,
+              head: Optional[int] = None) -> tuple[bytes, int, bool]:
     """按 SD_CHUNK 分块读日志 → (数据, 读到的大小, 是否从头读)。当前这次的文件还在长：只读到第一块回复时的
-    大小（快照），之后长出来的不算，也不当作出错。给 tail 时从列表里的大小 hint 往前读，够 tail 行就停。"""
+    大小（快照），之后长出来的不算，也不当作出错。给 tail 时从列表里的大小 hint 往前读，够 tail 行就停；
+    给 head 时从头读，够 head 行就停（返回的大小是读到的字节数）。"""
     if tail is not None:
         start = max(0, (hint or 0) - SD_CHUNK)
         buf, _ = c.sd_get_chunk(path, start, SD_CHUNK)
@@ -1817,7 +2277,7 @@ def _log_read(c: Client, path: str, hint: Optional[int], tail: Optional[int] = N
         return buf, end, off == 0
     data, size = c.sd_get_chunk(path, 0, SD_CHUNK)
     parts, have = [data[:size]], min(len(data), size)
-    while have < size:
+    while have < size and (head is None or b"".join(parts).count(b"\n") < head):
         data, _ = c.sd_get_chunk(path, have, min(SD_CHUNK, size - have))
         if not data:
             raise StickError("bad_response", f"读到 {have} 字节就没有数据了（文件 {size} 字节）")
@@ -1836,20 +2296,65 @@ def _split_lines(data: bytes, whole: bool) -> list[str]:
     return lines
 
 
-def log_boot(c: Client, boot: int, tail: Optional[int] = None, out: Optional[str] = None) -> dict:
+def _pos_int(name: str, v) -> None:
+    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
+        raise StickError("bad_args", f"{name} 要是正整数")
+
+
+def log_boot(c: Client, boot: int, tail: Optional[int] = None, out: Optional[str] = None,
+             head: Optional[int] = None, grep: Optional[str] = None, started: bool = True) -> dict:
     """取某次开机的黑匣子日志。boot > 0 按编号；≤ 0 相对当前这次（0 = 当前，没有当前文件就是最新的；-1 = 上一次）。
-    给 tail 只取最后 tail 行（从文件尾往前读）。不给 tail 时 512 KB 以内全部放进 lines；更大的存 out/logs/<文件名>
-    （给 out 就存到那里，是目录就存到它下面），lines 只放最后 200 行并标 truncated。"""
+    给 tail 只取最后 tail 行（从文件尾往前读）；给 head 只取开头 head 行（从头读，够了就停）；两个只能给一个。
+    给 grep 只要含这个关键字的行（不分大小写；读整个文件），matched 是命中行数，再按 head / tail 截；都没给时最多回
+    最后 200 行（truncated）。不给 tail / head / grep 时 512 KB 以内全部放进 lines；更大的存 out/logs/<文件名>
+    （给 out 就存到那里，是目录就存到它下面），lines 只放最后 200 行并标 truncated。
+    started 时带 started_at 与 started_from（同 log_boots）。"""
     if isinstance(boot, bool) or not isinstance(boot, int):
         raise StickError("bad_args", "boot 要是整数")
-    if tail is not None and (isinstance(tail, bool) or not isinstance(tail, int) or tail < 1):
-        raise StickError("bad_args", "tail 要是正整数")
-    lst = log_boots(c)
+    _pos_int("tail", tail)
+    _pos_int("head", head)
+    if tail is not None and head is not None:
+        raise StickError("bad_args", "tail 与 head 只能给一个")
+    if grep is not None and (not isinstance(grep, str) or not grep.strip()):
+        raise StickError("bad_args", "grep 要是非空的关键字")
+    lst = _list_boots(c)
     b = _resolve_boot(lst, boot)
-    data, size, whole = _log_read(c, b["path"], b.get("size"), tail)
+    if grep is not None:
+        data, size, whole = _log_read(c, b["path"], b.get("size"))
+    else:
+        data, size, whole = _log_read(c, b["path"], b.get("size"), tail, head)
     res = {"ok": True, "n": b["n"], "name": b["name"], "path": b["path"], "build": b["build"],
-           "reason": b["reason"], "ended": b["ended"], "size": size}
+           "reason": b["reason"], "cause": b.get("cause"), "ended": b["ended"], "ended_cause": b.get("ended_cause"),
+           "size": b.get("size") if head is not None else size}
+    if started:
+        tz, tzinfo, epoch = device_tz(c)
+        info = lst.get("_info") or {}
+        up = info.get("uptime_ms") if isinstance(info.get("uptime_ms"), int) else None
+        cur = b["n"] == lst.get("current")
+        head_text = data[:CALIB_SCAN].decode("utf-8", "replace") if whole else None   # 已经从头读了就不再读
+        t, src = _boot_started(c, b, tz, epoch, up, cur, head_text)
+        tb = dict(b)
+        _put_times(tb, t, src, tz)
+        res.update({k: tb[k] for k in ("started_at", "started_from", "modified_at")})
+        res["tz"] = _tz_notes(tzinfo, {src})
     lines = _split_lines(data, whole)
+    if grep is not None:
+        key = grep.lower()
+        lines = [x for x in lines if key in x.lower()]
+        res["grep"] = grep
+        res["matched"] = len(lines)
+        if head is not None:
+            res["lines"] = lines[:head]
+        elif tail is not None:
+            res["lines"] = lines[-tail:]
+        else:
+            res["lines"] = lines[-LOG_KEEP_LINES:]
+            if len(lines) > LOG_KEEP_LINES:
+                res["truncated"] = True
+        return res
+    if head is not None:
+        res["lines"] = lines[:head]
+        return res
     if tail is not None:
         res["lines"] = lines[-tail:]
         return res

@@ -22,6 +22,8 @@ STATUS(OTA_PENDING,     STATE, BAR,   5, NONE,      REFRESH,  "待确认",      
 STATUS(HID_ARMED,       STATE, BAR,   4, NONE,      KEYBOARD, "HID 已解锁",       "HID armed")
 STATUS(HID_ACTIVE,      STATE, BAR,   9, HID,       KEYBOARD, "HID 输出中",       "HID active")
 STATUS(FAULT,           STATE, BAR,   8, FAULT,     WARN,     "故障",             "Fault")
+// 急停暂停了应用来源（stick_lua 跟着 stick_hid 的暂停标记置、清）：detail 应用编号。长按 BOOT 或重启应用恢复
+STATUS(HID_APP_PAUSED,  STATE, BAR,   6, NONE,      KEYBOARD, "应用按键已暂停",   "App keys paused")
 // 配对请求在等 BOOT（stick_net）：detail「<4 位数字>\t<名字>」，value 有效秒数。
 // 内核画专门的配对页（stick_ui/ui_pair.c）；恢复固件没有配对，也不链接那一页。允许后发 PAIRED 提示条。
 STATUS(PAIRING,         STATE, PAGE,  8, IDENTIFY,  LOCK,     "配对请求",         "Pairing request")

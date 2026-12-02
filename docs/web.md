@@ -108,12 +108,14 @@
 - 当前宏在卡上时，选它那一刻把原文存进 `kv`（键 `sd_cache`）；卡被拔或读卡出错时用这份副本，BOOT 照样能跑（卡上的文件被删了不用副本）。
 - 谁能把卡上的宏设为当前：播放器、命令行（`stick macro select --sd`）与 MCP 都可以；**网页不行**，「宏」页只让设备上的宏设为当前，当前宏的「移到 TF 卡」「删除」也灰着并写原因（站长 12-01 定：网页上当前宏留在设备上，拔卡照样能用）。
 - 启动：读 `kv` 的 `cur`；没有就按列表（设备在前、卡在后，各自按名字的 UTF-8 字节序）选第一个。
-- BOOT：单击 = 运行（`once` 跑一遍、`loop` 开）；运行中单击 = 停止并复位（下次从第 1 步开始）；双击 = 换下一个宏（运行中先停；屏幕显示名字与「第 i/n 个」，读不了的宏也显示出来、再双击跳过）；长按留给以后。急停的那一按（回调 `stop` 为真，这一按的 down / up / click 都带）只停止并复位，别的不做；之后人再按一下（内核先恢复应用来源）才算单击。
-- HID 网络来源被主机解锁期间按 BOOT 都是急停，播放器收不到可用的单击；先 `stick hid-disarm`。
+- BOOT：单击 = 运行（`once` 跑一遍、`loop` 开）；运行中单击 = 停止并复位（下次从第 1 步开始）；双击 = 换下一个宏（运行中先停；屏幕显示名字与「第 i/n 个」，读不了的宏也显示出来、再双击跳过）；长按留给以后（不绑动作）。急停的那一按（回调 `stop` 为真，这一按的 down / up / click 都带）只停止并复位，别的不做。
+- 急停之后（应用按键暂停，`hid.paused()` 为真，状态栏「应用按键已暂停」）：人再按一下内核先恢复应用来源，再把这一手势照常交给播放器——长按（≥ 0.8 秒、不到 5 秒）只恢复；单击恢复并运行当前宏；双击恢复并换下一个。所以屏幕与报错一律写「长按 BOOT 约 1 秒恢复」（站长 12-03 定，固件不吞恢复那一按）。暂停时空闲页第二行显示「长按 BOOT 恢复」/ "Hold BOOT to resume"（按 `sys.lang()`），出错停下的屏标题「按键已暂停」/ "Keys paused"；主机这时发 `run` 回 `error` 事件「应用按键已被急停暂停：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器」；执行中撞上 `locked` 的报错是「hid 已上锁（急停暂停了应用按键）：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器」。主机急停与恢复都不经播放器的回调，它每 0.5 秒看一次 `hid.paused()`，变了就重画。
+- HID 网络来源被主机解锁期间按 BOOT 都是急停，播放器收不到可用的单击；先 `stick hid-lock` 收尾上锁（`stick hid-disarm` 是急停，会连播放器的按键一起暂停）。
 - 消息（`POST /v1/apps/msg` 的 `data`）：
   - `{"cmd":"select","name":"..","where":"fs"|"sd"}`（`where` 省略 fs）：设为当前宏（在跑先停），回 `selected` 事件；读不了或宏有错回 `error`，当前宏不变。
   - `{"cmd":"run"}`：跑当前宏；已经在跑回 `started` + `"already":true`。
   - `{"cmd":"run","name":"每日签到","where":"fs"}`：试运行那个宏，不改当前宏，按 `once` 跑一遍（`loop` 的也只跑一轮）；监视页徽章「试跑」，事件带 `"trial":true`。网页「试运行」用它（网页自己先倒数 3 秒）。
+  - `rounds`（2026-12-03）：`run`（当前宏与试运行都行）可带 `"rounds":N`，N 是 1–20 的整数或 `null`：跑满 N 轮就停，不管宏是 `once` 还是 `loop`（`once` 宏就跑 N 遍；试跑 loop 宏用它）；`null` 或省略照旧（当前宏按 `mode`，试运行一遍）。越界或不是整数回 `error` 事件「rounds 要是 1–20 的整数（跑几轮后停），现在是 …」，不运行。给了 rounds 时监视页 line1 写「第 r/N 轮 · 第 i/n 步」，`started` / `done` / `stopped` 事件带 `rounds`。
   - `{"cmd":"stop"}`：停止并复位；没在跑回 `stopped` + `"idle":true`。
   - `{"cmd":"reload"}`：重新读当前宏（主机或网页改了文件之后；在跑先停），回 `selected` + `"reload":true`。
   - `{"cmd":"plan", "name":"..", "where":"fs"}` 或 `{"cmd":"plan", "doc":{..}}`：演练，不发 HID、不改当前宏、不停正在跑的。载入、检查，再用假的 hid 走前 `trace` 步（0–200，默认 20），回 `plan` 事件：`ok` `name` `where` `mode` `objects`（步骤对象数）`total`（展开后一轮步数）`est_ms`（一轮估计用时）`trace`（每步「说明 → hid.* 调用」）；`"json":true` 另带规范化后的宏 JSON。出错回 `ok:false` + `message`。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
@@ -123,12 +125,14 @@
 | `ev` | 字段 |
 |---|---|
 | `selected` | `name` `where` `mode` `total`（展开后一轮的步数）`by`（`host` / `boot`）；双击时另有 `index` `count`；reload 时 `reload:true` |
-| `started` | `name` `where` `mode`（试运行是 once）`total` `by`（`host` / `boot`）`trial`；已在跑时 `already:true` |
+| `started` | `name` `where` `mode`（试运行没给 rounds 时是 once）`total` `by`（`host` / `boot`）`trial` `rounds`（给了才有）；已在跑时 `already:true` |
 | `step` | 只在步骤带 `label` 时发：`name` `i`（本轮第几步，从 1 起）`total` `round` `label` |
-| `done` | `name` `where` `steps` `ms`（用时）`trial`；只有 once / 试运行会有 |
-| `stopped` | `name` `where` `why`（`boot` 单击、`estop` 急停、`host` 消息、`reload`）`round` `step` `total` `trial`；没在跑时只有 `why:"host"`、`idle:true` |
-| `error` | `message`，可能有 `name` `where` `step`；读不了 / 宏有错 / HID 没就绪 / 执行出错（`locked` 急停后没恢复、`bad_action` 写法不对、不认识的步骤） |
+| `done` | `name` `where` `steps` `ms`（用时）`trial` `rounds`（给了才有）`sent_keys`；once、试运行、给了 rounds 的运行跑完时有 |
+| `stopped` | `name` `where` `why`（`boot` 单击、`estop` 急停、`host` 消息、`reload`）`round` `step` `total` `trial` `rounds`（给了才有）`sent_keys`；没在跑时只有 `why:"host"`、`idle:true` |
+| `error` | `message`，可能有 `name` `where` `step` `sent_keys`（运行中出错时）；读不了 / 宏有错 / HID 没就绪 / 应用按键被急停暂停 / rounds 不对 / 执行出错（`locked` 急停后没恢复、`bad_action` 写法不对、不认识的步骤） |
 | `plan` | 见上面的 `plan` 消息 |
+
+- `sent_keys`（2026-12-03）：本次运行（从 `started` 起）累计实际发出的 HID 动作数。口径：`tap` `down` `up` `media` `move` `moveto` `press` `release` `wheel` `hwheel` 各算 1，`click` 的 `n` 次算 n，`text` 每个字符算 1；`wait` 不算，停下时播放器补发的松开（`up all`、`release`）不算，被急停清掉的不算（一步的动作等 HID 队列发空才计入；发空时应用按键已被暂停就当被清掉）。主机 / 单击停下时队列里剩的照样发完，算上。用来核对「宏跑了、但键到底发出去没有」：`done` 事件 `sent_keys` 为 0 多半是没发出去。
 
 - 屏幕：播放器只用监视页（`monitor.set`）：`name` 宏名、`mode` 徽章（`单次` / `LOOP` / `试跑`）、`source`（`设备` / `TF 卡`）、`state`、`title`（就绪时是宏名）、`line1`（`第 r 轮 · 第 i/N 步`，once 没有轮次）、`line2`（label 或步骤说明）、`progress`（本轮 i×100÷N）。停下是红色停止面板，写停在哪一步。字段按 UTF-8 字节截断，不切开汉字。网页与主机看 `GET /v1/monitor`（`owner` 为 `app`）。
 - 执行：逐步发 `hid.tap` / `hid.down` / `hid.up` / `hid.text` / `hid.media` / `hid.move` / `hid.click` / `hid.press` / `hid.release` / `hid.wheel`，`moveto` 用 `hid.play` 发两条时间线记录，`hwheel` 发一条时间线 WHEEL 记录（Lua 没有 `hid.hwheel`）；每步之前先等 HID 队列空（`hid.busy()`，每 10 ms 查一次），`wait` 用 `timer.after`，不占队列。所以停止时最多再执行完当前这一步：打字按 16 个字符一批入队，最多再打出 16 个字符。不拼整轮时间线：Lua 没有清掉应用自己队列的接口，整轮入队后只有急停停得下来。代价是步与步之间多 10–20 ms，节奏不如时间线准，要准的长序列用 `hid.play_file` 另写应用。

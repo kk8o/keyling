@@ -24,7 +24,7 @@ uv run --project host stick [全局选项] <命令> [参数]
 | `ls` | mDNS 找到的设备与已配对设备 |
 | `info` / `status` | 设备信息 / 状态总线快照 |
 | `logs [-f] [--since N] [--max N]` | 日志；`-f` 一直跟，回复里 `boot` 变了就从头读 |
-| `logs --boots` / `logs --boot N [--tail M]` | TF 卡黑匣子：列各次开机（编号、构建、大小、开机原因、结束方式）/ 取某次的日志（N > 0 按编号，0 这次，-1 上一次）；超过 512 KB 存 `out/logs/` |
+| `logs --boots [--limit K]` / `logs --boot N [--tail M \| --head M] [--grep 字]` | TF 卡黑匣子：列各次开机（编号、开机时刻、构建、大小、开机原因、结束方式；默认最近 20 次，`--limit 0` 全部）/ 取某次的日志（N > 0 按编号，0 这次，-1 上一次；`--grep` 只看含某段文字的行）；超过 512 KB 存 `out/logs/`。开机时刻换算到设备现在的时区：当前这次按运行时长推，其它按日志开头的校时行（新固件带偏移与时区名），找不到再用文件修改时间；旧固件的校时行不带时区、文件时间可能是最后写入时刻，这两种标 `?`。新固件文件名里的开机原因带发起方（如 `sw_ota`），拆成 `reason` 与 `cause` |
 | `snap [out.png]` | 截屏（屏幕原样，含状态栏），默认存 `out/snap/` |
 | `crash [--decode] [--elf X] [--delete]` | 取崩溃转储存 `out/crash/`；`--decode` 用归档里对应构建的 ELF 解码（构建号先取 `info.crash.build`，再搜转储原文，最后用当前版本） |
 | `identify` / `reboot` / `confirm` / `rollback` / `wifi-forget` | 同名接口 |
@@ -44,10 +44,11 @@ uv run --project host stick [全局选项] <命令> [参数]
 |---|---|
 | `hid` | 状态：USB 模式、是否枚举、是否解锁（租约剩余）、队列、已发数、键盘灯、最近一次急停；新固件另显示按住的键（held）与执行中的批次（batch） |
 | `hid-arm [秒数]` | 解锁网络来源 1–600 秒（默认 60）；再调一次是续期（剩余改为新值）。租约到期设备清队列、松开全部、上锁 |
-| `hid-disarm` | 急停：清队列、松开全部键、上锁 |
+| `hid-lock` | 正常收尾：清队列、松开全部、上锁；不急停，不暂停设备上的应用（旧固件回落到急停） |
+| `hid-disarm` | 急停：清队列、松开全部键、上锁；同时暂停应用来源的 HID（宏播放器按 BOOT 不再发键）：长按 BOOT 约 1 秒恢复（单击也能恢复，但会同时运行当前宏），或 `stick start` 那个应用 |
 | `hid-send '<动作 JSON>' [--wait] [--tag 标签]` | 发动作（要先 `hid-arm`）；参数也可以是 `@文件` 或 `-`（标准输入）；`--wait` 等执行完（主机按规划时长睡到结束再查 `done_seq`，设备不再替主机等） |
 | `hid-release` | 松开所有键、鼠标键与多媒体键（发一条 RELEASE_ALL 时间线记录，排在队列已有项之后；要先 `hid-arm`，不上锁） |
-| `hid-check [--settle 0.8]` | 只在 Windows：Raw Input 只收 VID 303A / PID 82F0 的输入，发 F13–F24 各一次与鼠标右移 40、左移 40，逐项核对 |
+| `hid-check [--settle 0.8]` | 只在 Windows：Raw Input 只收 VID 303A / PID 82F0 的输入，发 F13–F24 各一次与鼠标右移 40、左移 40，逐项核对；自己解锁，结束时上锁收尾（不急停、不暂停应用）；`--settle` 0–10 秒，发键前校验 |
 | `usb hid\|serial` | 设 USB 模式并重启；hid 时 USB 串口消失 |
 | `tz [IANA 名] [--show]` | 设备时区设成本机时区（或指定的）；`deploy` 确认后不一致也自动同步 |
 
@@ -55,7 +56,7 @@ uv run --project host stick [全局选项] <命令> [参数]
 
 ### 时间线（第 8 节「时间线」）
 
-设备按时间线（6 字节一条，格式与键码表见 `stick/hidtl.py`）逐帧准时执行。`ops.hid_play(c, recs)` 按设备 `queue_max` 与队列剩余空间分批、轮询续传；命令行 `hid-play <文件> [--no-wait] [--tag 标签]` 下发二进制时间线文件。要先 `hid-arm`（不替你解锁）；开始时已解锁就在下发与等待期间自己续租约（剩余不到 15 秒或不到剩余规划时长时续到 max(30, 剩余规划 + 15) 秒，返回 `renewals`；`--no-wait` 入队就返回，之后不续）。期间按 BOOT 急停报 `hid_stopped`，租约到期报 `hid_lease_expired`；旧固件没有时间线接口报 `unsupported`（先 `stick deploy`）。
+设备按时间线（6 字节一条，格式与键码表见 `stick/hidtl.py`）逐帧准时执行。`ops.hid_play(c, recs)` 按设备 `queue_max` 与队列剩余空间分批、轮询续传；命令行 `hid-play <文件> [--no-wait] [--tag 标签] [--no-renew] [--lock-after]` 下发二进制时间线文件。要先 `hid-arm`（不替你解锁）；开始时已解锁就在下发与等待期间自己续租约（剩余不到 15 秒或不到剩余规划时长时续到 max(30, 剩余规划 + 15) 秒，返回 `renewals`；`--no-wait` 入队就返回，之后不续；`--no-renew` 不续，到期就停）。所以播完设备多半还解锁着，要马上上锁加 `--lock-after`（或之后 `hid-lock`）。期间按 BOOT 急停报 `hid_stopped`，租约到期报 `hid_lease_expired`（新固件的 `data` 带这批实际执行 `executed` 与丢弃 `dropped` 的项数，按队列项算，`wait` 也算一项）；旧固件没有时间线接口报 `unsupported`（先 `stick deploy`）。
 
 JSON 动作转时间线：`hidtl.from_actions(actions)`，按设备执行 JSON 动作的语义（帧间 8 ms；tap / text 是按下再松开，text 的大写与符号带 Shift 修饰位；move 按 ±127 拆帧；media 是 CONSUMER 码再 CONSUMER 0；wait 是 NOP）。等一批执行完：`ops.hid_wait(c, seq, 规划结束时刻, stopped0)`。
 
@@ -125,14 +126,16 @@ JSON 动作转时间线：`hidtl.from_actions(actions)`，按设备执行 JSON �
 - 每个设备工具都有可选参数 `device`、`url`、`key`，语义同 `-d`、`--url`、`--key`；环境变量 `STICK_DEVICE`、`STICK_URL`、`STICK_KEY` 给默认值（如指向假设备）。这三个变量只有 `stick-mcp`（和 SDK 的 `stick-sdk`）认，命令行 `stick` 不读，要写 `-d`、`--url`、`--key`。
 - 返回 JSON 文本，同 `--json` 的输出；`ok` 为 false 时标 `isError`。`stick_snap` 直接回 PNG 图片与尺寸说明；`stick_push`、`stick_start`、`stick_try` 截了屏也附上图片。
 - 只读工具标 `readOnlyHint`；危险工具（`stick_deploy` 的 rescue、`stick_usb`、`stick_wifi_forget`、`stick_rm_app`、`stick_fs_rm`、`stick_sd_rm`、`stick_usb_flash`、`stick_hid_send`、`stick_hid_check`、`stick_hid_play`、`stick_sd_play`、`stick_selftest`、`stick_drill`、`stick_rollback`）标 `destructiveHint` 并在描述里写明后果（`stick_hid_release` 只是松开，不标）。
-- `stick_logs`、`stick_events` 的 `follow_seconds` 跟踪一段时间再返回（≤ 60 秒）；`stick_deploy`、`stick_build` 这类长操作同步返回。
+- `stick_logs`、`stick_events` 的 `follow_seconds` 跟踪一段时间再返回（≤ 60 秒，`max` 条到了提前返回）；`stick_deploy`、`stick_build` 这类长操作同步返回。
+- 失败结果另带 `next`：按错误代码给的下一步，写成 MCP 工具与参数（如 `hid_locked` → `stick_hid_arm seconds=60`）。主机工具自己的异常也回 `{"ok":false,"error":"bad_args"|"internal","message","type"}`，不会只有「Error executing tool」。
+- 与命令行不同的地方：`stick_tz` 都不给只看，改要给 `zone` 或 `local=true`；`stick_sd_put` 可给 `records` / `actions`（在本机编成 `.tl` 再传）；`stick_logs boots=true` 不回 `name` / `path`（由 `n`、`build`、`reason` 推得出）。
 
 ## 给 Agent
 
 - 命令行一律加 `--json`；看 `ok`，失败看 `error`（与设备协议的错误代码一致；主机侧另有 `unreachable`、`no_key`、`no_device`、`build_failed`、`timeout`、`rolled_back`、`unhealthy`、`bad_manifest`、`bad_path`、`unsupported`、`no_input`、`mismatch`、`hid_stopped`、`hid_lease_expired`、`not_reached`、`changed`（`sd get` 续传途中远端文件变了）。
 - 改应用：`stick push apps/<id>` → 看返回的 `start`、`errors`、`events`；再 `stick events` / `stick logs` / `stick snap` 看效果。试一小段代码用 `stick try -e '...'`，看状态用 `stick eval 'return ...'`，看布局用 `stick ui`。
 - 改固件：`stick --json deploy`。失败时先读返回里的 `logs`，再 `stick --json crash --decode`。
-- HID：`stick hid-arm 30` → `stick hid-send '[...]' --wait` → `stick hid-release`（只松开）或 `stick hid-disarm`（急停并上锁）。会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
+- HID：`stick hid-arm 30` → `stick hid-send '[...]' --wait` → `stick hid-lock`（松开并上锁，正常收尾）；`stick hid-release` 只松开，`stick hid-disarm` 是急停（会暂停宏播放器，长按 BOOT 约 1 秒恢复）。会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
 - 长序列、要精确节奏的输入用 `hid-play` 下发时间线（由上层生成，如 esp-stick-sdk），不要逐帧调 `hid-send`；大宏先 `sd put` 放上卡再 `sd play`，设备自己读卡发送。
 - `hid-check` 只在 Windows、设备插在本机时能跑；它会真的往电脑发 F13–F24 与鼠标来回移动（前台程序收得到），别的设备的输入只计数不记内容。
 - 改完固件、`deploy` 成功后跑 `stick --json selftest`（MCP `stick_selftest`），看 `failed` 与各项 `detail`；不想动光标加 `--no-pointer`。

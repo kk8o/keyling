@@ -127,11 +127,18 @@ bool hid_busy(void);
 void hid_cancel(hid_src_t src);
 // src 来源被清过几次（急停、租约到期、应用来源关闭、hid_cancel 都算）：变了就说明之前入队的被丢了
 uint32_t hid_flush_count(hid_src_t src);
+// src 来源开机以来实际执行完的项数（text 按字符计，wait 也算一项；被清队列中止或执行失败的不算）。
+// 只增不减；要算某一段执行了几项，开始时取一次作基数再相减（同来源别处入队的也会算进去）
+uint32_t hid_exec_count(hid_src_t src);
 bool hid_src_open(hid_src_t src); // 网络来源已解锁 / 应用来源开着
 size_t hid_queue_free(void);      // 队列还能放几项
 uint32_t hid_done_seq(void);      // 同 hid_state_json 的 done_seq
 
-// /v1/hid 的状态（含 held、batch；hid.ready 也读 app_allowed）
+// /v1/hid 的状态（含 held、batch；hid.ready 也读 app_allowed）。
+// executed（= 旧名 sent）开机以来实际执行完的项数，dropped 丢弃的项数（清队列丢的 + 执行失败的），
+// last_drop 最近一次丢了项的清队列 {why, seq_from, seq_to, items} 或 null；
+// why：lease 租约到期 / idle 按着键空等太久 / disarm 主机急停 / stop BOOT 急停 / lock 收尾上锁 /
+// cancel 取消（卡上停播等）/ app_off 应用来源关闭 / usb 断开或挂起 / reboot 重启前
 void hid_state_json(cJSON *o);
 
 #ifdef __cplusplus

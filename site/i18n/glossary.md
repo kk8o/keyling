@@ -110,6 +110,10 @@
 | 批次 / 批次标签 | batch / batch tag |
 | 停播 | stop playback |
 | 应用来源暂停 | app source paused |
+| 恢复（急停后应用的按键） | resume（对人写「长按 BOOT 约 1 秒恢复」/ hold BOOT for about 1 second to resume；单击也能恢复但会同时运行当前宏） |
+| 已执行 / 已入队 / 已丢弃（HID 计数 executed / sent / dropped） | executed / queued / dropped |
+| 轮数（宏的 rounds） | rounds |
+| 重启原因（restart_cause） | restart cause |
 | 键集 / 扩展键 | key set / extended keys（F13–F24、NUMLOCK） |
 | 点按（tap）/ 点击（click） | tap / click（「单击」只指 BOOT 手势） |
 | 试运行（宏） | test run（设备屏幕的徽章仍写「试跑」） |
@@ -219,7 +223,10 @@
 | 数据不完整 / 镜像无效 / 校验不符 / 内存不足 | Incomplete data / Invalid image / Checksum mismatch / Out of memory |
 | 没有可用分区 / 无法开始写入 / 无法切换启动分区 / 固件不匹配 | No free slot / Can't start writing / Can't switch boot slot / Wrong firmware |
 | 实时控制（监视页） | Live control |
-| 就绪 / 运行中 / 已停止 / 出错 | Ready / Running / Stopped / Error |
+| 就绪 / 运行中 / 完成 / 已停止 / 出错 | Ready / Running / Done / Stopped / Error（完成用成功色，C 仪器顶行写 DONE） |
+| 应用按键已暂停（状态栏，急停暂停了应用的按键） | App keys paused |
+| 长按 BOOT 恢复（宏播放器空闲页第二行） | Hold BOOT to resume |
+| 按键已暂停（宏播放器出错屏标题） | Keys paused |
 | 执行中 / 已解锁 / 已上锁（监视页大字） | Active / Armed / Disarmed |
 | 网络（来源） | Network |
 | 批次 3/7 / 队列 5 / 空闲 / 租约 59 s | Batch 3/7 / Queue 5 / Idle / Lease 59 s |

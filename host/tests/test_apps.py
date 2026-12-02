@@ -100,8 +100,19 @@ def test_msg(client, fake, tmp_path):
         ops.msg(client, '{"x":1}')
     assert e.value.status == 409 and e.value.code == "no_app_running"
     ops.push(client, str(_app(tmp_path)), settle=0)
+    with pytest.raises(StickError) as e:                 # 没注册 app.on_message：409 no_handler，说清怎么写
+        ops.msg(client, '{"x":1}')
+    assert e.value.status == 409 and e.value.code == "no_handler" and "app.on_message" in e.value.message
+    assert e.value.data["app"] == "clock" and fake.dev.messages == []
+    ops.push(client, str(_app(tmp_path, main='app.on_message(function(d) print(d) end)\n')), settle=0)
     assert ops.msg(client, '{"x":1}')["ok"]
     assert fake.dev.messages == [{"x": 1}]
+    ops.push(client, str(_app(tmp_path, main='app.on_message(function(d) end)\nerror("boom")\n')), settle=0)
+    with pytest.raises(StickError) as e:                 # 应用出错停着：409 app_error，带报错与重启办法
+        ops.msg(client, '{"x":2}')
+    assert e.value.code == "app_error" and "boom" in e.value.message and "stick start clock" in e.value.message
+    fake.dev.msg_checks = False                          # 旧固件：照样回 ok
+    assert ops.msg(client, '{"x":3}')["ok"]
 
 
 def test_events_since_and_follow(client, fake):

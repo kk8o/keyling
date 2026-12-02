@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -311,6 +312,139 @@ const char *net_reset_reason(void)
     }
 }
 
+// ---------------- 重启原因 ----------------
+// RTC 不掉电内存里一条记录：软件重启、崩溃、看门狗复位后还在；断电后是随机值，靠魔数与校验认出来。
+// 开机时（全局构造，早于 app_main）读出来存进 s_prev，并把 RTC 里那条作废：这次开机没人记新原因就不会带到下一次。
+
+#define CAUSE_MAGIC 0x52535443u   // "RSTC"
+
+typedef struct {
+    uint32_t magic;
+    char cause[16];               // 以 0 结尾，最长 NET_RESTART_CAUSE_MAX
+    uint32_t check;
+} cause_rec_t;
+
+static RTC_NOINIT_ATTR cause_rec_t s_rtc_cause;
+static portMUX_TYPE s_cause_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_prev[16];           // 上一次开机记下的（读出时已核过）
+static char s_pending[16];        // 这次开机记下的；空 = 没记过
+static int64_t s_pending_us;      // 记下的时刻（开机后微秒）
+static bool s_cause_loaded;
+#define CAUSE_FRESH_US (5 * 1000 * 1000LL)   // 记下后这么久内算「正要重启」；过了说明那次没重启成
+
+static uint32_t cause_sum(const cause_rec_t *r)
+{
+    uint32_t h = 2166136261u ^ r->magic;   // FNV-1a
+    for (size_t i = 0; i < sizeof(r->cause); i++) h = (h ^ (uint8_t)r->cause[i]) * 16777619u;
+    return h;
+}
+
+static bool cause_ok(const char *c)
+{
+    if (!c) return false;
+    size_t n = 0;
+    for (; c[n]; n++) {
+        if (n >= NET_RESTART_CAUSE_MAX) return false;
+        if (!((c[n] >= 'a' && c[n] <= 'z') || c[n] == '_')) return false;
+    }
+    return n > 0;
+}
+
+static void cause_load_locked(void)
+{
+    if (s_cause_loaded) return;
+    s_cause_loaded = true;
+    cause_rec_t r = s_rtc_cause;
+    const bool sum_ok = r.magic == CAUSE_MAGIC && r.check == cause_sum(&r);
+    r.cause[sizeof(r.cause) - 1] = 0;
+    if (sum_ok && cause_ok(r.cause)) memcpy(s_prev, r.cause, sizeof(s_prev));
+    s_rtc_cause.magic = 0;
+    s_rtc_cause.check = 0;
+}
+
+static void cause_load(void)
+{
+    portENTER_CRITICAL(&s_cause_mux);
+    cause_load_locked();
+    portEXIT_CRITICAL(&s_cause_mux);
+}
+
+// 开机就读（全局构造，单核、调度器还没起，不用上锁）：哪怕这次开机在 net_start 之前就崩了，
+// 上一次的记录也不会留到下一次
+__attribute__((constructor)) static void cause_boot(void) { cause_load_locked(); }
+
+// 记下后 5 秒还活着 = 那次没重启成（切分区失败等）：作废，免得之后真崩溃时被认成这个原因
+static esp_timer_handle_t s_cause_timer;
+
+static void cause_expire(void *arg)
+{
+    portENTER_CRITICAL(&s_cause_mux);
+    memset(&s_rtc_cause, 0, sizeof(s_rtc_cause));
+    s_pending[0] = 0;
+    portEXIT_CRITICAL(&s_cause_mux);
+    ESP_LOGW(TAG, "记下重启原因后 5 秒没有重启，作废");
+}
+
+void net_set_restart_cause(const char *cause)
+{
+    cause_load();
+    if (!cause_ok(cause)) {
+        ESP_LOGW(TAG, "重启原因不合规，忽略：%.16s", cause ? cause : "(null)");
+        return;
+    }
+    portENTER_CRITICAL(&s_cause_mux);
+    memset(&s_rtc_cause, 0, sizeof(s_rtc_cause));
+    strcpy(s_rtc_cause.cause, cause);              // cause_ok 已保证 ≤ 12 字符
+    s_rtc_cause.magic = CAUSE_MAGIC;
+    s_rtc_cause.check = cause_sum(&s_rtc_cause);
+    memcpy(s_pending, s_rtc_cause.cause, sizeof(s_pending));
+    s_pending_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&s_cause_mux);
+    if (!s_cause_timer) {
+        esp_timer_create_args_t a = {.callback = cause_expire, .name = "rst_cause"};
+        if (esp_timer_create(&a, &s_cause_timer) != ESP_OK) s_cause_timer = NULL;
+    }
+    if (s_cause_timer) {
+        esp_timer_stop(s_cause_timer);
+        esp_timer_start_once(s_cause_timer, CAUSE_FRESH_US);
+    }
+    ESP_LOGW(TAG, "将重启，原因 %s", cause);
+}
+
+const char *net_restart_cause_pending(void)
+{
+    if (!s_pending[0] || esp_timer_get_time() - s_pending_us > CAUSE_FRESH_US) return NULL;
+    return s_pending;
+}
+
+const char *net_restart_cause(void)
+{
+    cause_load();
+    if (!s_prev[0]) return NULL;
+    switch (esp_reset_reason()) {      // 断电、欠压等复位后的记录不可信（RTC 内存可能是残留）
+    case ESP_RST_SW:
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+        return s_prev;
+    default:
+        return NULL;
+    }
+}
+
+const char *net_boot_reason_full(char *buf, size_t len)
+{
+    if (!buf || !len) return "";
+    const char *c = net_restart_cause();
+    strlcpy(buf, net_reset_reason(), len);
+    if (c) {
+        strlcat(buf, "_", len);
+        strlcat(buf, c, len);
+    }
+    return buf;
+}
+
 static esp_err_t h_info(httpd_req_t *req)
 {
     const esp_app_desc_t *d = esp_app_get_description();
@@ -332,6 +466,9 @@ static esp_err_t h_info(httpd_req_t *req)
     cJSON_AddStringToObject(fw, "date", date);
     cJSON_AddNumberToObject(root, "uptime_ms", (double)(esp_timer_get_time() / 1000));
     cJSON_AddStringToObject(root, "reset_reason", net_reset_reason());
+    const char *cause = net_restart_cause();
+    if (cause) cJSON_AddStringToObject(root, "restart_cause", cause);
+    else cJSON_AddNullToObject(root, "restart_cause");
     cJSON *heap = cJSON_AddObjectToObject(root, "heap");
     cJSON_AddNumberToObject(heap, "internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(heap, "internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -352,6 +489,8 @@ static void restart_cb(void *arg)
 
 void net_schedule_restart(uint32_t delay_ms)
 {
+    // 调用方（/v1/reboot）没记原因就记 net
+    if (!net_restart_cause_pending()) net_set_restart_cause("net");
     if (!s_restart_timer) {
         esp_timer_create_args_t a = {.callback = restart_cb, .name = "net_rst"};
         if (esp_timer_create(&a, &s_restart_timer) != ESP_OK) esp_restart();

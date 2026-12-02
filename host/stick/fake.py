@@ -55,6 +55,7 @@ SD_LIST_MAX = 256
 SD_TOTAL = 4_026_531_840      # 约 3.75 GB 的 FAT 卷
 PAIR_NAME_MAX = 32
 APP_MACRO = macromod.APP_ID
+MACRO_PAUSED = "应用按键已被急停暂停：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器"   # 同 apps/macro/main.lua
 # 设备网页（docs/web.md 第 5 节）
 # 同固件 components/stick_apps/apps_www.c
 WWW_TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
@@ -202,6 +203,7 @@ class FakeDevice:
         self.boot_t = time.time()
         self.boot_id = os.urandom(4).hex()
         self.reset_reason = "poweron"
+        self.restart_cause: Optional[str] = None   # info 的 restart_cause：上次软件重启是谁发起的（新固件；None = 没有）
         self.crash_build: Optional[str] = None
         self.slots = {
             "rescue": {"project": "stick_rescue", "version": "0.1.0", "build": "5e5c0e0000000001", "state": "valid"},
@@ -242,6 +244,7 @@ class FakeDevice:
         self.wifi_known: list[dict] = [{"ssid": "fake", "pass": "", "channel": 6, "last_ok": int(time.time())}]
         self.wifi_current: Optional[str] = "fake"
         self.monitor: Optional[dict] = None       # 监视页状态 {"status":..,"owner":..,"until":时刻或 None}
+        self.mon_states = ("ready", "running", "done", "stopped", "error")   # 旧固件没有 done（测试可改）
         self.preview: Optional[dict] = None       # 整屏样张预览 {"px":bytes,"until":时刻}；显示时 snap 回它
         self.hid_sent = 0
         self.hid_seq = 0
@@ -250,6 +253,11 @@ class FakeDevice:
         self.queue_max = 4096         # 队列上限（测试可调小）
         self.hid_speed = 0.0          # 0 = 立即发完；> 0 = 按规划时长 × 这个系数模拟执行
         self.hid_done = 0
+        # 执行计数（新固件 GET /v1/hid 的 executed / dropped / last_drop，按队列项算）；hid_counts=False 像旧固件不报
+        self.hid_counts = True
+        self.hid_executed = 0          # 已执行完出队的批次项数（在队里的批次另按进度算）
+        self.hid_dropped = 0
+        self.hid_last_drop: Optional[dict] = None
         self._hid_q: list[dict] = []  # 待执行的批次：seq tag recs times t0 t1 count done（时刻为 time.time()）
         self.hid_stopped: Optional[dict] = None
         self.hid_tags: dict[int, Optional[str]] = {}   # seq → 批次标签
@@ -274,6 +282,7 @@ class FakeDevice:
         self.app_events: list[dict] = []
         self.ev_seq = 0
         self.messages: list = []
+        self.msg_checks = True        # apps/msg 在应用出错 / 没注册 on_message 时回 409（新固件）；False 像旧固件
         # TF 卡（第 9 节「TF 卡」）：内存里的 FAT 卷；临时文件 P~ 也在 sd_files 里（同真卡，列目录看得见）
         self.sd_present = True        # 插着卡（测试设 False 模拟拔卡：下一个请求起 503 no_card）
         self.sd_fat = True            # False = 不是 FAT，挂不上
@@ -285,6 +294,9 @@ class FakeDevice:
         self.sd_total = SD_TOTAL
         self.sd_files: dict[str, bytes] = {}
         self.sd_dirs: set[str] = {"/"}
+        # 列目录每项的 mtime（新固件：UTC 秒，没校时或早于 2020 为 null）；sd_mtime=False 像旧固件不报
+        self.sd_mtime = True
+        self.sd_mtimes: dict[str, Optional[int]] = {}
         # 日志黑匣子：info 的 blackbox 段。None = 按卡现算（有卡 writing、file 是 /stick/logs 里编号最大的；
         # 没卡 waiting）；测试可直接设成 dict。不真的往卡上写日志，文件用 seed_log() 放
         self.blackbox: Optional[dict] = None
@@ -344,11 +356,17 @@ class FakeDevice:
                 if self.online and self.pending_deadline and time.time() > self.pending_deadline:
                     self.pending_deadline = None
                     self.log("ota: confirm timeout, rolling back", "W")
-                    self._reboot(self._rollback_boot)
+                    self._restart(self._rollback_boot, "unconfirmed")
 
     # ---- 重启模拟 ----
+    def _restart(self, then, cause: Optional[str]) -> None:
+        """带发起方的软件重启：下次开机 info 的 restart_cause 是 cause（同固件存在 RTC 不掉电变量里）。"""
+        self._cause_next = cause
+        self._reboot(then)
+
     def _reboot(self, then) -> None:
         self.online = False
+        cause, self._cause_next = getattr(self, "_cause_next", None), None
 
         def done():
             with self.lock:
@@ -359,11 +377,14 @@ class FakeDevice:
                 self.recent = []
                 self.boot_t = time.time()
                 self.reset_reason = "sw"
+                self.restart_cause = cause
                 self.usb_mode = self.usb_nvs
                 self.armed_until = 0.0
                 self.app_allowed = False
                 self._hid_q.clear()
                 self.hid_done = self.hid_seq
+                self.hid_executed = self.hid_dropped = 0     # 计数在 RAM 里，重启从 0 起
+                self.hid_last_drop = None
                 self.hid_release()
                 self.app_running, self.app_state, self.app_error = None, "stopped", None
                 self.app_events, self.ev_seq = [], 0
@@ -443,6 +464,7 @@ class FakeDevice:
             if b["t1"] > now:
                 break
             self._hid_q.pop(0)
+            self.hid_executed += b["count"]
             self.hid_done = b["seq"]
 
     @staticmethod
@@ -450,6 +472,28 @@ class FakeDevice:
         """批次还剩几项（JSON 动作按占队列的项数折算）。"""
         m = len(b["recs"])
         return -(-b["count"] * (m - b["done"]) // m) if m else b["count"]
+
+    # 清队列的原因 → last_drop.why（同固件：lease idle disarm stop lock cancel app_off usb reboot）
+    DROP_WHY = {"host": "disarm", "boot": "stop", "lease": "lease", "idle": "idle", "usb": "usb"}
+
+    def _hid_flush(self, why: str) -> None:
+        """清掉队列里没执行的项：执行了的记进 executed，没执行的记进 dropped 与 last_drop；done_seq 跟到最后一批。"""
+        items, first, last = 0, None, None
+        for b in self._hid_q:
+            left = self._left(b)
+            self.hid_executed += b["count"] - left
+            if left:
+                items += left
+                first = b["seq"] if first is None else first
+                last = b["seq"]
+        if items:
+            self.hid_dropped += items
+            self.hid_last_drop = {"why": why, "seq_from": first, "seq_to": last, "items": items}
+        self._hid_q.clear()
+        self.hid_done = self.hid_seq
+
+    def hid_executed_now(self) -> int:
+        return self.hid_executed + sum(b["count"] - self._left(b) for b in self._hid_q)
 
     def hid_queue(self) -> int:
         self.hid_tick()
@@ -466,6 +510,7 @@ class FakeDevice:
         if seconds <= 0 and not self._hid_q:
             for r in recs:
                 self._hid_apply(r)
+            self.hid_executed += count
             self.hid_done = seq
             return t0
         times = [t0 + ms / 1000 * self.hid_speed for ms in sched]
@@ -523,7 +568,9 @@ class FakeDevice:
                 "sent": self.hid_sent, "last_seq": self.hid_seq, "done_seq": self.hid_done,
                 "leds": {"num": False, "caps": False, "scroll": False}, "stopped": self.hid_stopped,
                 "held": {"keys": list(self.held_keys), "buttons": self.held_buttons, "consumer": self.held_consumer},
-                "batch": batch}
+                "batch": batch,
+                **({"executed": self.hid_executed_now(), "dropped": self.hid_dropped, "last_drop": self.hid_last_drop}
+                   if self.hid_counts else {})}
 
     def timeline_recs(self, seq: Optional[int] = None) -> list:
         """收到的时间线记录还原成 hidtl.Rec（seq 给了只要那一批）。"""
@@ -539,7 +586,8 @@ class FakeDevice:
         p = self.play
         if p["state"] != "playing" or not self._play_seqs:
             return
-        p["done"] = sum(n for s, n in self._play_seqs if s <= self.hid_done)
+        inq = {b["seq"]: b["done"] for b in self._hid_q}     # 在队里的批次按已执行的记录数算
+        p["done"] = sum(inq[s] if s in inq else (n if s <= self.hid_done else 0) for s, n in self._play_seqs)
         if p["done"] >= p["records"]:
             p["state"] = "done"
             p["elapsed_ms"] = int((time.time() - self._play_t0) * 1000)
@@ -581,8 +629,7 @@ class FakeDevice:
         self.play_refresh()
         if self.play["state"] != "playing":
             return
-        self._hid_q.clear()
-        self.hid_done = self.hid_seq
+        self._hid_flush("cancel")
         self.hid_release()
         self._play_finish(why)
 
@@ -591,8 +638,7 @@ class FakeDevice:
             self.play_refresh()
             if self.play["state"] == "playing":
                 self._play_finish("flushed")
-        self._hid_q.clear()
-        self.hid_done = self.hid_seq  # 与固件一样：停下时没执行的批次都算结束
+        self._hid_flush(self.DROP_WHY.get(why, why))  # 与固件一样：停下时没执行的批次都算结束（done_seq 跟上）
         self.armed_until = 0.0
         self.hid_release()
         self.hid_stopped = {"why": why, "ms": self.uptime_ms()}
@@ -611,8 +657,7 @@ class FakeDevice:
             self.play_refresh()
             if self.play["state"] == "playing":
                 self._play_finish("flushed")
-        self._hid_q.clear()
-        self.hid_done = self.hid_seq
+        self._hid_flush("lock")
         if self.armed_until:
             self.armed_until = 0.0
         self.hid_release()
@@ -700,18 +745,20 @@ class FakeDevice:
     def sd_children(self, d: str) -> list[dict]:
         pre = d.rstrip("/") + "/"
         out = {}
+        mt = (lambda p: {"mtime": self.sd_mtimes.get(p)}) if self.sd_mtime else (lambda p: {})
         for x in self.sd_dirs:
             if x != d and x.startswith(pre) and "/" not in x[len(pre):]:
-                out[x[len(pre):]] = {"name": x[len(pre):], "dir": True}
+                out[x[len(pre):]] = {"name": x[len(pre):], "dir": True, **mt(x)}
         for f, b in self.sd_files.items():
             if f.startswith(pre) and "/" not in f[len(pre):]:
-                out[f[len(pre):]] = {"name": f[len(pre):], "dir": False, "size": len(b)}
+                out[f[len(pre):]] = {"name": f[len(pre):], "dir": False, "size": len(b), **mt(f)}
         return [out[k] for k in sorted(out)]
 
     # ---- 日志黑匣子 ----
-    def seed_log(self, n: int, build: str = "a0a0a0a000000001", reason: str = "poweron", text=None) -> str:
+    def seed_log(self, n: int, build: str = "a0a0a0a000000001", reason: str = "poweron", text=None,
+                 mtime: Optional[int] = None) -> str:
         """往卡上放一个黑匣子文件 /stick/logs/<编号>-<构建号前 8 位>-<原因>.log，返回卡上路径。
-        text 是 str / bytes / 行列表；省略时写头行与两行日志。"""
+        text 是 str / bytes / 行列表；省略时写头行与两行日志。mtime 是列目录时这个文件的 mtime（UTC 秒）。"""
         name = f"{n:06d}-{build[:8]}-{reason}.log"
         if text is None:
             text = [f"# stick 黑匣子 {n:06d} {self.id} stick_kernel 0.1.0 {build} 重启原因 {reason} 开机标识 {n:08x}",
@@ -722,6 +769,7 @@ class FakeDevice:
         with self.lock:
             self.sd_dirs.update({"/stick", "/stick/logs"})
             self.sd_files[f"/stick/logs/{name}"] = data
+            self.sd_mtimes[f"/stick/logs/{name}"] = mtime
         return f"/stick/logs/{name}"
 
     def blackbox_info(self) -> dict:
@@ -877,20 +925,20 @@ class FakeDevice:
         """apps/msg 送到播放器：同 main.lua 的命令与事件（不真的按键）。"""
         m = self.macro
         if not isinstance(d, dict) or not isinstance(d.get("cmd"), str):
-            return self.emit(APP_MACRO, {"ev": "error", "message": "消息要是 {\"cmd\":\"select|run|stop|reload\", ...}"})
+            return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": "消息要是 {\"cmd\":\"select|run|stop|reload\", ...}"})
         cmd, name, where = d["cmd"], d.get("name"), d.get("where") or "fs"
         if (cmd == "select" or (cmd == "run" and name is not None)) and (
                 not isinstance(name, str) or where not in ("fs", "sd")):
-            return self.emit(APP_MACRO, {"ev": "error", "message": f"{cmd} 要带 name（字符串），where 只认 fs / sd"})
+            return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": f"{cmd} 要带 name（字符串），where 只认 fs / sd"})
         if cmd in ("select", "reload") and m["state"] == "running":
             self.macro_halt("host" if cmd == "select" else "reload")
         if cmd == "select" or cmd == "reload":
             cur = {"where": where, "name": name} if cmd == "select" else m["cur"]
             if cur is None:
-                return self.emit(APP_MACRO, {"ev": "error", "message": "没有当前宏"})
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": "没有当前宏"})
             doc, err = self._macro_load(cur["where"], cur["name"])
             if err:
-                return self.emit(APP_MACRO, {"ev": "error", "name": cur["name"], "where": cur["where"], "message": err})
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "name": cur["name"], "where": cur["where"], "message": err})
             m["cur"] = cur
             self._macro_save(cur)
             ev = {"ev": "selected", "name": cur["name"], "where": cur["where"], "mode": doc.get("mode", "once"),
@@ -902,36 +950,47 @@ class FakeDevice:
             if m["state"] == "running":
                 r = m["run"]
                 return self.emit(APP_MACRO, {"ev": "started", "name": r["name"], "where": r["where"], "already": True})
+            rounds = d.get("rounds")
+            if rounds is not None and (isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 20):
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0,
+                                             "message": f"rounds 要是 1–20 的整数（跑几轮后停），现在是 {json.dumps(rounds)}"})
+            if self.app_paused:
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": MACRO_PAUSED})
             trial = name is not None
             target = {"where": where, "name": name} if trial else m["cur"]
             if target is None:
-                return self.emit(APP_MACRO, {"ev": "error", "message": "没有宏：先 stick macro put，或在网页上新建"})
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": "没有宏：先 stick macro put，或在网页上新建"})
             doc, err = self._macro_load(target["where"], target["name"])
             if err:
-                return self.emit(APP_MACRO, {"ev": "error", "name": target["name"], "where": target["where"],
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "name": target["name"], "where": target["where"],
                                              "message": err})
             mode = "once" if trial else doc.get("mode", "once")
             total = macromod.expand_count(doc)
-            m.update(state="running", run={**target, "mode": mode, "trial": trial, "total": total})
+            m.update(state="running", run={**target, "mode": mode, "trial": trial, "total": total, "rounds": rounds})
             self._macro_show("running", ("试跑 · " if trial else "") + f"第 0/{total} 步", progress=0, doc=doc)
             ev = {"ev": "started", "name": target["name"], "where": target["where"], "mode": mode, "total": total,
                   "by": "host"}
             if trial:
                 ev["trial"] = True
+            if rounds is not None:
+                ev["rounds"] = rounds
             return self.emit(APP_MACRO, ev)
         if cmd == "stop":
             if m["state"] == "running":
                 return self.macro_halt("host")
-            return self.emit(APP_MACRO, {"ev": "stopped", "why": "host", "idle": True})
-        return self.emit(APP_MACRO, {"ev": "error", "message": f"不认识的命令 {cmd}"})
+            return self.emit(APP_MACRO, {"ev": "stopped", "why": "host", "idle": True, "sent_keys": 0})
+        return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": f"不认识的命令 {cmd}"})
 
     def macro_halt(self, why: str) -> None:
         r = self.macro["run"]
         self.macro["state"] = "stopped"
         self._macro_show("stopped", "停在第 1 步", "单击从第 1 步重新开始")   # 先显示（还认得是哪个宏）再清 run
         self.macro["run"] = None
-        self.emit(APP_MACRO, {"ev": "stopped", "name": r["name"], "where": r["where"], "why": why, "round": 1,
-                              "step": 1, "total": r["total"]})
+        ev = {"ev": "stopped", "name": r["name"], "where": r["where"], "why": why, "round": 1,
+              "step": 1, "total": r["total"], "sent_keys": 0}
+        if r.get("rounds") is not None:
+            ev["rounds"] = r["rounds"]
+        self.emit(APP_MACRO, ev)
 
     def macro_finish(self) -> None:
         """测试用：正在跑的宏跑完（once / 试跑）。"""
@@ -941,9 +1000,12 @@ class FakeDevice:
                 return
             self.macro.update(state="ready", run=None)
             self._macro_show("ready", f"跑完 {r['total']} 步")
-            ev = {"ev": "done", "name": r["name"], "where": r["where"], "steps": r["total"], "ms": 0}
+            ev = {"ev": "done", "name": r["name"], "where": r["where"], "steps": r["total"], "ms": 0,
+                  "sent_keys": r["total"] * (r.get("rounds") or 1)}
             if r["trial"]:
                 ev["trial"] = True
+            if r.get("rounds") is not None:
+                ev["rounds"] = r["rounds"]
             self.emit(APP_MACRO, ev)
 
     # ---- 按 BOOT 配对 ----
@@ -1015,6 +1077,7 @@ class FakeDevice:
                        "idf": "v6.1.1", "date": "Nov 29 2026 12:00:00"},
                 "uptime_ms": self.uptime_ms(),
                 "reset_reason": self.reset_reason,
+                "restart_cause": self.restart_cause,
                 "heap": {"internal_free": 180000, "internal_min": 150000, "psram_free": 7800000},
                 "wifi": {"ssid": self.wifi_current, "rssi": -50, "ip": "127.0.0.1", "provisioning": False,
                          "known": len(self.wifi_known)},
@@ -1243,7 +1306,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._err(409, "no_fallback", "恢复固件不能回滚")
                 if dev.pending:
                     self._ok(target=dev._best_kernel(exclude=dev.running) or "rescue")
-                    dev._reboot(dev._rollback_boot)
+                    dev._restart(dev._rollback_boot, "rollback")
                     return
                 other = dev._best_kernel(exclude=dev.running)
                 if not other:
@@ -1252,7 +1315,7 @@ class _Handler(BaseHTTPRequestHandler):
 
                 def go(lab=other):
                     dev.running = dev.boot_label = lab
-                dev._reboot(go)
+                dev._restart(go, "rollback")
                 return
             if route == ("POST", "/v1/boot"):
                 t = js.get("target")
@@ -1272,15 +1335,15 @@ class _Handler(BaseHTTPRequestHandler):
                 def go(lab=lab):
                     dev.running = dev.boot_label = lab
                 dev.event("REBOOTING")
-                dev._reboot(go)
+                dev._restart(go, "switch")
                 return
             if route == ("POST", "/v1/reboot"):
                 self._ok()   # 同固件：只回 {"ok":true}
                 dev.event("REBOOTING")
                 if dev.pending:
-                    dev._reboot(dev._rollback_boot)  # 待确认时重启 = 回滚
+                    dev._restart(dev._rollback_boot, "net")  # 待确认时重启 = 回滚
                 else:
-                    dev._reboot(lambda: None)
+                    dev._restart(lambda: None, "net")
                 return
             if route == ("POST", "/v1/identify"):
                 dev.event("IDENTIFY", 5)
@@ -1342,7 +1405,7 @@ class _Handler(BaseHTTPRequestHandler):
                 def later(dev=dev, crashed=crashed):
                     time.sleep(0.5)
                     with dev.lock:
-                        dev._reboot(crashed)
+                        dev._restart(crashed, "crash_test")
                 threading.Thread(target=later, daemon=True).start()
                 return self._json(200, {"ok": True, "kind": kind})
             if route == ("POST", "/v1/wifi/forget"):
@@ -1641,6 +1704,7 @@ class _Handler(BaseHTTPRequestHandler):
             dev.sd_files[tmp] = new
             if final:
                 dev.sd_files[p] = dev.sd_files.pop(tmp)
+                dev.sd_mtimes[p] = int(time.time())
             return self._ok(path=p, size=len(new), done=final)
         # DELETE
         if p == "/":
@@ -1819,7 +1883,7 @@ class _Handler(BaseHTTPRequestHandler):
             dev.usb_nvs = m
             self._ok(usb=m)
             dev.event("REBOOTING")
-            dev._reboot(lambda: None)
+            dev._restart(lambda: None, "usb")
             return
         # ---- 时区 ----
         if route == ("POST", "/v1/time"):
@@ -1876,6 +1940,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._err(400, "bad_json", "缺少 data")
             if not dev.app_running:
                 return self._err(409, "no_app_running", "没有应用在跑")
+            if dev.msg_checks and dev.app_state == "error":
+                return self._err(409, "app_error", f"应用出错停着，消息没送到：{dev.app_error}（stick_start 重启应用）")
+            if dev.msg_checks and dev.app_running != APP_MACRO:
+                m, _ = dev.manifest(dev.app_running)
+                src = dev.files.get(f"/apps/{dev.app_running}/{(m or {}).get('main', 'main.lua')}", b"")
+                if b"on_message" not in src:
+                    return self._err(409, "no_handler", f"应用 {dev.app_running} 没注册 app.on_message，收不了消息")
             dev.messages.append(js.get("data"))
             dev.log(f"app:{dev.app_running}: message {json.dumps(js.get('data'), ensure_ascii=False)[:80]}")
             if dev.app_running == APP_MACRO and dev.app_state == "running":
@@ -1976,8 +2047,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._err(400, "bad_args", f"{k} 最长 {limits[k]} 字节")
                     st[k] = v
                 elif k == "state":
-                    if v not in ("ready", "running", "stopped", "error"):
-                        return self._err(400, "bad_args", "state 只能是 ready running stopped error")
+                    if v not in dev.mon_states:
+                        return self._err(400, "bad_args", f"state 只能是 {' '.join(dev.mon_states)}")
                     st[k] = v
                 elif k == "progress":
                     if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100):
@@ -2094,9 +2165,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._ok(slot=label, version=desc["version"], build=desc["build"], reboot=reboot)
                 if reboot:
                     if slot == "rescue":
-                        dev._reboot(lambda: None)
+                        dev._restart(lambda: None, "ota")
                     else:
-                        dev._reboot(lambda lab=label: dev._boot_new(lab))
+                        dev._restart(lambda lab=label: dev._boot_new(lab), "ota")
         finally:
             dev.ota_busy = False
 

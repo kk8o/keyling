@@ -61,7 +61,8 @@ def test_small_text_inline(client, fake):
     g = ops.sd_get(client, "/stick/notes/a.txt")
     assert g["ok"] and g["text"] == text and "saved" not in g
     ls = ops.sd_ls(client, "/stick/notes")
-    assert ls["entries"] == [{"name": "a.txt", "dir": False, "size": n}]
+    mt = ls["entries"][0].pop("mtime")      # 新固件：UTC 秒（没校时为 null）
+    assert ls["entries"] == [{"name": "a.txt", "dir": False, "size": n}] and isinstance(mt, int)
     assert ls["total"] == fake.dev.sd_total and ls["used"] >= n
 
 
@@ -124,7 +125,8 @@ def test_put_tree(client, fake, tmp_path):
     assert r["bytes"] == 300 * 1024 + 11
     assert fake.dev.sd_files["/stick/www/img/a.png"] == (d / "img" / "a.png").read_bytes()
     assert not any(".git" in f for f in fake.dev.sd_files)
-    assert {"name": "img", "dir": True} in ops.sd_ls(client, "/stick/www")["entries"]
+    assert {"name": "img", "dir": True} in [{k: v for k, v in e.items() if k != "mtime"}
+                                            for e in ops.sd_ls(client, "/stick/www")["entries"]]
     with pytest.raises(StickError) as e:          # 卡上别处要显式 outside
         ops.sd_put(client, str(d), "/")
     assert e.value.code == "outside_stick" and "/index.html" not in fake.dev.sd_files
@@ -330,7 +332,8 @@ def test_cli_sd(fake, key, tmp_path, capsys):
     assert "614400 字节 → /stick/x/big.bin" in cap.out and "上传 /stick/x/big.bin" in cap.err and "100%" in cap.err
     assert main(base + ["--json", "sd", "ls", "/stick/x"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["entries"] == [{"name": "big.bin", "dir": False, "size": len(data)}]
+    assert [{k: v for k, v in e.items() if k != "mtime"} for e in out["entries"]] == \
+        [{"name": "big.bin", "dir": False, "size": len(data)}]
     dst = tmp_path / "back.bin"
     assert main(base + ["--json", "sd", "get", "/stick/x/big.bin", str(dst)]) == 0
     cap = capsys.readouterr()

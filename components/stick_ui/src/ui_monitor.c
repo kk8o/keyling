@@ -5,6 +5,7 @@
 // B 柔光版式：一张大玻璃卡片按状态换排法——
 //   就绪（样张 out/ui/directions/B2.png，tools/ui_directions.py 的 b2()）：渐变播放圆、大字名字、模式 · line1、分隔线
 //     （有进度时换成进度条）、BOOT 键帽 + line2（应用设的就绪状态才带键帽：BOOT 手势归应用）；
+//     完成（state done）也用这个排法，播放圆换成成功色（令牌 ok）的对勾圆；A、C 顶行状态字「完成」/ DONE 用成功色；
 //   输出中（B3.png，b3()）：进度环与百分比（没有进度时是状态圆 + 键盘 / 鼠标图标）、名字、line1、输入回显
 //     （键帽：修饰键 + 最后一个键，后面接 line2 或最近按键；鼠标：机身、主屏缩略图、动作说明）、琥珀「按 BOOT 急停」；
 //     HID 在输出时卡片琥珀边。四边琥珀柔光（安全标识）是 ui_border.c 画在 layer_sys 上的，这里不重复；
@@ -162,15 +163,21 @@ static ui_mon_owner_t s_owner;
 static int64_t s_expire_us;          // 0 = 不过期
 static uint32_t s_st_seq;
 
+static bool s_cut;                   // 状态被清掉或过期了、显示还没跟上：不留 LINGER_MS，ui_monitor_visible 立即按没有算
+static volatile bool s_keep;         // 上一轮刷新时有状态以外要显示的理由（实时控制、急停面板）；LVGL 任务写
+
 static ui_hid_source_t s_src;
 
-static const char *const s_state_names[] = {"ready", "running", "stopped", "error"};
+// 「完成」（UI_MON_DONE）：任务做完，用成功色画，不是停止面板
 
-const char *ui_mon_state_name(ui_mon_state_t s) { return (unsigned)s < 4 ? s_state_names[s] : "ready"; }
+static const char *const s_state_names[] = {"ready", "running", "stopped", "error", "done"};
+#define N_STATES ((int)(sizeof(s_state_names) / sizeof(s_state_names[0])))
+
+const char *ui_mon_state_name(ui_mon_state_t s) { return (unsigned)s < N_STATES ? s_state_names[s] : "ready"; }
 
 bool ui_mon_state_parse(const char *name, ui_mon_state_t *out)
 {
-    for (int i = 0; name && i < 4; i++) {
+    for (int i = 0; name && i < N_STATES; i++) {
         if (strcmp(name, s_state_names[i]) == 0) {
             *out = (ui_mon_state_t)i;
             return true;
@@ -187,27 +194,32 @@ void ui_monitor_set(const ui_mon_status_t *st, ui_mon_owner_t owner, uint32_t tt
     s_owner = owner == UI_MON_NONE ? UI_MON_HOST : owner;
     s_expire_us = ttl_ms ? esp_timer_get_time() + (int64_t)ttl_ms * 1000 : 0;
     s_st_seq++;
+    s_cut = false;
     taskEXIT_CRITICAL(&s_mux);
     ui_activity();
 }
 
+// 清掉或过期：不再留 LINGER_MS（那是给网络批次之间不闪用的），下一轮刷新立即收起；
+// 收起之前 ui_monitor_visible 已按收起算（除非还有别的理由要显示：网络来源解锁 / 批次、急停面板）
 void ui_monitor_clear(ui_mon_owner_t owner)
 {
     taskENTER_CRITICAL(&s_mux);
     if (s_owner != UI_MON_NONE && (owner == UI_MON_NONE || owner == s_owner)) {
         s_owner = UI_MON_NONE;
         s_st_seq++;
+        s_cut = true;
     }
     taskEXIT_CRITICAL(&s_mux);
 }
 
-// 持 s_mux：过期就清
+// 持 s_mux：过期就清（同 ui_monitor_clear）
 static bool status_live_locked(void)
 {
     if (s_owner == UI_MON_NONE) return false;
     if (s_expire_us && esp_timer_get_time() >= s_expire_us) {
         s_owner = UI_MON_NONE;
         s_st_seq++;
+        s_cut = true;
         return false;
     }
     return true;
@@ -270,6 +282,7 @@ static void key_token(uint8_t c, uint8_t mods, char *out, size_t n)
 static lv_obj_t *s_root, *s_main, *s_card, *s_corner;
 // 就绪
 static lv_obj_t *s_rdy, *s_r_head, *s_r_sub, *s_r_rule, *s_r_tube, *s_r_boot, *s_r_hint;
+static lv_obj_t *s_r_play, *s_r_tri, *s_r_check;   // B 就绪的圆：播放三角（就绪），完成时换成绿色对勾
 // 输出中
 static lv_obj_t *s_act, *s_ring, *s_pct, *s_medal, *s_medal_ic, *s_halo, *s_ball, *s_a_head, *s_a_sub, *s_a_bot;
 // 回显：键盘（四个修饰键帽 + 最后一个键）与鼠标
@@ -404,12 +417,15 @@ static void build_ready(void)
 {
     s_rdy = ui_box(s_main);
     lv_obj_set_size(s_rdy, UI_W, UI_H);
-    // 渐变播放圆（冰蓝 → 靛紫，同官网按钮）
-    lv_obj_t *play = box(s_rdy, 52 - 24, 58 - 24, 48, 48, UI_C_ACCENT, LV_RADIUS_CIRCLE);
-    lv_obj_set_style_bg_grad_color(play, UI_C_ACCENT2, 0);
-    lv_obj_set_style_bg_grad_dir(play, LV_GRAD_DIR_VER, 0);
-    lv_obj_t *tri = ui_label(play, ui_font(UI_FONT_BODY), lv_color_white(), LV_SYMBOL_PLAY);
-    lv_obj_align(tri, LV_ALIGN_CENTER, 2, 0);   // 三角形重心偏左，往右挪一点看着才居中
+    // 渐变播放圆（冰蓝 → 靛紫，同官网按钮）；完成时换成成功色（令牌 ok）的圆 + 对勾（draw_main 换）
+    s_r_play = box(s_rdy, 52 - 24, 58 - 24, 48, 48, UI_C_ACCENT, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_grad_color(s_r_play, UI_C_ACCENT2, 0);
+    lv_obj_set_style_bg_grad_dir(s_r_play, LV_GRAD_DIR_VER, 0);
+    s_r_tri = ui_label(s_r_play, ui_font(UI_FONT_BODY), lv_color_white(), LV_SYMBOL_PLAY);
+    lv_obj_align(s_r_tri, LV_ALIGN_CENTER, 2, 0);   // 三角形重心偏左，往右挪一点看着才居中
+    s_r_check = ui_icon(s_r_play, UI_IC_CHECK, 24, lv_color_white());
+    lv_obj_center(s_r_check);
+    lv_obj_set_hidden(s_r_check, true);
     s_r_head = text(s_rdy, UI_FONT_TITLE, UI_C_T1, R_HEAD_X, R_HEAD_B, IN_R - R_HEAD_X);
     ui_label_marquee(s_r_head);   // 大字常是宏名：放不下就滚
     s_r_sub = text(s_rdy, UI_FONT_SMALL, UI_C_T2, R_SUB_X, R_SUB_B, IN_R - R_SUB_X);
@@ -698,7 +714,7 @@ static struct {
     // draw_main
     txt_cache_t corner_c, rh_c, rhint_c, ah_c, abot_c, pct_c;
     uint32_t ah_col, abot_col, medal_col, sub_key;
-    int layout, rim, boot_on, medal_ic;
+    int layout, rim, boot_on, medal_ic, r_done;   // r_done：就绪的圆画成完成（0 = 播放，建好时的样子）
     int32_t head_r, head_x;
     bool rule_hidden, tube_hidden, ring_hidden, pct_hidden, medal_hidden, a_dot_hidden, kb_hidden, ms_hidden;
     // draw_stop
@@ -711,7 +727,7 @@ static struct {
 
 // A、C 的「只在变了时改」：文字按指纹记（0 = 还没设过），省内部内存。-2 = 还没设过的数值
 static struct {
-    uint32_t r_kick, corner, r_head, r_sub, r_hint, col[3];
+    uint32_t r_kick, r_kick_col, corner, r_head, r_sub, r_hint, col[3];
     int r_pct;
     uint32_t k_txt, k_right, k_col, k_dot, num, tot, big, big_col, a_head, a_head_col, a_sub, echo, echo_col, a_bot, pct;
     int mode, bar_pct, seg_on;
@@ -764,6 +780,7 @@ static const char *stop_reason(const char *why)
 
 static const char *state_word(ui_mon_state_t s)
 {
+    if (s == UI_MON_DONE) return L("完成", "Done");   // 不标字号（同下）
     switch (s) {
     case UI_MON_RUNNING: return L("运行中", "Running");   // A 的 32 号大字位会放它（没有标题、名字时），不标字号
     case UI_MON_STOPPED: return L("已停止", "Stopped");
@@ -790,8 +807,10 @@ static void ticker(const ui_hid_snap_t *h, char *line, size_t n, int32_t room)
     }
 }
 
-// 键盘回显：修饰键帽（按住或刚点按时冰蓝）+ 最后一个键（按下冰蓝、下沉，松开回弹）；后面接 alt（输出中的 line2）或最近按键
-static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
+// 键盘回显：修饰键帽（按住或刚点按时冰蓝）+ 最后一个键（按下冰蓝、下沉，松开回弹）；后面接 alt（输出中的 line2）或最近按键。
+// hint：还没按过键时放「等待按键」占位——只给实时控制（这页就是在等主机发键）；应用 / 主机设的状态留空，
+// 免得像是它的 line2（12-02 MCP 实测：没给 line2 的进度页显示「等待按键」，误导）
+static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt, bool hint)
 {
     const uint8_t code = h->nrecent ? h->recent_code[h->nrecent - 1] : 0;
     const uint8_t mods = h->nrecent ? h->recent_mods[h->nrecent - 1] : 0;
@@ -861,12 +880,12 @@ static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
         }
     }
 
-    // 尾巴：输出中的 line2，或最近按键（还没按过键时「等待按键」）
+    // 尾巴：输出中的 line2，或最近按键（还没按过键时：实时控制「等待按键」，其它留空）
     const int32_t room = IN_R - s_mc.tail_x;
     set_hidden(s_tail, &s_mc.tail_hidden, room < 24);
     char line[128];
     if (alt && alt[0]) snprintf(line, sizeof(line), "%s", alt);
-    else if (!h->nrecent) snprintf(line, sizeof(line), "%s", L(UI_T20("等待按键"), "No keys yet"));
+    else if (!h->nrecent) snprintf(line, sizeof(line), "%s", hint ? L(UI_T20("等待按键"), "No keys yet") : "");
     else ticker(h, line, sizeof(line), room);
     set_txt(s_tail, &s_mc.tail_c, line);
     set_txt_color(s_tail, &s_mc.tail_col, h->nrecent && !(alt && alt[0]) ? UI_C_T2 : UI_C_T3);
@@ -1007,8 +1026,9 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
     const int32_t right = corner_set(s_corner, &s_mc.corner_c, corner);
 
     // 副标题：就绪 = 模式 · line1（· 来源 · 状态，放得下才加）；输出中 = （模式 ·）line1（· 来源）
-    const char *in[] = {v->mode, v->line1, v->source, head, ui_lang() == UI_LANG_EN ? "en" : "zh"};
-    const uint32_t key = hash_strs(in, 5) | 1u;   // 0 留给「要重拼」
+    // 状态字也算进指纹：就绪 → 完成时名字不变，副标题里的状态字也要换
+    const char *in[] = {v->mode, v->line1, v->source, head, state_word(v->state), ui_lang() == UI_LANG_EN ? "en" : "zh"};
+    const uint32_t key = hash_strs(in, 6) | 1u;   // 0 留给「要重拼」
     char sub[SUB_MAX];
     const bool sub_changed = key != s_mc.sub_key;
     if (sub_changed) {
@@ -1021,7 +1041,15 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
     }
 
     if (!active) {
-        // 就绪（B2）
+        // 就绪（B2）；完成也用这个排法，圆换成成功色（令牌 ok）+ 对勾
+        const int done = v->state == UI_MON_DONE;
+        if (done != s_mc.r_done) {
+            s_mc.r_done = done;
+            lv_obj_set_style_bg_color(s_r_play, done ? UI_C_OK : UI_C_ACCENT, 0);
+            lv_obj_set_style_bg_grad_dir(s_r_play, done ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
+            lv_obj_set_hidden(s_r_tri, done);
+            lv_obj_set_hidden(s_r_check, !done);
+        }
         if (right != s_mc.head_r) {
             s_mc.head_r = right;
             set_w(s_r_head, right - R_HEAD_X);
@@ -1062,7 +1090,7 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
     const bool mouse = mouse_last(h);
     if (!prog) {
         const lv_color_t c = v->live ? (v->live_on ? UI_C_AMBER : UI_C_T3)
-                             : v->state == UI_MON_RUNNING ? UI_C_OK : UI_C_T2;
+                             : v->state == UI_MON_RUNNING || v->state == UI_MON_DONE ? UI_C_OK : UI_C_T2;
         const uint32_t cu = lv_color_to_u32(c);
         if (cu != s_mc.medal_col) {
             s_mc.medal_col = cu;
@@ -1101,7 +1129,7 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
     set_hidden(s_kb, &s_mc.kb_hidden, mouse);
     set_hidden(s_ms, &s_mc.ms_hidden, !mouse);
     if (mouse) draw_mouse(h, now, alt);
-    else draw_keys(h, now, alt);
+    else draw_keys(h, now, alt, v->live);
     // 底行放不下（英文「Press BOOT to stop」）就往左伸到进度环下面（环底在 y=124，字顶约 133，不碰）
     if (set_txt(s_a_bot, &s_mc.abot_c, out ? L(UI_T20("按 BOOT 急停"), "Press BOOT to stop") : v->line2)) {
         const int32_t x = LV_MAX(RING_CX - RING_R, LV_MIN(A_X, IN_R - ui_text_w(s_mc.abot_c.s, UI_FONT_SMALL)));
@@ -1280,7 +1308,8 @@ static void strip_src(const char *line1, const char *src, char *out, size_t n)
 
 // 回显（A、C 只用文字）：最后一个键连同它带的与正在按住的修饰键（A「Ctrl + S」，C「> KEY  Ctrl+S」）；
 // 最后的输入是鼠标时是动作说明（C 用英文短词）。lit = 正按着 / 正在动作（字亮一档）
-static void echo_text(const ui_hid_snap_t *h, uint32_t now, bool c, char *out, size_t n, bool *lit)
+// hint：还没按过键时 C 放「> KEY  --」占位，只给实时控制（同 B 的 draw_keys）；应用 / 主机设的状态留空
+static void echo_text(const ui_hid_snap_t *h, uint32_t now, bool c, bool hint, char *out, size_t n, bool *lit)
 {
     static const char *const ptr[] = {"--", "DRAG", "L-CLICK", "R-CLICK", "M-CLICK", "SIDE", "WHEEL +", "WHEEL -", "ABS", "MOVE"};
     static const char *const arrows[] = {"Right", "Left", "Down", "Up"};
@@ -1294,7 +1323,7 @@ static void echo_text(const ui_hid_snap_t *h, uint32_t now, bool c, char *out, s
         return;
     }
     if (!h->nrecent) {
-        if (c) snprintf(out, n, "> KEY  --");
+        if (c && hint) snprintf(out, n, "> KEY  --");
         return;
     }
     const uint8_t code = h->recent_code[h->nrecent - 1], mods = h->recent_mods[h->nrecent - 1];
@@ -1430,11 +1459,15 @@ static void ac_build(void)
 // 就绪：A 顶行状态字（和大字一样就不放）、C 顶行 READY；名字（和大字不同时）在顶行右边
 static void ac_draw_ready(const mon_view_t *v, const char *head, const char *corner)
 {
-    const bool c = s_style == 'c';
+    const bool c = s_style == 'c', done = v->state == UI_MON_DONE;
+    // 顶行：A 状态字、C READY / DONE；完成用成功色（令牌 ok）
     if (!c) {
         const char *w = state_word(v->state);
         ac_set(s_r_kick, &s_ac.r_kick, strcmp(head, w) ? w : "", 0);
+    } else {
+        ac_set(s_r_kick, &s_ac.r_kick, done ? "DONE" : "READY", 0);
     }
+    set_txt_color(s_r_kick, &s_ac.r_kick_col, done ? UI_C_OK : UI_C_T2);
     ac_right(s_corner, &s_ac.corner, corner, c ? UI_FONT_SMALL : 0, c ? XC_R : XA_R, c ? XC_ROOM : XA_ROOM, &s_ac.corner_w);
     ac_mq(s_r_head, &s_ac.r_head, head);
 
@@ -1538,6 +1571,9 @@ static void ac_draw_active(const mon_view_t *v, const ui_hid_snap_t *h, const ui
     } else if (v->state == UI_MON_RUNNING) {
         dc = UI_C_OK;
         kt = c ? "RUN" : state_word(v->state);
+    } else if (v->state == UI_MON_DONE) {   // 完成（HID 刚停输出的 ACTIVE_MS 里还在这个排法）：绿点「完成」/ DONE
+        dc = UI_C_OK;
+        kt = c ? "DONE" : state_word(v->state);
     } else {
         dc = UI_C_T3;
         kt = c ? "READY" : state_word(v->state);
@@ -1617,7 +1653,7 @@ static void ac_draw_active(const mon_view_t *v, const ui_hid_snap_t *h, const ui
     // 回显
     char e[64];
     bool lit;
-    echo_text(h, now, c, e, sizeof(e), &lit);
+    echo_text(h, now, c, v->live, e, sizeof(e), &lit);
     if (c) {   // 底行左边回显，右边 line2（放得下才放）
         if (ac_set(s_echo, &s_ac.echo, e, UI_FONT_SMALL)) {
             s_ac.echo_w = LV_MIN(label_w(s_echo, e), XC_R3 - XC_L3);
@@ -1780,6 +1816,12 @@ static void mon_update(const ui_model_t *m, uint32_t now)
     ui_mon_status_t st;
     ui_mon_owner_t owner = UI_MON_NONE;
     const bool have = ui_monitor_get(&st, &owner, NULL);
+    // 状态刚被清掉或过期：不留 LINGER_MS，这一轮就按「没有状态」定显示不显示
+    taskENTER_CRITICAL(&s_mux);
+    const bool cut = s_cut;
+    s_cut = false;
+    taskEXIT_CRITICAL(&s_mux);
+    if (cut && !have) s_want_until = 0;
 
     // 急停：只有停下前确实在干活（在输出、队列不空、有按住）才弹停止面板；空闲时的 disarm 是正常收尾
     if (stopped_new) {
@@ -1793,6 +1835,7 @@ static void mon_update(const ui_model_t *m, uint32_t now)
     const bool auto_stop = live_until(&s_stop_until, now);
     const bool app_stop = have && (st.state == UI_MON_STOPPED || st.state == UI_MON_ERROR);
     const bool net = h->armed || (h->batch_on && h->batch_src == 0);
+    s_keep = net || auto_stop;   // 状态以外要显示的理由（ui_monitor_visible 用）
     const bool want = have || net || auto_stop;
     if (want) s_want_until = deadline(now, LINGER_MS);
     const bool show = live_until(&s_want_until, now) || want;
@@ -1849,6 +1892,7 @@ static void mon_destroy(void)
     if (s_root) lv_obj_delete(s_root);   // 动画跟着对象一起删
     s_root = s_main = s_card = s_corner = NULL;
     s_rdy = s_r_head = s_r_sub = s_r_rule = s_r_tube = s_r_boot = s_r_hint = NULL;
+    s_r_play = s_r_tri = s_r_check = NULL;
     s_act = s_ring = s_pct = s_medal = s_medal_ic = s_halo = s_ball = s_a_head = s_a_sub = s_a_bot = NULL;
     s_kb = s_kcap = s_tail = NULL;
     for (int i = 0; i < 4; i++) s_mcap[i] = NULL;
@@ -1869,7 +1913,17 @@ static const ui_cover_t s_view = {
     .bar_name = mon_bar_name,
 };
 
-bool ui_monitor_visible(void) { return s_visible; }
+// 是否在显示。状态刚被清掉 / 过期、刷新（每 50 ms）还没收起时已按收起算，除非还有别的理由要显示
+// （网络来源解锁或有网络批次＝实时控制、急停面板）：POST {"clear":true} 后紧接着的 GET 就是 false
+bool ui_monitor_visible(void)
+{
+    taskENTER_CRITICAL(&s_mux);
+    (void)status_live_locked();   // 到期的这里就清掉（置 s_cut）
+    const bool cut = s_cut;
+    taskEXIT_CRITICAL(&s_mux);
+    if (cut && !s_keep) return false;
+    return s_visible;
+}
 
 void ui_monitor_source(ui_hid_source_t fn)
 {

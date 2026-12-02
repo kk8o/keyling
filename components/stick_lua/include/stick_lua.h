@@ -35,7 +35,9 @@ void lua_app_state_json(cJSON *o);
 // *out 由调用方 cJSON_Delete。timeout_ms 0 = 2000，上限 10000。
 esp_err_t lua_eval(const char *code, uint32_t timeout_ms, cJSON **out);
 
-// 把主机发来的消息交给当前应用的 app.on_message(data)；data 是 JSON 文本。没有应用 ESP_ERR_INVALID_STATE
+// 把主机发来的消息交给当前应用的 app.on_message(data)；data 是 JSON 文本。入队即返回 ESP_OK。
+// 送不到时不入队：没有应用 ESP_ERR_INVALID_STATE；应用处于 error 态 ESP_FAIL（报错原文看 lua_app_state_json 的 error）；
+// 应用没注册 app.on_message ESP_ERR_NOT_SUPPORTED；队列满 ESP_ERR_TIMEOUT
 esp_err_t lua_app_message(const char *json);
 
 // app.emit(data) 的事件环（最近 64 条）：{"next":n,"events":[{"seq":n,"ms":n,"app":"..","data":<JSON>}]}

@@ -12,6 +12,7 @@
 #include "stick_board.h"
 #include "stick_net.h"
 #include "stick_ota.h"
+#include "stick_ui.h"
 #include "lua_priv.h"
 
 #define TIME_VALID   1704067200   // 2024-01-01：早于这个就算没校时
@@ -32,6 +33,8 @@ static int s_id(lua_State *L) { lua_pushstring(L, net_device_id()); return 1; }
 static int s_version(lua_State *L) { lua_pushstring(L, ota_version()); return 1; }
 static int s_build(lua_State *L) { lua_pushstring(L, ota_build_id()); return 1; }
 static int s_uptime(lua_State *L) { lua_pushinteger(L, (lua_Integer)(esp_timer_get_time() / 1000)); return 1; }
+// 系统界面语言 "zh" / "en"（stick lang 切换后立即变）：应用的界面文字照它选中文或英文
+static int s_lang(lua_State *L) { lua_pushstring(L, ui_lang_code()); return 1; }
 
 static int s_time(lua_State *L)
 {
@@ -109,7 +112,8 @@ void lrt_open_sys(lua_State *L)
 {
     static const luaL_Reg sys[] = {
         {"id", s_id},     {"version", s_version}, {"build", s_build}, {"uptime_ms", s_uptime},
-        {"time", s_time}, {"date", s_date},       {"heap", s_heap},   {NULL, NULL},
+        {"time", s_time}, {"date", s_date},       {"heap", s_heap},   {"lang", s_lang},
+        {NULL, NULL},
     };
     luaL_newlib(L, sys);
     lua_setglobal(L, "sys");
@@ -218,7 +222,13 @@ static int set_ref(lua_State *L, int *ref, const char *what)
 }
 
 static int b_on(lua_State *L) { return set_ref(L, &lrt_app(L)->ref_button, "button.on"); }
-static int a_on_message(lua_State *L) { return set_ref(L, &lrt_app(L)->ref_msg, "app.on_message"); }
+static int a_on_message(lua_State *L)
+{
+    lrt_app_t *a = lrt_app(L);
+    set_ref(L, &a->ref_msg, "app.on_message");
+    lrt_msg_handler_note(a);
+    return 0;
+}
 static int a_on_stop(lua_State *L) { return set_ref(L, &lrt_app(L)->ref_stop, "app.on_stop"); }
 static int a_id(lua_State *L) { lua_pushstring(L, lrt_app(L)->id); return 1; }
 

@@ -41,7 +41,10 @@ static pstate_t s_state = P_IDLE;
 static char s_path[SD_PATH_MAX + 1];
 static bool s_app;
 static char s_tag[HID_TAG_MAX + 1];
+// sent：已交给 HID 队列的条数（入队，不等于已执行）；done：本次实际执行完的条数
+// （stick_hid 分来源执行计数 − 开播时的基数 s_exec0，不超过 records；被清掉、没执行的不算）
 static uint32_t s_records, s_sent, s_done, s_duration;
+static uint32_t s_exec0;
 static uint32_t s_size;
 static int64_t s_start_us, s_end_us;
 static const char *s_why;
@@ -226,11 +229,20 @@ static void do_check(void)
 
 // ---------------- 送料（播放任务里） ----------------
 
+// 本次播放实际执行了几条：同来源执行计数 − 开播基数（同来源别处入队的也会算进去，所以封顶 records）
+static uint32_t exec_done(hid_src_t src)
+{
+    const uint32_t n = hid_exec_count(src) - s_exec0;
+    return n < s_records ? n : s_records;
+}
+
 static void play(void)
 {
     const hid_src_t src = src_of(s_app);
     const uint32_t flush0 = hid_flush_count(src);
+    s_exec0 = hid_exec_count(src);   // 第一批入队之前取
     uint32_t next_read = 0;   // 下一条要从卡上读的
+    uint32_t processed = 0;   // 已执行完或已丢弃的条数（按 done_seq 算，只用来判断播完）
     int buf_n = 0, buf_pos = 0;
     s_nb = 0;
     ESP_LOGI(TAG, "开播 %s：%lu 条，约 %lu 秒（%s 来源）", s_path, (unsigned long)s_records,
@@ -301,22 +313,33 @@ static void play(void)
             MX_UNLOCK();
         }
         if (why) break;
-        // 执行进度
+        // 执行进度。done_seq 先取：执行计数与 done_seq 在 stick_hid 同一次持锁里更新，后取的计数不会落后
         const uint32_t done_seq = hid_done_seq();
+        const uint32_t done = exec_done(src);
         MX_LOCK();
         for (int i = 0; i < s_nb; i++)
-            if (s_batches[i].seq <= done_seq) s_done = s_batches[i].cum;
-        const bool all = s_done >= s_records;
+            if (s_batches[i].seq <= done_seq) processed = s_batches[i].cum;
+        s_done = done;
+        const bool all = processed >= s_records;
         MX_UNLOCK();
         if (all) break;
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TICK_MS));
     }
+    // 停播时上面已 hid_cancel（或别处清过队列），被中止的项不会再计入；正常播完时全部已处理
+    const uint32_t done = exec_done(src);
     MX_LOCK();
+    s_done = done;
     if (why) finish_locked(P_STOPPED, why, msg);
     else finish_locked(P_DONE, NULL, NULL);
+    const uint32_t sent = s_sent;
     MX_UNLOCK();
-    if (why) ESP_LOGW(TAG, "停播 %s：%s（已发 %lu / %lu 条）", s_path, why, (unsigned long)s_sent, (unsigned long)s_records);
-    else ESP_LOGI(TAG, "播完 %s", s_path);
+    if (why)
+        ESP_LOGW(TAG, "停播 %s：%s（已执行 %lu / 入队 %lu / 共 %lu 条）", s_path, why, (unsigned long)done,
+                 (unsigned long)sent, (unsigned long)s_records);
+    else if (done < s_records)   // 有项执行失败（帧没发出去）
+        ESP_LOGW(TAG, "播完 %s，但只执行了 %lu / %lu 条", s_path, (unsigned long)done, (unsigned long)s_records);
+    else
+        ESP_LOGI(TAG, "播完 %s（%lu 条）", s_path, (unsigned long)s_records);
 }
 
 static void task(void *arg)

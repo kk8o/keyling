@@ -99,6 +99,11 @@ static uint32_t s_evt_next;
 static char s_warn[256];
 static size_t s_warn_len;
 
+// 当前应用注册了 app.on_message：Lua 任务登记时写，HTTP 线程（lua_app_message）只读
+static volatile bool s_has_msg;
+// 状态「应用按键已暂停」与 stick_hid 的暂停标记对齐：读标记与置位 / 清除要成对，几个任务都会调
+static SemaphoreHandle_t s_pause_mux;
+
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 static void info_set(app_state_t st, const char *id, const char *err)
@@ -108,6 +113,36 @@ static void info_set(app_state_t st, const char *id, const char *err)
     if (id) strlcpy(s_run_id, id, sizeof(s_run_id));
     if (err) strlcpy(s_err, err, sizeof(s_err));
     xSemaphoreGive(s_info_mux);
+}
+
+// 按 stick_hid 的暂停标记置上或清掉 HID_APP_PAUSED（detail 应用编号）。
+// 暂停只在急停（hid_stop）时发生，恢复与清除经本组件（hid_app_resume、hid_app_allow），所以这几处之后各调一次就够
+static void paused_sync(void)
+{
+    if (!s_pause_mux) return;
+    xSemaphoreTake(s_pause_mux, portMAX_DELAY);
+    if (hid_app_paused()) {
+        char id[LRT_ID_MAX + 1];
+        xSemaphoreTake(s_info_mux, portMAX_DELAY);
+        strlcpy(id, s_run_id, sizeof(id));
+        xSemaphoreGive(s_info_mux);
+        status_set(STATUS_HID_APP_PAUSED, -1, id);
+    } else {
+        status_clear(STATUS_HID_APP_PAUSED);
+    }
+    xSemaphoreGive(s_pause_mux);
+}
+
+// 急停（BOOT 或主机）都发 HID_STOPPED：发的时候 stick_hid 已经记下暂停，这里跟着置状态
+static void on_status(const status_msg_t *m, void *ctx)
+{
+    (void)ctx;
+    if (m->id == STATUS_HID_STOPPED && m->op == STATUS_OP_EVENT) paused_sync();
+}
+
+void lrt_msg_handler_note(lrt_app_t *a)
+{
+    if (a == &s_app) s_has_msg = a->ref_msg != LUA_NOREF;
 }
 
 // ---------- 日志 ----------
@@ -467,6 +502,7 @@ static void app_fail(lrt_app_t *a)
     if (a->perm_hid) {
         hid_app_allow(false);
         sd_play_stop(true);
+        paused_sync();   // 关应用来源同时清掉暂停标记
     }
     info_set(ST_ERROR, NULL, s_errmsg);
     status_event(STATUS_APP_ERROR, -1, a->id);
@@ -526,9 +562,11 @@ static void do_stop(bool show_home)
         close_state(&s_app);
         ESP_LOGI(TAG, "应用 %s 已停止", s_app.id);
     }
+    s_has_msg = false;
     if (s_app.perm_hid) {
         hid_app_allow(false);
         s_app.perm_hid = false;
+        paused_sync();
     }
     info_set(ST_STOPPED, "", "");
     if (show_home) ui_home_show(true);
@@ -633,7 +671,10 @@ static esp_err_t do_start(const char *id)
     xSemaphoreGive(s_info_mux);
     info_set(ST_RUNNING, id, "");
     ui_home_show(false);
-    if (perm_hid) hid_app_allow(true);
+    if (perm_hid) {
+        hid_app_allow(true);   // 新开的应用来源不带暂停
+        paused_sync();
+    }
     ESP_LOGI(TAG, "启动应用 %s%s", id, perm_hid ? "（hid）" : "");
 
     int rc = new_state(&s_app);
@@ -817,7 +858,7 @@ static void on_button(button_event_t e, void *ctx)
     // stick_hid 先于本订阅处理同一个按下（急停），所以这里读到的是这一按的结论
     const bool stop = hid_press_was_stop();
     // 急停暂停了本应用的 HID：人再按一下（不是急停的那一按）的手势就恢复，应用回调里马上能发
-    if (b >= 2 && !stop && s_app.perm_hid) hid_app_resume();
+    if (b >= 2 && !stop && s_app.perm_hid && hid_app_resume()) paused_sync();
     ev_t ev = {.kind = EV_BUTTON, .btn = b, .stop = stop};
     xQueueSend(s_q, &ev, 0);
 }
@@ -892,13 +933,16 @@ esp_err_t lua_rt_init(void)
     s_req_mux = xSemaphoreCreateMutex();
     s_info_mux = xSemaphoreCreateMutex();
     s_evt_mux = xSemaphoreCreateMutex();
+    s_pause_mux = xSemaphoreCreateMutex();
     s_q = xQueueCreate(QUEUE_LEN, sizeof(ev_t));
-    if (!s_req_mux || !s_info_mux || !s_evt_mux || !s_q) return ESP_ERR_NO_MEM;
+    if (!s_req_mux || !s_info_mux || !s_evt_mux || !s_pause_mux || !s_q) return ESP_ERR_NO_MEM;
     s_task = xTaskCreateStaticPinnedToCore(lua_task, "lua", TASK_STACK,  // IDF 的栈深度以字节计
                                            NULL, TASK_PRIO, s_stack, &s_tcb, TASK_CORE);
     if (!s_task) return ESP_ERR_NO_MEM;
     esp_err_t err = button_subscribe(on_button, NULL);
     if (err != ESP_OK) ESP_LOGW(TAG, "按键订阅失败：%s", esp_err_to_name(err));
+    err = status_subscribe(on_status, NULL);   // 急停后置「应用按键已暂停」
+    if (err != ESP_OK) ESP_LOGW(TAG, "状态订阅失败：%s", esp_err_to_name(err));
     ESP_LOGI(TAG, "%s 运行时就绪", LUA_RELEASE);
     return ESP_OK;
 }
@@ -962,6 +1006,9 @@ esp_err_t lua_app_message(const char *json)
 {
     if (!s_q || s_state == ST_STOPPED) return ESP_ERR_INVALID_STATE;
     if (!json) return ESP_ERR_INVALID_ARG;
+    // 送不到的消息不入队，直接报：error 态的应用不跑回调；没注册 app.on_message 的收不了
+    if (s_state == ST_ERROR) return ESP_FAIL;
+    if (!s_has_msg) return ESP_ERR_NOT_SUPPORTED;
     char *copy = strdup(json);
     if (!copy) return ESP_ERR_NO_MEM;
     ev_t ev = {.kind = EV_MSG, .json = copy};

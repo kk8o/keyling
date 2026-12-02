@@ -28,8 +28,9 @@ def test_boots_list_and_ended(client, fake):
     assert [b["n"] for b in r["boots"]] == [1, 2, 3]
     b1, b2, b3 = r["boots"]
     assert b1 == {"n": 1, "name": "000001-d801ac74-poweron.log", "path": "/stick/logs/000001-d801ac74-poweron.log",
-                  "build": "d801ac74", "reason": "poweron", "size": len("# 头 1\nI (1) a: one\n".encode()),
-                  "ended": "panic"}
+                  "build": "d801ac74", "reason": "poweron", "cause": None,
+                  "size": len("# 头 1\nI (1) a: one\n".encode()), "ended": "panic", "ended_cause": None,
+                  "started_at": None, "started_from": None, "modified_at": None}   # 没有校时行、没有文件时间
     assert b2["ended"] == "task_wdt" and b3["ended"] == "running" and b3["build"] == "1234abcd"
 
 
@@ -140,7 +141,7 @@ def test_tail_reads_only_the_end(client, fake):
     r = ops.log_boot(client, 1, tail=3)
     assert r["lines"] == lines[-3:]
     gets = [x for x in fake.dev.requests if x.startswith("GET /v1/sd?")]
-    assert len(gets) == 1          # 一块就够，不把整个文件读下来
+    assert len(gets) == 1          # 一块就够，不把整个文件读下来（这是当前这次：开机时刻按运行时长推，不读开头）
 
 
 def test_tail_across_chunks(client, fake):
@@ -196,12 +197,14 @@ def test_cli_boots_table(fake, key, capsys):
     base = ["--url", fake.url, "--key", key.hex()]
     assert main(base + ["logs", "--boots"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0].split() == ["编号", "构建", "大小", "开机原因", "结束方式"]
-    assert out[1].split()[:2] == ["000001", "d801ac74"] and out[1].split()[-1] == "崩溃"
+    assert out[0].split() == ["编号", "开机时刻", "构建", "大小", "开机原因", "结束方式"]
+    assert out[1].split()[:3] == ["000001", "-", "d801ac74"] and out[1].split()[-1] == "崩溃"
     assert out[2].split()[-1] == "看门狗" and out[3].split()[-1] == "运行中" and out[4].split()[-1] == "未知"
     assert "B" in out[1]
     assert [ended_text(x) for x in ("poweron", "sw", "brownout", "int_wdt", "wdt", "deepsleep", None)] == \
         ["断电", "软件重启", "欠压", "看门狗", "看门狗", "deepsleep", "未知"]
+    assert ended_text("sw_ota") == ended_text("sw", "ota") == "软件重启（OTA 更新）"
+    assert ended_text("int_wdt_crash_test") == "看门狗（崩溃演练）"
     fake.dev.sd_present = False
     assert main(base + ["logs", "--boots"]) == 0
     assert "TF 卡" in capsys.readouterr().out

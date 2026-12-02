@@ -64,6 +64,7 @@ def _lo(s: str) -> str:
 
 _KEYS_LO = {_lo(k) for k in KEYS87}
 _KEYS_UP = set(KEYS87)
+_KEYS_EXT_LO = {_lo(k) for k in hidtl.KEYS} - _KEYS_LO   # hidtl 认、宏不认的键（F13–F24、NUMLOCK）
 # JS 的 String.prototype.trim 去掉的空白（Python 的 strip() 还会去 \x1c–\x1f、\x85，不一样）
 _JS_WS = "\t\n\v\f\r              " \
          "    　﻿"
@@ -219,6 +220,11 @@ def _key_why(v, field: str, allow_all: bool = False) -> Optional[str]:
         if c[1] and field != "up":
             return f"未知键名 {v}（写 {_j({field: c[0], 'mods': ['shift']})}）"
         return f"未知键名 {v}（键名写 {c[0]}）"
+    if _lo(v) in _KEYS_EXT_LO:
+        return (f"未知键名 {v}（宏只认标准 87 键，{v.upper()} 不在里面：换成不常用的 87 键如 PAUSE、SCROLLLOCK；"
+                "一定要它就不用宏：stick_hid_play extended=true（命令行 hid-play --extended）、带 hid 权限的 Lua 应用、"
+                "或 TF 卡上的时间线（stick_sd_put actions=… extended=true，再 stick_sd_play）"
+                + ("；up 还认 all" if allow_all else "") + "）")
     return f"未知键名 {v}（只认标准 87 键" + ("，或 all" if allow_all else "") + "）"
 
 

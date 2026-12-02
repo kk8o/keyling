@@ -116,7 +116,7 @@ call("http://192.168.1.50", KEY, "POST", "/v1/hid/arm", {"seconds": 60})
 ]}
 ```
 
-- 动作入队即返回，接口不等执行完。要知道是否发完，查 `GET /v1/hid` 的 `done_seq`。
+- 动作入队即返回，接口不等执行完。要知道是否发完，查 `GET /v1/hid`：`done_seq` 不小于这批的 `seq` 说明这批已处理完，但被清掉（租约到期、急停等）的也算处理完；再看 `last_drop`（最近一次清队列丢掉的批次区间与原因）和 `dropped`（累计丢弃的项数）有没有涉及这批，才知道是执行完了还是被丢了。`executed` 是累计实际执行的项数。
 - 没解锁：403 `hid_locked`。电脑没有识别到设备：503 `not_mounted`。队列装不下整批：429 `queue_full`。动作写法不对：400 `bad_action`，整批不入队。
 - 一次最多 512 个动作，队列共 4096 项。
 - 动作的全部写法与字段见[接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)；键名、修饰名、鼠标键与多媒体名见[名字表](/docs/api/hid#names)。
@@ -149,7 +149,7 @@ Content-Type: application/octet-stream
 
 ## 监视页
 
-`POST /v1/monitor` 设置监视页显示的名字、状态、步数与进度，整体替换；带 `ttl_s`（默认 60 秒）过期自动清除，`{"clear": true}` 立即清除。它只改屏幕，不发任何输入；脚本操作电脑时应当用它告诉用户正在做什么。与应用的 `monitor.set` 后设的覆盖先设的；都没设时，网络来源解锁或正在执行会自动显示「实时控制」。
+`POST /v1/monitor` 设置监视页显示的名字、状态、步数与进度，整体替换；带 `ttl_s`（1–3600 秒，默认 60）过期自动清除，每次设置都重新计时，要显示更久就在到期前再设；`{"clear": true}` 立即清除，不管是谁设的。过期或清除后监视页立即收起。`state` 可以是 `ready`、`running`、`done`（完成，绿色）、`stopped`、`error`。它只改屏幕，不发任何输入；脚本操作电脑时应当用它告诉用户正在做什么。与应用的 `monitor.set` 后设的覆盖先设的；都没设时，网络来源解锁或正在执行会自动显示「实时控制」。
 
 监视页的样子见 [监视页](/docs/hardware#监视页)，字段见 [接口参考：POST /v1/monitor](/docs/api/hid#post-v1-monitor)。
 
@@ -161,7 +161,7 @@ Content-Type: application/octet-stream
 {"data": {"cmd": "select", "name": "示例", "where": "fs"}}
 ```
 
-`POST /v1/apps/msg`，`cmd` 可以是 `select`、`run`、`stop`、`reload`。播放器的回应从 `GET /v1/apps/events` 读。宏的格式见 [宏](/docs/macros)。
+`POST /v1/apps/msg`，`cmd` 可以是 `select`、`run`、`stop`、`reload`。`run` 可带 `rounds`（1–20）跑满这么多轮就停。播放器的回应从 `GET /v1/apps/events` 读：`done`、`stopped`、`error` 事件带 `sent_keys`，即这次运行实际发出的键盘鼠标动作数。没有应用在跑时回 409 `no_app_running`，播放器出错停着时回 409 `app_error`。宏的格式见 [宏](/docs/macros)。
 
 ## 用 Python 库
 

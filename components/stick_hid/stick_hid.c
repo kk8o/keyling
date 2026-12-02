@@ -9,6 +9,8 @@
 //
 // done_seq：seq ≤ done_seq 的批次都已发完或已丢弃。队列按 seq 排序，所以不在执行时
 // = 队首 seq − 1（队列空 = last_seq），只增不减。
+// 它分不出执行完还是丢了：每项另记一次，执行完进 executed（s_sent，分来源 s_exec），丢了进 dropped
+// （清队列时队列里的项与被中止的当前项，记 last_drop；执行失败的也算）。
 //
 // 电脑端卡键：设备重启（含崩溃）、拔插、挂起后，电脑把它当新设备或旧状态没收到松开，之前按住的键一直按着
 // （补发全零报告没用，11-30 实测）。所以输出任务每发一帧就把电脑端的按住状态记进 RTC 不掉电内存（s_rtc_held）；
@@ -100,7 +102,15 @@ static SemaphoreHandle_t s_lock;
 static hid_item_t *s_q;
 static uint16_t s_head, s_count;
 static uint32_t s_last_seq, s_done_seq;
-static uint32_t s_sent;                     // 发完的动作数（text 按字符计）
+static uint32_t s_sent;                     // 实际执行完的项数，全部来源（text 按字符计，wait 也算一项）= executed
+static uint32_t s_exec[2];                  // 同上，按来源分（hid_exec_count；卡上播放据此算 done）
+// 丢弃计数：每一项要么执行完（s_sent）、要么丢弃（s_dropped），只算一次。
+// 清队列时队列里的项与被中止的当前项算丢弃（记进 last_drop）；没被清却执行失败（帧没发出去）的项也算丢弃，但不改 last_drop
+static uint32_t s_dropped;
+static struct {
+    const char *why;                        // 静态字符串；NULL = 还没丢过（只记丢了至少一项的那次清队列）
+    uint32_t seq_from, seq_to, items;
+} s_last_drop;
 static bool s_armed, s_app, s_release;
 static bool s_app_paused;                   // 急停关掉了开着的应用来源，等实体按键恢复
 static volatile bool s_press_stop;          // 最近一次按下 BOOT 是急停
@@ -185,35 +195,60 @@ esp_err_t hid_usb_mode_set(hid_usb_mode_t mode)
 
 // ---------------- 队列 ----------------
 
-// 调用方持锁：丢掉整个队列、中止当前项，要求输出任务松开一切
 static uint32_t s_flushes[2];               // 各来源被清过几次（卡上播放据此发现被清、就此停下）
 
-static void flush_locked(void)
+// 调用方持锁：记下一次清队列丢掉的项（0 项不记，免得正常收尾的空清盖掉有内容的那次）。
+// why：lease / idle / disarm / stop / lock / cancel / app_off / usb / reboot（GET /v1/hid 的 last_drop.why）
+static void drop_note_locked(const char *why, uint32_t seq_from, uint32_t seq_to, uint32_t items)
+{
+    if (!items) return;
+    s_dropped += items;
+    s_last_drop.why = why;
+    s_last_drop.seq_from = seq_from;
+    s_last_drop.seq_to = seq_to;
+    s_last_drop.items = items;
+}
+
+// 调用方持锁：丢掉整个队列、中止当前项，要求输出任务松开一切。返回丢掉几项（含被中止的当前项）
+static uint32_t flush_locked(const char *why)
 {
     s_flushes[HID_SRC_NET]++;
     s_flushes[HID_SRC_APP]++;
+    // 队列按 seq 排序，正在执行的项不晚于队首
+    const uint32_t items = (uint32_t)s_count + (s_running ? 1 : 0);
+    const uint32_t from = s_running ? s_run_seq : (s_count ? s_q[s_head].seq : 0);
+    const uint32_t to = s_count ? s_q[(s_head + s_count - 1) % HID_QUEUE_MAX].seq : s_run_seq;
+    drop_note_locked(why, from, to, items);
     s_count = 0;
     s_head = 0;
     s_done_seq = s_last_seq;
     s_batch.on = false;
     s_gen++;
     s_release = true;
+    return items;
 }
 
 // 调用方持锁：只丢掉 src 来源的项（另一来源的保留、次序不变），要求输出任务松开一切。
-// 正在执行的项属于 src 才中止；done_seq 按剩余项重算，不回退。
-static void flush_src_locked(hid_src_t src)
+// 正在执行的项属于 src 才中止；done_seq 按剩余项重算，不回退。返回丢掉几项（含被中止的当前项）
+static uint32_t flush_src_locked(hid_src_t src, const char *why)
 {
     s_flushes[src]++;
+    const bool stop_run = s_running && s_run_src == src;
+    uint32_t items = stop_run ? 1 : 0, from = stop_run ? s_run_seq : 0, to = stop_run ? s_run_seq : 0;
     uint16_t keep = 0;
     for (uint16_t i = 0; i < s_count; i++) {
         const hid_item_t *it = &s_q[(s_head + i) % HID_QUEUE_MAX];
-        if (it->src == src) continue;
+        if (it->src == src) {   // 队列按 seq 排序：第一个丢的最小、最后一个最大
+            if (!items) from = it->seq;
+            to = it->seq;
+            items++;
+            continue;
+        }
         if (keep != i) s_q[(s_head + keep) % HID_QUEUE_MAX] = *it;
         keep++;
     }
     s_count = keep;
-    const bool stop_run = s_running && s_run_src == src;
+    drop_note_locked(why, from, to, items);
     if (stop_run) s_gen++;
     uint32_t done = s_last_seq;
     if (s_running && !stop_run) done = s_run_seq - 1;
@@ -221,6 +256,7 @@ static void flush_src_locked(hid_src_t src)
     if (done > s_done_seq) s_done_seq = done;
     if (s_batch.on && s_batch.src == src) s_batch.on = false;
     s_release = true;
+    return items;
 }
 
 bool hid_tag_valid(const char *tag)
@@ -469,7 +505,7 @@ void hid_cancel(hid_src_t src)
 {
     if (!s_lock) return;
     LOCK();
-    flush_src_locked(src);
+    flush_src_locked(src, "cancel");
     UNLOCK();
     wake();
 }
@@ -479,6 +515,15 @@ uint32_t hid_flush_count(hid_src_t src)
     if (!s_lock) return 0;
     LOCK();
     const uint32_t n = s_flushes[src];
+    UNLOCK();
+    return n;
+}
+
+uint32_t hid_exec_count(hid_src_t src)
+{
+    if (!s_lock || (unsigned)src >= sizeof(s_exec) / sizeof(s_exec[0])) return 0;
+    LOCK();
+    const uint32_t n = s_exec[src];
     UNLOCK();
     return n;
 }
@@ -545,7 +590,7 @@ static void lease_expire(bool idle)
         UNLOCK();
         return;
     }
-    flush_src_locked(HID_SRC_NET);
+    const uint32_t dropped = flush_src_locked(HID_SRC_NET, why);
     s_armed = false;
     set_stopped_locked(why);
     esp_timer_stop(s_arm_timer);        // 锁内停：不会和并发的续期打架
@@ -553,9 +598,9 @@ static void lease_expire(bool idle)
     wake();
     status_clear(STATUS_HID_ARMED);
     status_event(STATUS_HID_STOPPED, -1, why);
-    if (idle) ESP_LOGW(TAG, "网络来源按着键 %lld 秒没有新动作：当主机没了，清网络来源、松开全部、上锁",
-                       NET_IDLE_HELD_US / 1000000);
-    else ESP_LOGW(TAG, "租约到期：清网络来源、松开全部、上锁");
+    if (idle) ESP_LOGW(TAG, "网络来源按着键 %lld 秒没有新动作：当主机没了，清网络来源（丢 %lu 项）、松开全部、上锁",
+                       NET_IDLE_HELD_US / 1000000, (unsigned long)dropped);
+    else ESP_LOGW(TAG, "租约到期：清网络来源（丢 %lu 项）、松开全部、上锁", (unsigned long)dropped);
 }
 
 // 持锁：网络来源按着键（应用来源关着，按着的只能是网络来源的）、没有排队或在执行的项，
@@ -622,7 +667,7 @@ void hid_app_allow(bool allow)
     const bool closing = s_app && !allow;
     s_app = allow;
     s_app_paused = false;
-    if (closing) flush_src_locked(HID_SRC_APP);   // 清掉应用项、松开全部；网络项照常
+    if (closing) flush_src_locked(HID_SRC_APP, "app_off");   // 清掉应用项、松开全部；网络项照常
     UNLOCK();
     if (closing) wake();
     ESP_LOGI(TAG, "应用来源%s", allow ? "开" : "关");
@@ -633,7 +678,8 @@ void hid_stop(const char *why)
     if (!s_lock) return;
     if (!why) why = "";
     LOCK();
-    flush_locked();
+    // last_drop.why：主机急停（POST /v1/hid/disarm 调 hid_stop("host")）记 disarm，其余（BOOT 等）记 stop
+    const uint32_t dropped = flush_locked(strcmp(why, "host") == 0 ? "disarm" : "stop");
     s_armed = false;
     if (s_app) s_app_paused = true;
     s_app = false;
@@ -643,7 +689,7 @@ void hid_stop(const char *why)
     wake();
     status_clear(STATUS_HID_ARMED);
     status_event(STATUS_HID_STOPPED, -1, why);
-    ESP_LOGW(TAG, "急停：%s", why);
+    ESP_LOGW(TAG, "急停：%s（丢 %lu 项）", why, (unsigned long)dropped);
 }
 
 void hid_lock(void)
@@ -651,13 +697,13 @@ void hid_lock(void)
     if (!s_lock) return;
     LOCK();
     const bool was = s_armed;
-    flush_src_locked(HID_SRC_NET);
+    const uint32_t dropped = flush_src_locked(HID_SRC_NET, "lock");
     s_armed = false;
     esp_timer_stop(s_arm_timer);
     UNLOCK();
     wake();
     status_clear(STATUS_HID_ARMED);
-    if (was) ESP_LOGI(TAG, "网络来源收尾上锁：清网络来源、松开全部");
+    if (was || dropped) ESP_LOGI(TAG, "网络来源收尾上锁：清网络来源（丢 %lu 项）、松开全部", (unsigned long)dropped);
 }
 
 bool hid_app_paused(void)
@@ -698,10 +744,10 @@ void hid_core_usb_lost(void)
     if (!s_lock) return;
     LOCK();
     const bool busy = s_count > 0 || s_active;
-    flush_locked();
+    const uint32_t dropped = flush_locked("usb");
     UNLOCK();
     wake();
-    if (busy) ESP_LOGW(TAG, "USB 断开或挂起，丢掉未发的动作");
+    if (busy) ESP_LOGW(TAG, "USB 断开或挂起，丢掉未发的动作（%lu 项）", (unsigned long)dropped);
 }
 
 // ---------------- 输出 ----------------
@@ -805,7 +851,7 @@ static void hid_shutdown(void)
 {
     if (!s_lock || !hid_mounted()) return;
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(SHUTDOWN_WAIT_MS)) != pdTRUE) return;
-    flush_locked();
+    flush_locked("reboot");
     xSemaphoreGive(s_lock);
     wake();
     for (int i = 0; i < SHUTDOWN_WAIT_MS / 5 && held_dirty(&s_hrec); i++) vTaskDelay(pdMS_TO_TICKS(5));
@@ -1156,10 +1202,14 @@ static void out_task(void *arg)
             LOCK();
             s_running = false;
             if (it.src == HID_SRC_NET) s_net_last_us = end;
+            // 代号变了：这项被清队列中止，清的时候已算进丢弃；没变却失败（帧没发出去）在这里算丢弃
             if (ok && gen == s_gen) {
                 mon_note_locked(&it);
                 s_sent++;
+                s_exec[it.src]++;
                 if (s_batch.on && s_batch.seq == it.seq) s_batch.done++;
+            } else if (gen == s_gen) {
+                s_dropped++;
             }
             // 不在执行了：队首之前的批次都已发完或已丢弃（失败的项也算丢弃）
             const uint32_t done = s_count ? s_q[s_head].seq - 1 : s_last_seq;
@@ -1199,7 +1249,8 @@ void hid_state_json(cJSON *o)
     const bool armed = armed_locked();
     const int32_t left = armed_left_s_locked();
     const bool app = s_app, app_paused = s_app_paused;
-    const uint32_t queue = s_count, sent = s_sent, last = s_last_seq, done = s_done_seq;
+    const uint32_t queue = s_count, sent = s_sent, last = s_last_seq, done = s_done_seq, dropped = s_dropped;
+    const typeof(s_last_drop) last_drop = s_last_drop;
     const bool stopped = s_stopped;
     char why[sizeof(s_stop_why)];
     memcpy(why, s_stop_why, sizeof(why));
@@ -1221,9 +1272,20 @@ void hid_state_json(cJSON *o)
     cJSON_AddBoolToObject(o, "active", s_active);
     cJSON_AddNumberToObject(o, "queue", queue);
     cJSON_AddNumberToObject(o, "queue_max", HID_QUEUE_MAX);
-    cJSON_AddNumberToObject(o, "sent", sent);
+    cJSON_AddNumberToObject(o, "sent", sent);            // 旧名，同 executed，留着兼容
+    cJSON_AddNumberToObject(o, "executed", sent);        // 开机以来实际执行完的项数（全部来源）
+    cJSON_AddNumberToObject(o, "dropped", dropped);      // 开机以来丢弃的项数（清队列丢的 + 执行失败的）
     cJSON_AddNumberToObject(o, "last_seq", last);
-    cJSON_AddNumberToObject(o, "done_seq", done);
+    cJSON_AddNumberToObject(o, "done_seq", done);        // seq ≤ done_seq 的批次都已执行完或已丢弃
+    if (last_drop.why) {   // 最近一次丢了项的清队列
+        cJSON *d = cJSON_AddObjectToObject(o, "last_drop");
+        cJSON_AddStringToObject(d, "why", last_drop.why);
+        cJSON_AddNumberToObject(d, "seq_from", last_drop.seq_from);
+        cJSON_AddNumberToObject(d, "seq_to", last_drop.seq_to);
+        cJSON_AddNumberToObject(d, "items", last_drop.items);
+    } else {
+        cJSON_AddNullToObject(o, "last_drop");
+    }
     cJSON *l = cJSON_AddObjectToObject(o, "leds");
     cJSON_AddBoolToObject(l, "num", leds & 0x01);
     cJSON_AddBoolToObject(l, "caps", leds & 0x02);
@@ -1332,6 +1394,7 @@ static void restart_cb(void *arg) { esp_restart(); }
 
 void hid_schedule_restart(uint32_t delay_ms)
 {
+    net_set_restart_cause("usb");   // 下次开机黑匣子文件名记 sw_usb
     esp_timer_stop(s_restart_timer);
     esp_timer_start_once(s_restart_timer, (uint64_t)delay_ms * 1000);
 }

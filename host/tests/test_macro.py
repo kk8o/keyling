@@ -296,9 +296,11 @@ end
 function hid.play(s) local r, e = py.hid("play", (s:gsub(".", function(c) return string.format("%02x", c:byte()) end))) chk(e) return r end
 function hid.ready() return py.hid_ready() end
 function hid.busy() return py.hid_busy() end
+function hid.paused() return py.hid_paused() end
 monitor = {set = function(t) chk(py.monitor(t)) end, clear = function() py.monitor(nil) end,
            visible = function() return true end}
-sys = {uptime_ms = function() return py.now() end, id = function() return "stick-fake01" end}
+sys = {uptime_ms = function() return py.now() end, id = function() return "stick-fake01" end,
+       lang = function() return py.lang() end}
 log = {i = function(...) py.log("I", ...) end, w = function(...) py.log("W", ...) end,
        e = function(...) py.log("E", ...) end}
 print = log.i
@@ -320,6 +322,8 @@ class Sim:
         self.events, self.logs, self.hid_log, self.mon = [], [], [], None
         self.busy_until = 0
         self.locked = False
+        self.paused = False   # hid.paused()：急停暂停了应用按键
+        self.lang = "zh"      # sys.lang()
         self.ready, self.card, self.deny_prefix = ready, card, deny_prefix
         self.fs = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (fs or {}).items()}
         self.sd = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (sd or {}).items()}
@@ -462,6 +466,7 @@ class Sim:
             "sd_ready": lambda: sim.card, "sd_read": sd_read, "sd_list": sd_list,
             "hid": hid_call, "hid_ready": lambda: sim.ready and not sim.locked,
             "hid_busy": lambda: sim.now < sim.busy_until,
+            "hid_paused": lambda: sim.paused, "lang": lambda: sim.lang,
             "monitor": monitor, "now": lambda: sim.now,
             "log": lambda lvl, *a: sim.logs.append(f"{lvl} " + " ".join(str(x) for x in a)),
         }

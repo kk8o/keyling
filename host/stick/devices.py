@@ -59,11 +59,13 @@ def select(dev_id: Optional[str] = None) -> tuple[str, dict]:
         if len(hits) == 1:
             return hits[0], devs[hits[0]]
         if not hits:
-            raise StickError("unknown_device", f"没配对过 {dev_id}：先 stick pair")
+            raise StickError("unknown_device", f"没配对过 {dev_id}"
+                              + (f"（已配对：{'、'.join(devs)}）" if devs else "")
+                              + "：先配对（stick pair --wifi / stick_pair wifi=true）；列设备用 stick ls / stick_ls")
         raise StickError("ambiguous_device", f"{dev_id} 对得上多台：{', '.join(hits)}")
     if len(devs) == 1:
         k = next(iter(devs))
         return k, devs[k]
     if not devs:
-        raise StickError("no_device", "还没有配对的设备：先 stick usb-flash 或 stick pair")
-    raise StickError("ambiguous_device", f"有多台设备，用 -d 指定：{', '.join(devs)}")
+        raise StickError("no_device", "还没有配对的设备：先配对（stick pair --wifi / stick_pair wifi=true；新板子 stick usb-flash）")
+    raise StickError("ambiguous_device", f"有多台设备，指定一台（命令行 -d，MCP device=）：{', '.join(devs)}")

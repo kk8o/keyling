@@ -145,7 +145,7 @@ The device remembers which keys the computer sees as held. After it reconnects t
 - The macro player is not running. Open the device web app; the home page will say so. Click **Start**. You can turn on starting it at boot in **Settings**.
 - No current macro is selected. On the **Macros** page, click **Set as current** on a macro.
 - An agent or the CLI has armed output: pressing BOOT is then an emergency stop, and the macro player doesn't receive the click.
-- You just triggered an emergency stop: press BOOT once more to resume (click, double-click or long press); clicks after that run the macro.
+- You just triggered an emergency stop: the status bar shows **App keys paused** and the macro player shows **Hold BOOT to resume**. Hold BOOT for about 1 second to resume; clicks after that run the macro. A click also resumes, but it runs the current macro at the same time.
 - A click takes effect 0.3 seconds after release, so that it can be told apart from a double-click.
 
 ### The macro won't save
@@ -205,6 +205,8 @@ The device is in the rescue firmware. Return to the kernel as described in [Resc
 ### I want logs from before a restart or crash
 
 With a microSD card inserted, the black-box log is available: `stick logs --boots`, `stick logs --boot -1 --tail 100`.
+
+There is one file per boot, and its name gives the reason for that boot, for example `000124-d801ac74-sw_ota.log`: `sw_ota` is a restart after an update, `sw_net` a restart over the network, `panic` a crash. To see how a boot ended, look at the name of the next file.
 
 ## Other
 

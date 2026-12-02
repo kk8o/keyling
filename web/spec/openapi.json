@@ -334,10 +334,10 @@
         ],
         "operationId": "post_v1_reboot",
         "summary": "回复后 0.5 秒重启",
-        "description": "重启前先松开所有键。新内核待确认时重启等于回滚（引导程序回到上一版本）；不要请求体",
+        "description": "重启前先松开所有键。新内核待确认时重启等于回滚（引导程序回到上一版本）；不要请求体。下次开机 GET /v1/info 的 restart_cause 为 net",
         "x-en": {
           "summary": "Restart 0.5 s after replying",
-          "description": "Releases all keys first. Restarting a new kernel that awaits confirmation rolls it back (the bootloader returns to the previous version); no request body"
+          "description": "Releases all keys first. Restarting a new kernel that awaits confirmation rolls it back (the bootloader returns to the previous version); no request body. After it, restart_cause in GET /v1/info is net"
         },
         "x-risk": "reboot",
         "responses": {
@@ -1435,10 +1435,10 @@
         ],
         "operationId": "get_v1_hid",
         "summary": "HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）",
-        "description": "随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq",
+        "description": "随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq。done_seq 把丢弃的也算处理完：要断定执行完，再看 last_drop（seq_from ≤ seq ≤ seq_to 说明这批有项被丢，why 写原因）或 dropped 比发之前大了没有",
         "x-en": {
           "summary": "HID state: lease left, queue, held keys, LEDs (Num / Caps / Scroll)",
-          "description": "Read-only; changes nothing. To wait for a batch, sleep until its planned end, then check that done_seq is at least the batch's seq"
+          "description": "Read-only; changes nothing. To wait for a batch, sleep until its planned end, then check that done_seq is at least the batch's seq. done_seq also counts dropped items as handled: to be sure a batch was executed, also check last_drop (seq_from ≤ seq ≤ seq_to means items of the batch were dropped; why says why) or whether dropped grew since you sent it"
         },
         "x-only": "kernel",
         "responses": {
@@ -1835,10 +1835,10 @@
         ],
         "operationId": "post_v1_hid_disarm",
         "summary": "急停并上锁",
-        "description": "急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人按一下 BOOT 或重启应用恢复）。stopped 记 host。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停",
+        "description": "急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用）。stopped 记 host，丢掉的项记进 GET /v1/hid 的 last_drop（why disarm）。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停",
         "x-en": {
           "summary": "Emergency stop and disarm",
-          "description": "Emergency stop: clears the queue (network and app sources), releases all keys and mouse buttons, disarms, and pauses the app source (a press of BOOT or restarting the app resumes it). stopped.why = host. Takes effect at once without waiting for the queue (about 20 ms measured). Calling it while idle shows no stop panel but still pauses the app source; for the normal wrap-up after using HID, use POST /v1/hid/lock (does not pause the app source). app_paused in the reply says whether the app source is paused"
+          "description": "Emergency stop: clears the queue (network and app sources), releases all keys and mouse buttons, disarms, and pauses the app source (hold BOOT for about 1 s to resume (a click also resumes, but that click also goes to the app, so the macro player runs the current macro), or restart the app). stopped.why = host; the dropped items are recorded in last_drop of GET /v1/hid (why disarm). Takes effect at once without waiting for the queue (about 20 ms measured). Calling it while idle shows no stop panel but still pauses the app source; for the normal wrap-up after using HID, use POST /v1/hid/lock (does not pause the app source). app_paused in the reply says whether the app source is paused"
         },
         "x-only": "kernel",
         "responses": {
@@ -2261,10 +2261,10 @@
         ],
         "operationId": "get_v1_hid_play_file",
         "summary": "卡上时间线的播放状态",
-        "description": "最近一次播放的进度与结论。播完 state 为 done；中途停下为 stopped，why 写原因",
+        "description": "最近一次播放的进度与结论。播完 state 为 done；中途停下为 stopped，why 写原因。done 是实际执行的条数、sent 是已入队的条数；停播时设备日志记「停播 <路径>：<原因>（已执行 x / 入队 y / 共 z 条）」",
         "x-en": {
           "summary": "Playback state of the card timeline",
-          "description": "Progress and outcome of the most recent playback. state is done when finished, or stopped with why when it stopped part way"
+          "description": "Progress and outcome of the most recent playback. state is done when finished, or stopped with why when it stopped part way. done counts records actually executed, sent counts records queued; on a stop the device logs the path, the reason, and executed / queued / total records"
         },
         "x-only": "kernel",
         "responses": {
@@ -2361,10 +2361,10 @@
         ],
         "operationId": "post_v1_monitor",
         "summary": "设监视页状态（整体替换）",
-        "description": "设监视页显示的状态（整体替换，字段都可省）。主机设的带 ttl_s（省略 60 秒），到期自动清；与应用的 monitor.set 后设的覆盖先设的。{\"clear\":true} 清掉。只改屏幕，不发任何输入",
+        "description": "设监视页显示的状态（整体替换，字段都可省）。主机设的带 ttl_s（1–3600，省略 60），到期自动清；每次 POST 整体替换并重新计时，要显示更久就在到期前再 POST。与应用的 monitor.set 谁后设谁覆盖（被覆盖的不会恢复）。{\"clear\":true} 不管谁设的都清掉。清掉或到期后屏幕立即收起（网络来源解锁着时回到实时控制）。只改屏幕，不发任何输入",
         "x-en": {
           "summary": "Set the monitor screen state (replaces it)",
-          "description": "Sets the status the monitor screen shows (replaces it; every field is optional). A host-set status carries ttl_s (default 60 s) and clears itself on expiry; between this and an app's monitor.set, the later one wins. {\"clear\":true} clears it. Only changes the screen; sends no input"
+          "description": "Sets the status the monitor screen shows (replaces it; every field is optional). A host-set status carries ttl_s (1–3600, default 60) and clears itself on expiry; every POST replaces it and restarts the timer, so POST again before it expires to keep it longer. Between this and an app's monitor.set, the later one wins (the overridden one does not come back). {\"clear\":true} clears it whoever set it. After a clear or expiry the screen closes at once (back to live control while the network source is armed). Only changes the screen; sends no input"
         },
         "x-only": "kernel",
         "requestBody": {
@@ -2390,6 +2390,22 @@
                     "line1": "第 3 步 / 共 7 步",
                     "progress": 43,
                     "ttl_s": 120
+                  }
+                },
+                "done": {
+                  "summary": "完成",
+                  "description": "任务做完：用成功色画「完成」（不是停止面板），30 秒后自动清掉",
+                  "x-en": {
+                    "summary": "Done",
+                    "description": "The task finished: Done in the success colour (not the stop panel), clearing itself after 30 s. Chinese values: 填单 = fill in a form, 单次 = once, 7 步全部完成 = all 7 steps done"
+                  },
+                  "value": {
+                    "name": "填单",
+                    "mode": "单次",
+                    "source": "Agent",
+                    "state": "done",
+                    "line1": "7 步全部完成",
+                    "ttl_s": 30
                   }
                 },
                 "error": {
@@ -2440,9 +2456,9 @@
         "x-errors": {
           "bad_args": {
             "status": 400,
-            "description": "有不认识的字段、类型不对、超长或越界（message 写哪个）",
+            "description": "有不认识的字段、类型不对、超长或越界（message 写哪个；state 只能是 ready running done stopped error，ttl_s 1–3600）",
             "x-en": {
-              "description": "Unknown field, wrong type, too long or out of range (message says which)"
+              "description": "Unknown field, wrong type, too long or out of range (message says which; state must be ready, running, done, stopped or error, ttl_s 1–3600)"
             },
             "example": "running"
           },
@@ -2464,10 +2480,10 @@
         ],
         "operationId": "post_v1_usb",
         "summary": "USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）",
-        "description": "USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口",
+        "description": "USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口。下次开机 restart_cause 为 usb",
         "x-en": {
           "summary": "USB mode hid / serial; restarts after replying (no keyboard or mouse in serial)",
-          "description": "Saves the USB mode and restarts about 0.5 s after replying. hid (default): keyboard, mouse, media keys and absolute pointer, with no USB serial; serial: no HID, keeps the USB serial console for debugging. The rescue firmware always uses serial"
+          "description": "Saves the USB mode and restarts about 0.5 s after replying. hid (default): keyboard, mouse, media keys and absolute pointer, with no USB serial; serial: no HID, keeps the USB serial console for debugging. The rescue firmware always uses serial. After it, restart_cause is usb"
         },
         "x-only": "kernel",
         "x-risk": "reboot",
@@ -2962,10 +2978,10 @@
         ],
         "operationId": "post_v1_apps_msg",
         "summary": "发消息给在跑的应用；宏播放器：select / run / stop / reload / plan",
-        "description": "把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到",
+        "description": "把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。送不到时不入队、直接报错：应用出错停着 409 app_error，应用没注册 app.on_message 409 no_handler。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功",
         "x-en": {
           "summary": "Message the running app; macro player: select / run / stop / reload / plan",
-          "description": "Converts data to a Lua value for the running app's app.on_message and replies once it is queued, without waiting; read the app's response in GET /v1/apps/events. The macro player (app macro) takes AppsMacroCommand; for a bad command it emits an error event and the endpoint still succeeds. Apps in the error state receive nothing"
+          "description": "Converts data to a Lua value for the running app's app.on_message and replies once it is queued, without waiting; read the app's response in GET /v1/apps/events. Messages that cannot be delivered are not queued and fail at once: 409 app_error when the app stopped on an error, 409 no_handler when it has not registered app.on_message. The macro player (app macro) takes AppsMacroCommand; for a bad command it emits an error event and the endpoint still succeeds"
         },
         "x-only": "kernel",
         "x-risk": "keys",
@@ -3019,6 +3035,21 @@
                     }
                   }
                 },
+                "macro_rounds": {
+                  "summary": "宏播放器：试跑 3 轮",
+                  "description": "跑满 3 轮就停（loop 宏试跑用；once 宏就跑 3 遍），不改当前宏；started / done / stopped 事件带 rounds",
+                  "x-en": {
+                    "summary": "Macro player: trial run of 3 rounds",
+                    "description": "Stops after 3 rounds (for trying a loop macro; a once macro runs 3 times) without changing the current macro; started / done / stopped events carry rounds"
+                  },
+                  "value": {
+                    "data": {
+                      "cmd": "run",
+                      "name": "每日签到",
+                      "rounds": 3
+                    }
+                  }
+                },
                 "other_app": {
                   "summary": "发给别的应用",
                   "description": "任意 JSON，由应用的 app.on_message 解释",
@@ -3069,6 +3100,20 @@
               "description": "No app is running. POST /v1/apps/start first (the macro player is macro)"
             },
             "example": "macro_run"
+          },
+          "app_error": {
+            "status": 409,
+            "description": "应用出错停着，消息没送到。message 带应用的报错原文（≤ 160 字节，超长截断加 …）。改好后 POST /v1/apps/start 重启应用（MCP stick_start）",
+            "x-en": {
+              "description": "The app stopped on an error, so the message was not delivered. message carries the app's error text (≤ 160 bytes, cut with …). Fix it and restart the app with POST /v1/apps/start (MCP stick_start)"
+            }
+          },
+          "no_handler": {
+            "status": 409,
+            "description": "在跑的应用没注册 app.on_message，收不了消息（message 写应用编号）。在应用里注册，或改用别的办法控制它",
+            "x-en": {
+              "description": "The running app has not registered app.on_message and cannot take messages (message names the app). Register it in the app, or control the app another way"
+            }
           },
           "msg_failed": {
             "status": 500,
@@ -3651,10 +3696,10 @@
         ],
         "operationId": "get_v1_sd_list",
         "summary": "列 TF 卡上的目录（最多 256 项）",
-        "description": "列出一层的文件与子目录，附卡的总量与已用量。上传中断留下的临时文件 x~ 也会列出",
+        "description": "列出一层的文件与子目录，附卡的总量与已用量。上传中断留下的临时文件 x~ 也会列出。每项带修改时间 mtime（UTC 秒，没校时写的为 null）",
         "x-en": {
           "summary": "List a folder on the microSD card (up to 256 entries)",
-          "description": "Lists the files and subfolders one level deep, with the card total and used bytes. Temp files x~ left by interrupted uploads are listed too"
+          "description": "Lists the files and subfolders one level deep, with the card total and used bytes. Temp files x~ left by interrupted uploads are listed too. Each entry carries mtime (UTC seconds; null if written before the clock was set)"
         },
         "x-only": "kernel",
         "parameters": [
@@ -4726,10 +4771,10 @@
         ],
         "operationId": "post_v1_ota",
         "summary": "写签名固件镜像（stick deploy 用）",
-        "description": "请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue",
+        "description": "请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。写完重启的下次开机 restart_cause 为 ota",
         "x-en": {
           "summary": "Write a signed firmware image (used by stick deploy)",
-          "description": "The body is the built .bin as is (signed with the signing key; Content-Length required). The device writes it to the target partition as it arrives, then checks the image and its signature; only then is it set to boot. slot=kernel writes the other kernel slot, and after the restart the new kernel is pending: POST /v1/ota/confirm within 60 s or it rolls back. slot=rescue works only in the kernel and goes through the other kernel slot, wiping the fallback version there. The web app cannot call this; use stick deploy / stick deploy rescue"
+          "description": "The body is the built .bin as is (signed with the signing key; Content-Length required). The device writes it to the target partition as it arrives, then checks the image and its signature; only then is it set to boot. slot=kernel writes the other kernel slot, and after the restart the new kernel is pending: POST /v1/ota/confirm within 60 s or it rolls back. slot=rescue works only in the kernel and goes through the other kernel slot, wiping the fallback version there. The web app cannot call this; use stick deploy / stick deploy rescue. After the restart that follows a write, restart_cause is ota"
         },
         "x-risk": "reboot",
         "parameters": [
@@ -4955,10 +5000,10 @@
         ],
         "operationId": "post_v1_ota_rollback",
         "summary": "切到另一个内核槽并重启",
-        "description": "引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用",
+        "description": "引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。下次开机 restart_cause 为 rollback",
         "x-en": {
           "summary": "Switch to the other kernel slot and restart",
-          "description": "Boots the version in the other kernel slot, restarting about 0.5 s after replying; while a new kernel is pending this abandons it at once. Not available in the rescue firmware"
+          "description": "Boots the version in the other kernel slot, restarting about 0.5 s after replying; while a new kernel is pending this abandons it at once. Not available in the rescue firmware. After it, restart_cause is rollback"
         },
         "x-risk": "reboot",
         "responses": {
@@ -5018,10 +5063,10 @@
         ],
         "operationId": "post_v1_boot",
         "summary": "切引导分区并重启",
-        "description": "设下次引导的固件，回复后约 0.5 秒重启。在恢复固件里用 kernel 回内核。主机：stick boot rescue|kernel",
+        "description": "设下次引导的固件，回复后约 0.5 秒重启。在恢复固件里用 kernel 回内核。主机：stick boot rescue|kernel。下次开机 restart_cause 为 switch",
         "x-en": {
           "summary": "Switch the boot partition and restart",
-          "description": "Sets the firmware to boot next and restarts about 0.5 s after replying. From the rescue firmware, use kernel to go back. Host: stick boot rescue|kernel"
+          "description": "Sets the firmware to boot next and restarts about 0.5 s after replying. From the rescue firmware, use kernel to go back. Host: stick boot rescue|kernel. After it, restart_cause is switch"
         },
         "x-risk": "reboot",
         "requestBody": {
@@ -5367,10 +5412,10 @@
         ],
         "operationId": "post_v1_debug_crash",
         "summary": "故障注入：约 0.5 秒后崩溃重启",
-        "description": "演练用（stick drill crash / crash-wdt）：先打一行 E 级日志，回复后约 500 毫秒崩溃重启。照常留崩溃转储（GET /v1/crash）、计入启动保护的连续崩溃次数，黑匣子里看得到崩溃前的日志",
+        "description": "演练用（stick drill crash / crash-wdt）：先打一行 E 级日志，回复后约 500 毫秒崩溃重启。照常留崩溃转储（GET /v1/crash）、计入启动保护的连续崩溃次数，黑匣子里看得到崩溃前的日志；下次开机 restart_cause 为 crash_test，黑匣子文件名的开机原因如 panic_crash_test",
         "x-en": {
           "summary": "Fault injection: crash and restart after about 0.5 s",
-          "description": "For drills (stick drill crash / crash-wdt): logs one E-level line, then crashes and restarts about 500 ms after replying. It leaves a crash dump as usual (GET /v1/crash), counts toward the consecutive-crash count of boot protection, and the black-box log shows the lines before it"
+          "description": "For drills (stick drill crash / crash-wdt): logs one E-level line, then crashes and restarts about 500 ms after replying. It leaves a crash dump as usual (GET /v1/crash), counts toward the consecutive-crash count of boot protection, and the black-box log shows the lines before it; after it, restart_cause is crash_test and the black-box file name shows a boot reason like panic_crash_test"
         },
         "x-risk": "reboot",
         "requestBody": {
@@ -5876,9 +5921,9 @@
           "seq": {
             "type": "integer",
             "minimum": 0,
-            "description": "这一批的序号；GET /v1/hid 的 done_seq 不小于它就是执行完（或已丢弃）",
+            "description": "这一批的序号；GET /v1/hid 的 done_seq 不小于它就是执行完或已丢弃（被丢的看 last_drop）",
             "x-en": {
-              "description": "Batch sequence number; the batch is finished (or dropped) once done_seq in GET /v1/hid is at least this"
+              "description": "Batch sequence number; the batch is finished or dropped once done_seq in GET /v1/hid is at least this (see last_drop for drops)"
             }
           },
           "queued": {
@@ -5966,9 +6011,9 @@
           },
           "app_paused": {
             "type": "boolean",
-            "description": "应用来源被急停暂停了，等人按一下 BOOT 恢复（同 GET /v1/hid 的 app_paused）；lock 不会让它变成 true",
+            "description": "应用来源被急停暂停了（同 GET /v1/hid 的 app_paused）：人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用。lock 不会让它变成 true",
             "x-en": {
-              "description": "The app source is paused by an emergency stop until someone presses BOOT (same as app_paused in GET /v1/hid); lock never sets it"
+              "description": "The app source is paused by an emergency stop (same as app_paused in GET /v1/hid): hold BOOT for about 1 s to resume (a click also resumes, but that click also goes to the app, so the macro player runs the current macro), or restart the app. lock never sets it"
             }
           }
         }
@@ -5993,8 +6038,11 @@
           "queue",
           "queue_max",
           "sent",
+          "executed",
+          "dropped",
           "last_seq",
           "done_seq",
+          "last_drop",
           "leds",
           "held",
           "batch",
@@ -6050,9 +6098,9 @@
           },
           "app_paused": {
             "type": "boolean",
-            "description": "急停暂停了应用来源，等人按一下 BOOT 恢复",
+            "description": "急停暂停了应用来源：人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用",
             "x-en": {
-              "description": "An emergency stop paused the app source; a press of BOOT resumes it"
+              "description": "An emergency stop paused the app source: hold BOOT for about 1 s to resume (a click also resumes, but that click also goes to the app, so the macro player runs the current macro), or restart the app"
             }
           },
           "active": {
@@ -6081,9 +6129,25 @@
           "sent": {
             "type": "integer",
             "minimum": 0,
-            "description": "开机以来执行完的项数（text 按字符计）",
+            "description": "旧名，同 executed（留着兼容）",
             "x-en": {
-              "description": "Items executed since boot (text counts per character)"
+              "description": "Old name of executed (kept for compatibility)"
+            }
+          },
+          "executed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "开机以来全部来源实际执行完的项数（text 按字符计，wait 也算一项）。每项要么算 executed、要么算 dropped，只算一次",
+            "x-en": {
+              "description": "Items actually executed since boot, all sources (text counts per character; a wait counts as one item). Every item counts once, either as executed or as dropped"
+            }
+          },
+          "dropped": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "开机以来丢弃的项数：清队列时队列里的项、被中止的当前项，以及执行失败（帧没发出去）的项",
+            "x-en": {
+              "description": "Items dropped since boot: items in the queue when it was cleared, the item cut off mid-way, and items whose frames failed to send"
             }
           },
           "last_seq": {
@@ -6097,9 +6161,69 @@
           "done_seq": {
             "type": "integer",
             "minimum": 0,
-            "description": "seq 不大于它的批次都已执行完或已丢弃",
+            "description": "seq 不大于它的批次都已执行完或已丢弃（分不出是哪一种：看 last_drop 与 dropped）",
             "x-en": {
-              "description": "Every batch with seq up to this is finished or dropped"
+              "description": "Every batch with seq up to this is finished or dropped (it does not say which: see last_drop and dropped)"
+            }
+          },
+          "last_drop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "最近一次丢了至少 1 项的清队列，没有为 null。只记清队列；没被清却执行失败的项只算进 dropped，不改它",
+            "x-en": {
+              "description": "The most recent queue clear that dropped at least one item; null if none. Only queue clears are recorded; items that failed without a clear count in dropped but do not change this"
+            },
+            "required": [
+              "why",
+              "seq_from",
+              "seq_to",
+              "items"
+            ],
+            "properties": {
+              "why": {
+                "type": "string",
+                "enum": [
+                  "lease",
+                  "idle",
+                  "disarm",
+                  "stop",
+                  "lock",
+                  "cancel",
+                  "app_off",
+                  "usb",
+                  "reboot"
+                ],
+                "description": "lease 租约到期，idle 网络来源按着键空等太久（按租约到期处理），disarm 主机急停（POST /v1/hid/disarm），stop BOOT 急停等，lock 正常收尾上锁（POST /v1/hid/lock），cancel 取消（如卡上停播），app_off 应用来源关闭（应用停止、出错、被替换），usb USB 断开或挂起，reboot 重启前（重启后计数归零，一般看不到）",
+                "x-en": {
+                  "description": "lease = lease expired, idle = the network source held keys idle too long (handled as a lease expiry), disarm = host emergency stop (POST /v1/hid/disarm), stop = BOOT emergency stop and the like, lock = normal wrap-up (POST /v1/hid/lock), cancel = cancelled (e.g. card playback stopped), app_off = the app source closed (app stopped, failed or replaced), usb = USB disconnected or suspended, reboot = before a restart (counters reset on restart, so rarely seen)"
+                }
+              },
+              "seq_from": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "丢掉的项里最小的批次序号",
+                "x-en": {
+                  "description": "Lowest batch seq among the dropped items"
+                }
+              },
+              "seq_to": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "丢掉的项里最大的批次序号（按来源清时，这个区间里另一来源的批次不受影响）",
+                "x-en": {
+                  "description": "Highest batch seq among the dropped items (when only one source was cleared, batches of the other source in this range are unaffected)"
+                }
+              },
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "这次丢掉的项数（含被中止的当前项）",
+                "x-en": {
+                  "description": "Items dropped by this clear (including the item cut off mid-way)"
+                }
+              }
             }
           },
           "leds": {
@@ -6499,17 +6623,17 @@
           "sent": {
             "type": "integer",
             "minimum": 0,
-            "description": "已交给 HID 队列的条数",
+            "description": "已入队：交给 HID 队列的条数（不等于已执行）",
             "x-en": {
-              "description": "Records handed to the HID queue"
+              "description": "Queued: records handed to the HID queue (not the same as executed)"
             }
           },
           "done": {
             "type": "integer",
             "minimum": 0,
-            "description": "已执行完的条数（按批次算，最多落后一批）",
+            "description": "本次播放实际执行完的条数：开播时取同一来源（net / app）的执行计数作基数，之后的增量，不超过 records。同一来源在播放期间另发的动作也会算进去，所以并发时偏大；被清掉、没执行的不算",
             "x-en": {
-              "description": "Records executed (counted per batch, at most one batch behind)"
+              "description": "Records actually executed in this playback: the growth of the same source's (net / app) execution count since playback started, capped at records. Other actions of the same source during playback count too, so it reads high when they overlap; records cleared before running do not count"
             }
           },
           "duration_ms": {
@@ -6602,9 +6726,9 @@
           },
           "title": {
             "type": "string",
-            "description": "大字标题，空则按 state 显示",
+            "description": "大字标题，空则按 state 显示（就绪 / 运行中 / 完成 / 已停止 / 出错）",
             "x-en": {
-              "description": "Large title; follows state when empty"
+              "description": "Large title; follows state when empty (Ready / Running / Done / Stopped / Error)"
             }
           },
           "line1": {
@@ -6616,9 +6740,9 @@
           },
           "line2": {
             "type": "string",
-            "description": "第二行说明（进度管下方）",
+            "description": "第二行说明（进度管下方）；空就留空（「等待按键」占位只给实时控制）",
             "x-en": {
-              "description": "Second line (below the progress bar)"
+              "description": "Second line (below the progress bar); empty stays empty (the \"No keys yet\" placeholder is only for live control)"
             }
           },
           "state": {
@@ -6626,12 +6750,13 @@
             "enum": [
               "ready",
               "running",
+              "done",
               "stopped",
               "error"
             ],
-            "description": "状态：就绪、运行中、已停止、出错",
+            "description": "状态：就绪、运行中、完成（成功色）、已停止、出错",
             "x-en": {
-              "description": "State: ready, running, stopped, error"
+              "description": "State: ready, running, done (success colour), stopped, error"
             }
           },
           "progress": {
@@ -6717,13 +6842,14 @@
             "enum": [
               "ready",
               "running",
+              "done",
               "stopped",
               "error"
             ],
             "default": "running",
-            "description": "状态，省略 running；stopped / error 时一直显示停止面板",
+            "description": "状态，省略 running；done 用成功色画「完成」（不是停止面板）；stopped / error 时一直显示停止面板",
             "x-en": {
-              "description": "State, running when omitted; stopped / error keep the stop panel shown"
+              "description": "State, running when omitted; done shows Done in the success colour (not the stop panel); stopped / error keep the stop panel shown"
             }
           },
           "progress": {
@@ -6743,16 +6869,16 @@
             "minimum": 1,
             "maximum": 3600,
             "default": 60,
-            "description": "几秒后自动清掉，1–3600",
+            "description": "几秒后自动清掉，1–3600，省略 60，超范围 400 bad_args。每次 POST 整体替换并重新计时；要显示更久就在到期前再 POST",
             "x-en": {
-              "description": "Seconds until it clears itself, 1–3600"
+              "description": "Seconds until it clears itself, 1–3600, default 60; out of range is 400 bad_args. Every POST replaces the status and restarts the timer; to keep it longer, POST again before it expires"
             }
           },
           "clear": {
             "type": "boolean",
-            "description": "true = 清掉（不论谁设的），其它字段不看",
+            "description": "true = 清掉（不论是应用还是主机设的），其它字段不看；屏幕立即收起",
             "x-en": {
-              "description": "true clears it (whoever set it); other fields are ignored"
+              "description": "true clears it (whether an app or the host set it); other fields are ignored; the screen closes at once"
             }
           }
         }
@@ -6782,9 +6908,9 @@
           },
           "visible": {
             "type": "boolean",
-            "description": "监视页正在显示",
+            "description": "监视页正在显示。clear 或到期后立即为 false；网络来源解锁着时仍显示实时控制，为 true",
             "x-en": {
-              "description": "The monitor screen is shown"
+              "description": "The monitor screen is shown. false right after a clear or expiry, unless the network source is armed: live control is then still shown and this stays true"
             }
           },
           "owner": {
@@ -6797,9 +6923,9 @@
               "host",
               null
             ],
-            "description": "谁设的状态：app 应用（monitor.set），host 主机；没设为 null",
+            "description": "谁设的状态：app 应用（monitor.set），host 主机；没设为 null。谁后设谁覆盖：主机覆盖应用的之后为 host，应用停止时不清它",
             "x-en": {
-              "description": "Who set the status: app (monitor.set) or host; null when unset"
+              "description": "Who set the status: app (monitor.set) or host; null when unset. The later one wins: after the host overrides an app it is host, and stopping the app does not clear it"
             }
           },
           "ttl_s": {
@@ -6808,9 +6934,9 @@
               "null"
             ],
             "minimum": 1,
-            "description": "主机设的状态还剩几秒，应用设的或没设为 null",
+            "description": "主机设的状态还剩几秒（向上取整）；应用设的（不过期）或没设为 null",
             "x-en": {
-              "description": "Seconds left on a host-set status; null for app-set or unset"
+              "description": "Seconds left on a host-set status (rounded up); null for an app-set status (no expiry) or none"
             }
           },
           "status": {
@@ -8050,6 +8176,7 @@
           "fw",
           "uptime_ms",
           "reset_reason",
+          "restart_cause",
           "heap",
           "wifi",
           "paired",
@@ -8174,9 +8301,31 @@
               "deepsleep",
               "other"
             ],
-            "description": "这次开机的原因：poweron 上电，sw 软件重启，panic 崩溃，int_wdt / task_wdt / wdt 看门狗，brownout 欠压",
+            "description": "这次开机的原因：poweron 上电，sw 软件重启，panic 崩溃，int_wdt / task_wdt / wdt 看门狗，brownout 欠压。谁发起的重启看 restart_cause",
             "x-en": {
-              "description": "Reset reason of this boot: poweron, sw = software restart, panic = crash, int_wdt / task_wdt / wdt = watchdog, brownout = low voltage"
+              "description": "Reset reason of this boot: poweron, sw = software restart, panic = crash, int_wdt / task_wdt / wdt = watchdog, brownout = low voltage. See restart_cause for who started a restart"
+            }
+          },
+          "restart_cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ota",
+              "switch",
+              "rollback",
+              "unconfirmed",
+              "crash_loop",
+              "net",
+              "console",
+              "usb",
+              "crash_test",
+              null
+            ],
+            "description": "上一次重启是谁发起的：上一次开机在重启前记下了原因、且这次开机是 sw / panic / int_wdt / task_wdt / wdt 复位时是那个词，否则 null（上电、欠压等）。ota OTA 写完重启，switch 切引导分区（POST /v1/boot、按 BOOT 进恢复固件等），rollback POST /v1/ota/rollback，unconfirmed 新内核没在时限内确认、自动回滚，crash_loop 连续崩溃进恢复固件，net POST /v1/reboot，console 串口 reboot / boot，usb 切 USB 模式，crash_test POST /v1/debug/crash 故障注入。记下后 5 秒内没重启就作废。黑匣子文件名里的开机原因写成 <reset_reason>_<restart_cause>，如 sw_ota。恢复固件也有",
+            "x-en": {
+              "description": "Who started the last restart: the cause recorded before the previous boot restarted, given when this boot is a sw / panic / int_wdt / task_wdt / wdt reset; otherwise null (power-on, brownout and so on). ota = restart after an OTA write, switch = boot partition switched (POST /v1/boot, BOOT into the rescue firmware and the like), rollback = POST /v1/ota/rollback, unconfirmed = a new kernel was not confirmed in time and rolled back, crash_loop = repeated crashes sent it to the rescue firmware, net = POST /v1/reboot, console = serial reboot / boot, usb = USB mode switch, crash_test = fault injection via POST /v1/debug/crash. A cause not followed by a restart within 5 s is discarded. Black-box file names write the boot reason as <reset_reason>_<restart_cause>, e.g. sw_ota. The rescue firmware has it too"
             }
           },
           "heap": {
@@ -9617,9 +9766,9 @@
             "type": "string"
           },
           "data": {
-            "description": "app.emit 的值（任意 JSON，≤ 4096 字节）。宏播放器的事件用 ev 区分（docs/web.md 第 7 节）",
+            "description": "app.emit 的值（任意 JSON，≤ 4096 字节）。宏播放器的事件用 ev 区分；done / stopped / error 带 sent_keys（本次运行实际发出的 HID 动作数），给了 rounds 时 started / done / stopped 带 rounds（docs/web.md 第 7 节）",
             "x-en": {
-              "description": "Value given to app.emit (any JSON, ≤ 4096 bytes). Macro player events are told apart by ev (docs/web.md section 7)"
+              "description": "Value given to app.emit (any JSON, ≤ 4096 bytes). Macro player events are told apart by ev; done / stopped / error carry sent_keys (HID actions actually sent in this run), and with rounds, started / done / stopped carry rounds (docs/web.md section 7)"
             }
           }
         }
@@ -9872,10 +10021,10 @@
       },
       "AppsMacroCommand": {
         "title": "宏播放器命令",
-        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、stopped、plan、error 等事件（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json",
+        "description": "宏播放器（应用 macro）的 data。结果看 GET /v1/apps/events 的 selected、started、done、stopped、plan、error 等事件（done / stopped / error 带 sent_keys）（docs/web.md 第 7 节）；宏文件格式见 web/spec/macro.schema.json",
         "x-en": {
           "title": "Macro player command",
-          "description": "data for the macro player (app macro). Results arrive as selected, started, stopped, plan, error and other events in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json"
+          "description": "data for the macro player (app macro). Results arrive as selected, started, done, stopped, plan, error and other events (done / stopped / error carry sent_keys) in GET /v1/apps/events (docs/web.md section 7); the macro file format is web/spec/macro.schema.json"
         },
         "type": "object",
         "required": [
@@ -9883,9 +10032,9 @@
         ],
         "properties": {
           "cmd": {
-            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试运行那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
+            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试运行那个宏（跑一遍、不改当前宏），带 rounds 跑满这么多轮就停；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
             "x-en": {
-              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
+              "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); with rounds it stops after that many rounds; stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
             },
             "type": "string",
             "enum": [
@@ -9951,6 +10100,18 @@
               "sd",
               null
             ]
+          },
+          "rounds": {
+            "description": "只给 run：跑满这么多轮就停（1–20 的整数）；null 或省略按宏的 mode（once 一遍、loop 一直跑；试运行一遍）。once 与 loop 宏、当前宏与试运行都适用；越界发 error 事件",
+            "x-en": {
+              "description": "run only: stop after this many rounds (an integer 1–20); null or omitted follows the macro's mode (once: one pass, loop: until stopped; trial runs: one pass). Works for once and loop macros, the current macro and trial runs; out of range emits an error event"
+            },
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "additionalProperties": false
@@ -10271,6 +10432,17 @@
             "description": "文件字节数；目录没有这一项",
             "x-en": {
               "description": "File size in bytes; absent for folders"
+            }
+          },
+          "mtime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "只在 TF 卡的列表（GET /v1/sd/list）里有，文件与目录都有：修改时间（UTC 秒）；早于 2020-01-01 或没校时写的为 null。FAT 存的是本地时间、精度 2 秒，按设备现在的时区换算，改过时区后读出会偏。存储区的列表没有这一项",
+            "x-en": {
+              "description": "Only in microSD listings (GET /v1/sd/list), for files and folders alike: modification time (UTC seconds); null when before 2020-01-01 or written before the clock was set. FAT stores local time with 2 s precision and it is converted with the device's current time zone, so it shifts after a time zone change. Storage listings have no such field"
             }
           }
         }

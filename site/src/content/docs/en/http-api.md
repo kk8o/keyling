@@ -116,7 +116,7 @@ The basic flow:
 ]}
 ```
 
-- The call returns as soon as the actions are queued; it doesn't wait for them to finish. To find out whether they have been sent, check `done_seq` in `GET /v1/hid`.
+- The call returns as soon as the actions are queued; it doesn't wait for them to finish. To find out whether they have been sent, check `GET /v1/hid`: once `done_seq` is at least the batch's `seq`, the batch has been handled, but a batch that was cleared (lease expiry, emergency stop and so on) also counts as handled. Check `last_drop` (the batch range and reason of the most recent queue clear) and `dropped` (items dropped so far) to tell whether it was executed or dropped. `executed` counts the items actually executed.
 - Not armed: 403 `hid_locked`. The computer hasn't recognized the device: 503 `not_mounted`. The queue can't hold the whole batch: 429 `queue_full`. Malformed actions: 400 `bad_action`, and nothing in the batch is queued.
 - At most 512 actions per request; the queue holds 4096 entries in total.
 - Every action form and field is in [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); key, modifier, mouse button and media names are in the [name tables](/en/docs/api/hid#names).
@@ -149,7 +149,7 @@ For the op code table and examples, see [API reference: POST /v1/hid/timeline](/
 
 ## Monitor screen
 
-`POST /v1/monitor` sets the name, status, step and progress shown on the monitor screen, replacing what was there. It carries a `ttl_s` (60 seconds by default) and clears itself when that expires; `{"clear": true}` clears it at once. It only changes the screen and sends no input; scripts operating the computer should use it to tell the user what they are doing. Between this and an app's `monitor.set`, the later one wins; when neither is set and a network source is armed or running, the screen shows **Live control** on its own.
+`POST /v1/monitor` sets the name, status, step and progress shown on the monitor screen, replacing what was there. It carries a `ttl_s` (1–3600 seconds, 60 by default) and clears itself when that expires; every call restarts the timer, so set it again before it expires to keep it longer. `{"clear": true}` clears it at once, whoever set it. The monitor screen closes as soon as the status expires or is cleared. `state` can be `ready`, `running`, `done` (green), `stopped`, or `error`. It only changes the screen and sends no input; scripts operating the computer should use it to tell the user what they are doing. Between this and an app's `monitor.set`, the later one wins; when neither is set and a network source is armed or running, the screen shows **Live control** on its own.
 
 For how the monitor screen looks, see [Monitor screen](/en/docs/hardware#monitor-screen); for its fields, see [API reference: POST /v1/monitor](/en/docs/api/hid#post-v1-monitor).
 
@@ -161,7 +161,7 @@ A macro is simply the file `/data/macro/<macro-name>.json` in device storage, re
 {"data": {"cmd": "select", "name": "示例", "where": "fs"}}
 ```
 
-Send it with `POST /v1/apps/msg` (here `示例` is the macro name, meaning "Example"); `cmd` can be `select`, `run`, `stop`, or `reload`. Read the player's replies from `GET /v1/apps/events`. For the macro format, see [Macros](/en/docs/macros).
+Send it with `POST /v1/apps/msg` (here `示例` is the macro name, meaning "Example"); `cmd` can be `select`, `run`, `stop`, or `reload`. `run` accepts `rounds` (1–20) to stop after that many rounds. Read the player's replies from `GET /v1/apps/events`: the `done`, `stopped` and `error` events carry `sent_keys`, the number of keyboard and mouse actions actually sent in that run. If no app is running the reply is 409 `no_app_running`; if the player stopped on an error, 409 `app_error`. For the macro format, see [Macros](/en/docs/macros).
 
 ## Python library
 

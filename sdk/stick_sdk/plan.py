@@ -148,7 +148,7 @@ def parse_key(combo: str, keyset: str = "87") -> tuple[int, int]:
         code = hidtl.KEYS[up]
         if keyset == "87" and code not in hidtl.KEYS_87:
             raise ValueError(f"{combo!r} 里的 {up} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
-                             f"确需使用把计划的 keyset 设为 full）")
+                             f"确需使用把计划的 keyset 设为 full；或换成不常用的 87 键如 PAUSE、SCROLLLOCK）")
         return mods, code
     if len(m) == 1 and m in hidtl.ASCII and m not in "\n\t ":
         code, shift = hidtl.ASCII[m]

@@ -29,6 +29,24 @@ esp_err_t net_start(const net_config_t *cfg);
 const char *net_device_id(void);
 // 这次开机的原因：poweron、sw、panic、int_wdt、task_wdt、wdt、brownout、deepsleep、other（同 /v1/info）
 const char *net_reset_reason(void);
+
+// 重启原因（谁发起的这次重启）：各重启点在重启前调用，下次开机从 /v1/info 的 restart_cause 与黑匣子文件名看。
+// cause 只收小写字母与下划线、1–12 个字符，不合规的忽略（打一行警告）；后记的覆盖先记的。
+// 存 RTC 不掉电内存（带魔数与校验）：软件重启、崩溃、看门狗复位后还在，断电清空。net_start 之前也可调用。
+// 记下后 5 秒还没重启的自动作废（那次重启没成），所以要紧挨着重启调用（之后安排的延迟重启 ≤ 5 秒）。
+// 现用的词：ota（OTA 写完重启）、switch（切引导分区）、rollback（回滚）、unconfirmed（新内核没确认自动回滚）、net（/v1/reboot）、console（串口）、
+// usb（切 USB 模式）、crash_test（/v1/debug/crash 故障注入）、crash_loop（连续崩溃进恢复固件）。
+#define NET_RESTART_CAUSE_MAX 12
+void net_set_restart_cause(const char *cause);
+// 最近 5 秒内记下、还没重启的原因；没有返回 NULL（给通用重启路径兜底：调用方没记过才记自己的；
+// 记了却没重启成的，过 5 秒自动不算）
+const char *net_restart_cause_pending(void);
+// 上一次开机重启前记下的原因：这次开机是软件重启、崩溃或看门狗复位且有记录时是那个词，否则 NULL
+const char *net_restart_cause(void);
+// 这次开机原因的完整写法（黑匣子文件名用）：net_reset_reason()，有记录时接「_原因」，如 sw_ota、panic_crash_test。
+// buf 至少 24 字节（最长 task_wdt_ + 12 = 21）。返回 buf。
+const char *net_boot_reason_full(char *buf, size_t len);
+
 bool net_is_up(void);
 // 当前 STA IP，没联网返回 ESP_ERR_INVALID_STATE
 esp_err_t net_ip(char *buf, size_t len);

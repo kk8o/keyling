@@ -206,6 +206,14 @@ static void restart_later(uint32_t ms)
     esp_timer_start_once(s_restart_timer, (uint64_t)ms * 1000);
 }
 
+// REBOOTING 状态带上原因：detail 写「原因 目标」，如「ota ota_1」「switch factory」
+static void reboot_event(const char *cause, const char *target)
+{
+    char d[STATUS_DETAIL_MAX];
+    snprintf(d, sizeof(d), "%.12s%s%.16s", cause ? cause : "", cause && target ? " " : "", target ? target : "");
+    status_event(STATUS_REBOOTING, -1, d);
+}
+
 static void remember_good(void)
 {
     if (!is_kernel_slot(s_running)) return;
@@ -269,8 +277,10 @@ static void boot_job_run(boot_job_t *j)
     }
     j->err = set_boot(j->p);
     if (j->err != ESP_OK || !j->restart) return;
+    // ota_boot_into：调用方（串口 console、连续崩溃 crash_loop）记过原因就用它的，没记过算 switch
+    if (!net_restart_cause_pending()) net_set_restart_cause("switch");
     ESP_LOGW(TAG, "boot into %s", j->p->label);
-    status_event(STATUS_REBOOTING, -1, j->p->label);
+    reboot_event(net_restart_cause_pending(), j->p->label);
     vTaskDelay(pdMS_TO_TICKS(300));
     esp_restart();
 }
@@ -382,6 +392,7 @@ void ota_boot_guard(const ota_config_t *cfg)
     if (!s_cfg.is_rescue && s_crash.count >= s_cfg.crash_limit) {
         ESP_LOGE(TAG, "%lu consecutive crashes, switching to rescue", (unsigned long)s_crash.count);
         crash_set(0);
+        net_set_restart_cause("crash_loop");
         if (ota_boot_into("rescue") != ESP_OK) ESP_LOGE(TAG, "no rescue firmware");
     }
 }
@@ -430,7 +441,8 @@ static void pending_tick(void *arg)
     esp_timer_stop(s_pending_timer);
     ESP_LOGW(TAG, "not confirmed in %lus, rolling back", (unsigned long)s_cfg.confirm_timeout_s);
     kv_set("rb_why", "confirm_timeout");
-    status_event(STATUS_REBOOTING, -1, "rollback");
+    net_set_restart_cause("unconfirmed");   // 没在时限内确认，自动回滚
+    reboot_event("unconfirmed", "rollback");
     boot_job(NULL, true, true);  // 成功不返回
     // 建不出回滚任务（内存不够）：放开锁，1 秒后下一跳再试
     ESP_LOGE(TAG, "rollback failed to start, retrying");
@@ -619,7 +631,8 @@ static esp_err_t h_ota(httpd_req_t *req)
     err = net_reply_cjson(req, 200, o);
     s_busy = false;
     if (reboot) {
-        status_event(STATUS_REBOOTING, -1, final->label);
+        net_set_restart_cause("ota");
+        reboot_event("ota", final->label);
         restart_later(500);
     }
     return err;
@@ -635,7 +648,8 @@ static esp_err_t h_confirm(httpd_req_t *req)
     return net_reply_json(req, 200, buf);
 }
 
-static esp_err_t switch_and_reply(httpd_req_t *req, const esp_partition_t *p)
+// cause：重启原因（/v1/boot 是 switch，/v1/ota/rollback 是 rollback）
+static esp_err_t switch_and_reply(httpd_req_t *req, const esp_partition_t *p, const char *cause)
 {
     esp_err_t err = switch_boot(p, false);  // 设好引导、放弃待确认；回复后再重启
     if (err == ESP_ERR_INVALID_STATE) return net_reply_error(req, 409, "busy", "正在切换引导分区，即将重启");
@@ -644,7 +658,8 @@ static esp_err_t switch_and_reply(httpd_req_t *req, const esp_partition_t *p)
     char buf[64];
     snprintf(buf, sizeof(buf), "{\"ok\":true,\"target\":\"%s\"}", p->label);
     err = net_reply_json(req, 200, buf);
-    status_event(STATUS_REBOOTING, -1, p->label);
+    net_set_restart_cause(cause);
+    reboot_event(cause, p->label);
     restart_later(500);
     return err;
 }
@@ -654,7 +669,7 @@ static esp_err_t h_rollback(httpd_req_t *req)
     if (s_cfg.is_rescue || !is_kernel_slot(s_running)) return net_reply_error(req, 409, "no_fallback", "恢复固件里没有可回滚的内核");
     const esp_partition_t *other = s_running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 ? part_slot(1) : part_slot(0);
     if (!slot_bootable(other)) return net_reply_error(req, 409, "no_fallback", "另一个内核槽没有可用版本");
-    return switch_and_reply(req, other);
+    return switch_and_reply(req, other, "rollback");
 }
 
 static esp_err_t h_boot(httpd_req_t *req)
@@ -672,7 +687,7 @@ static esp_err_t h_boot(httpd_req_t *req)
     }
     const esp_partition_t *p = resolve_target(target);
     if (!p) return net_reply_error(req, 409, "no_image", "目标分区没有可用固件");
-    return switch_and_reply(req, p);
+    return switch_and_reply(req, p, "switch");
 }
 
 static void add_slot(cJSON *arr, const esp_partition_t *p)

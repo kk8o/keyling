@@ -111,6 +111,7 @@ static int c_boot(int argc, char **argv)
     }
     reply("OK boot");
     vTaskDelay(pdMS_TO_TICKS(50));
+    net_set_restart_cause("console");        // 没切成的，5 秒后自动不算
     esp_err_t err = ota_boot_into(argv[1]);  // 成功不返回
     printf("ERR %s\n", err == ESP_ERR_NOT_FOUND ? "no_image" : esp_err_to_name(err));
     fflush(stdout);
@@ -120,6 +121,7 @@ static int c_boot(int argc, char **argv)
 static int c_reboot(int argc, char **argv)
 {
     reply("OK reboot");
+    net_set_restart_cause("console");
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
     return 0;

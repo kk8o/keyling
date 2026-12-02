@@ -12,6 +12,8 @@
 
 static const char *TAG = "apps_api";
 
+#define MSG_ERR_MAX 160   // 409 app_error 里带的应用报错原文最长字节数
+
 static bool need_storage(httpd_req_t *req)
 {
     if (apps_mounted()) return true;
@@ -186,6 +188,38 @@ static esp_err_t do_msg(httpd_req_t *req, cJSON *j)
     esp_err_t err = lua_app_message(text);
     cJSON_free(text);
     if (err == ESP_ERR_INVALID_STATE) return net_reply_error(req, 409, "no_app_running", "没有应用在运行");
+    if (err == ESP_FAIL) {
+        // 应用出错停着：消息没送到。带上报错原文（截到 MSG_ERR_MAX 字节，不切开汉字）
+        cJSON *st = cJSON_CreateObject();
+        const char *e = NULL;
+        if (st) {
+            lua_app_state_json(st);
+            e = json_str(st, "error");
+        }
+        char cut[MSG_ERR_MAX + 4];
+        size_t n = e ? strlen(e) : 0;
+        const bool more = n > MSG_ERR_MAX;
+        if (more) {
+            n = MSG_ERR_MAX;
+            while (n > 0 && ((unsigned char)e[n] & 0xC0) == 0x80) n--;
+        }
+        if (n) memcpy(cut, e, n);
+        if (more) {
+            memcpy(cut + n, "…", 3);
+            n += 3;
+        }
+        cut[n] = 0;
+        cJSON_Delete(st);
+        char m[sizeof(cut) + 128];
+        snprintf(m, sizeof(m), "应用出错停着，消息没送到：%s（stick_start 重启应用）", cut);
+        return net_reply_error(req, 409, "app_error", m);
+    }
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        const char *id = lua_app_running();
+        char m[128];
+        snprintf(m, sizeof(m), "应用 %.24s 没注册 app.on_message，收不了消息", id ? id : "?");
+        return net_reply_error(req, 409, "no_handler", m);
+    }
     if (err != ESP_OK) return net_reply_error(req, 500, "msg_failed", esp_err_to_name(err));
     return net_reply_ok(req);
 }

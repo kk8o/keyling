@@ -49,6 +49,7 @@ During keyboard and mouse output, the monitor screen covers the whole screen. It
 |---|---|
 | Ready | The name (such as the macro name), mode, step count, and source; a hint at the bottom such as click BOOT to run, double-click to switch |
 | Active | A progress ring with a percentage (a keyboard or mouse icon when there is no progress), the name, the current step, the key just sent, and an amber **Press BOOT to stop**. Amber card edge and amber border around the whole screen |
+| Done | Same layout as Ready, with a green check mark and **Done**. Shown when an app or the host sets the status to done |
 
 The key just sent is drawn as keycaps, such as `Ctrl + S`; a mouse action is drawn as a mouse with a short description.
 
@@ -57,8 +58,8 @@ What the monitor screen shows:
 | Source | How to set it |
 |---|---|
 | A Lua app (such as the macro player) | `monitor.set`; see [Lua apps](/en/docs/lua-apps) |
-| The host | `stick monitor`, `POST /v1/monitor`, or the MCP tool `stick_monitor` set the name, status, step count, and progress; they come with a time limit and clear automatically when it expires |
-| Nothing set | While the network source is armed or executing, **Live control** appears automatically: batch progress and the seconds left on the lease |
+| The host | `stick monitor`, `POST /v1/monitor`, or the MCP tool `stick_monitor` set the name, status, step count, and progress; they come with a time limit (60 seconds by default, up to 1 hour), and the monitor screen closes as soon as it expires or is cleared; to keep it longer, set it again before it expires |
+| Nothing set | While the network source is armed or executing, **Live control** appears automatically: batch progress and the seconds left on the lease; before any key is sent, the echo area shows **No keys yet** |
 
 Stop panel: after an emergency stop (if output was actually in progress), a red-edged panel covers the screen for 4 seconds, showing **Stopped** and the reason (BOOT, Host, Lease, or USB); keys are released. When an app stops on its own (for example, a macro stopping partway), the panel stays up with two lines of explanation from the app.
 
@@ -127,7 +128,7 @@ BOOT is the only usable button on the device. It sits on the side at the USB plu
 |---|---|---|
 | Click | Short press and release, with no second press within 300 ms | Passed to the app. Macro player: runs the current macro; a click while running stops and resets |
 | Double-click | Second press within 300 ms of releasing the first | Passed to the app. Macro player: switches to the next macro |
-| Long press | Held for 0.8 seconds | Passed to the app. Not used by the macro player yet |
+| Long press | Held for 0.8 seconds | Passed to the app. The macro player ignores it, so after an emergency stop it only resumes the keys |
 | Hold 5 seconds | Held for 5 seconds | Enters Wi-Fi setup; during Wi-Fi setup, holding 5 seconds again exits it |
 
 A click takes effect 300 ms after release, because the device has to check for a second press.
@@ -143,7 +144,7 @@ These take priority over apps and cannot be changed.
 | Within the 2 seconds the boot screen shows **Press BOOT for rescue** | Press | Enters rescue firmware |
 | Before plugging in USB | Hold, then plug in | Enters the chip's download mode, for installing firmware and unbricking |
 
-The emergency-stop press doesn't count as any gesture; for how output resumes after an emergency stop, see [Safety and limits](/en/docs/safety).
+The emergency-stop press doesn't count as any gesture. After an emergency stop pauses the keys of an app on the device, the next click, double-click or long press first resumes them and is then passed to the app as usual: holding BOOT for about 1 second only resumes, while a click resumes and runs the current macro. See [Safety and limits](/en/docs/safety).
 
 ## microSD card
 

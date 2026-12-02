@@ -213,29 +213,45 @@ def cmd_status(a, out):
 
 
 ENDED = {"running": "运行中", "poweron": "断电", "panic": "崩溃", "sw": "软件重启", "brownout": "欠压"}
+CAUSES = {"ota": "OTA 更新", "switch": "切固件", "rollback": "回滚", "unconfirmed": "没确认自动回滚",
+          "crash_loop": "连续崩溃保护", "net": "网络请求重启", "console": "串口命令", "usb": "换 USB 模式",
+          "crash_test": "崩溃演练"}
 
 
-def ended_text(e: Optional[str]) -> str:
-    """结束方式（下一次开机的重启原因）→ 中文。"""
+def ended_text(e: Optional[str], cause: Optional[str] = None) -> str:
+    """结束方式（下一次开机的重启原因，基础原因 + 可选的发起方）→ 中文。旧写法 sw_ota 这类也认。"""
     if e is None:
         return "未知"
-    if e.endswith("wdt"):
-        return "看门狗"
-    return ENDED.get(e, e)
+    if cause is None:
+        e, cause = ops.split_reason(e)
+    base = "看门狗" if e.endswith("wdt") else ENDED.get(e, e)
+    return f"{base}（{CAUSES.get(cause, cause)}）" if cause else base
 
 
 def h_boots(r: dict) -> str:
     if not r.get("boots"):
         return r.get("note") or "没有开机日志"
-    rows = [("编号", "构建", "大小", "开机原因", "结束方式")]
+    rows = [("编号", "开机时刻", "构建", "大小", "开机原因", "结束方式")]
     def ended(b: dict) -> str:
         gap = b.get("unlogged_after")
-        return f"未知（之后 {gap} 次开机没有日志）" if gap else ended_text(b.get("ended"))
+        return f"未知（之后 {gap} 次开机没有日志）" if gap else ended_text(b.get("ended"), b.get("ended_cause"))
 
-    rows += [(f"{b['n']:06d}", b["build"], ops.fmt_size(b.get("size")), b["reason"], ended(b))
+    def started(b: dict) -> str:
+        s = b.get("started_at")
+        if not s:
+            return "-"
+        s = s[5:16].replace("T", " ")           # MM-DD HH:MM（时区见下方）
+        return s + ("?" if b.get("started_from") in ("calib_old", "mtime") else "")
+
+    rows += [(f"{b['n']:06d}", started(b), b["build"], ops.fmt_size(b.get("size")),
+              b["reason"] + (f"_{b['cause']}" if b.get("cause") else ""), ended(b))
              for b in r["boots"]]
     ws = [max(_width(row[i]) for row in rows) for i in range(len(rows[0]))]
     lines = ["  ".join(_pad(x, w) for x, w in zip(row, ws)).rstrip() for row in rows]
+    tz = r.get("tz") or {}
+    if tz:
+        lines.append(f"开机时刻按设备时区 {tz.get('zone') or ''} UTC{tz.get('offset')}".replace("  ", " ")
+                     + ("；带 ? 的是推算：" + tz["note"] if tz.get("note") else ""))
     if r.get("note"):
         lines.append(r["note"])
     return "\n".join(lines)
@@ -243,6 +259,8 @@ def h_boots(r: dict) -> str:
 
 def h_boot(r: dict) -> str:
     lines = list(r.get("lines", []))
+    if r.get("grep") is not None:
+        lines.append(f"（含「{r['grep']}」的 {r.get('matched')} 行" + ("，这里只列最后 200 行）" if r.get("truncated") else "）"))
     if r.get("saved"):
         lines.append(f"（{r['name']} {ops.fmt_size(r['size'])} → {r['saved']}"
                      + (f"，这里只列最后 {len(r['lines'])} 行）" if r.get("truncated") else "）"))
@@ -257,14 +275,16 @@ def cmd_logs(a, out):
             raise StickError("bad_args", "--boot 与 --boots 只能给一个")
         if a.since is not None or a.max is not None:
             raise StickError("bad_args", "--since / --max 只用于实时日志，不能和 --boot / --boots 一起用")
-        if a.boots and a.tail is not None:
-            raise StickError("bad_args", "--tail 要和 --boot 一起用")
+        if a.boots and (a.tail is not None or a.head is not None or a.grep is not None):
+            raise StickError("bad_args", "--tail / --head / --grep 要和 --boot 一起用（--boots 用 --limit）")
+        if a.boot is not None and a.limit is not None:
+            raise StickError("bad_args", "--limit 要和 --boots 一起用")
         c = make_connect(a)()
         if a.boots:
-            return out.emit(ops.log_boots(c), h_boots)
-        return out.emit(ops.log_boot(c, a.boot, tail=a.tail), h_boot)
-    if a.tail is not None:
-        raise StickError("bad_args", "--tail 要和 --boot 一起用（实时日志用 --max）")
+            return out.emit(ops.log_boots(c, limit=ops.BOOTS_LIMIT if a.limit is None else (a.limit or None)), h_boots)
+        return out.emit(ops.log_boot(c, a.boot, tail=a.tail, head=a.head, grep=a.grep), h_boot)
+    if a.tail is not None or a.head is not None or a.grep is not None or a.limit is not None:
+        raise StickError("bad_args", "--tail / --head / --grep 要和 --boot 一起用，--limit 和 --boots（实时日志用 --max）")
     c = make_connect(a)()
     if not a.follow:
         r = c.logs(since=a.since, max_lines=a.max)
@@ -416,7 +436,7 @@ def h_macro_ls(r: dict) -> str:
         state = "没在跑" + (f"（当前应用 {pl['app']}）" if pl.get("app") else "")
     else:
         mon = pl.get("monitor") or {}
-        state = {"running": "正在跑", "stopped": "已停", "error": "出错"}.get(mon.get("state"), "就绪")
+        state = {"running": "正在跑", "done": "完成", "stopped": "已停", "error": "出错"}.get(mon.get("state"), "就绪")
         state += "".join(f"  {mon[k]}" for k in ("line1", "line2") if mon.get(k))
     lines.append(f"● 当前宏；播放器 {state}")
     return "\n".join(lines)
@@ -476,14 +496,16 @@ def cmd_macro_select(a, out):
 def cmd_macro_run(a, out):
     from . import webops
 
-    r = webops.macro_run(make_connect(a)(), a.name, sd=a.sd)
+    r = webops.macro_run(make_connect(a)(), a.name, sd=a.sd, rounds=a.rounds)
     ev = r.get("event") or {}
 
     def h(r):
         if ev.get("already"):
             return _macro_done(r, f"{ev.get('name')} 已经在跑")
-        what = (f"试运行 {r['name']}（按 once 跑一遍）" if r["trial"] else f"开始跑 {r.get('name') or '当前宏'}"
-                + (f"（{'LOOP' if ev.get('mode') == 'loop' else '单次'}）" if ev else ""))
+        rounds = f"跑 {a.rounds} 轮" if a.rounds else ""
+        what = (f"试运行 {r['name']}（{rounds or '按 once 跑一遍'}）" if r["trial"]
+                else f"开始跑 {r.get('name') or '当前宏'}"
+                + (f"（{rounds or ('LOOP' if ev.get('mode') == 'loop' else '单次')}）" if ev or rounds else ""))
         return _macro_done(r, what + (f"，{ev['total']} 步" if ev.get("total") is not None else "")
                            + "；停：stick macro stop 或单击 BOOT")
     return out.emit(r, h)
@@ -571,7 +593,8 @@ def cmd_hid_arm(a, out):
 
 def cmd_hid_disarm(a, out):
     return out.emit(ops.hid_disarm(make_connect(a)()), lambda r: "已急停并上锁" + (
-        "；设备上应用的 HID 已暂停，按一下 BOOT 恢复" if r.get("app_paused") else ""))
+        "；设备上应用的 HID 已暂停：长按 BOOT 约 1 秒恢复（单击也能恢复，但会同时运行当前宏），"
+        "或 stick start 那个应用（如 macro）" if r.get("app_paused") else ""))
 
 
 def cmd_hid_lock(a, out):
@@ -583,7 +606,10 @@ def cmd_hid_send(a, out):
     r = ops.hid_send(make_connect(a)(), _read_arg(a.actions), wait=a.wait, tag=a.tag,
                      extended=getattr(a, "extended", False))
     return out.emit(r, lambda r: f"已入队 {r.get('queued')} 个动作（批次 {r.get('seq')}）"
-                    + ("" if "done" not in r else ("，已发完" if r["done"] else "，规划结束后 10 秒内没发完")))
+                    + ("" if "done" not in r else ("，已发完" if r["done"] else "，规划结束后 10 秒内没发完"))
+                    + (f"，实际执行 {r['executed']} 项" if "executed" in r else "")
+                    + (f"，丢弃 {r['dropped']} 项" if r.get("dropped") else "")
+                    + (f"\n注意：{r['warning']}" if r.get("warning") else ""))
 
 
 def cmd_hid_release(a, out):
@@ -600,6 +626,8 @@ def h_hid_check(r: dict) -> str:
                  f" {'✓' if m.get('ok') else '✗'}")
     if r.get("stray_keys"):
         lines.append(f"  多出 {r['stray_keys']} 个不在测试里的按键")
+    if r.get("app_paused"):
+        lines.append("  设备上应用的 HID 已暂停（旧固件收尾用了急停）：长按 BOOT 约 1 秒恢复，或 stick start macro")
     return "\n".join(lines)
 
 
@@ -610,13 +638,16 @@ def cmd_hid_check(a, out):
 def h_play(r: dict) -> str:
     s = (f"{r.get('records')} 条记录，{r.get('batches')} 批，规划 {r.get('planned_ms', 0) / 1000:.2f} 秒"
          + (f"，实际 {r.get('elapsed_ms', 0) / 1000:.2f} 秒" if r.get("done") else "，已入队未等完")
-         + (f"，续期 {r['renewals']} 次" if r.get("renewals") else ""))
+         + (f"，续期 {r['renewals']} 次" if r.get("renewals") else "")
+         + (f"，实际执行 {r['executed']} 项" if "executed" in r else "")
+         + (f"，丢弃 {r['dropped']} 项" if r.get("dropped") else "")
+         + ("，已上锁" if r.get("locked") else ""))
     return s + (f"，种子 {r['seed']}" if "seed" in r else "")
 
 
 def cmd_hid_play(a, out):
     return out.emit(ops.hid_play_file(make_connect(a)(), a.file, wait=not a.no_wait, tag=a.tag,
-                                      extended=a.extended), h_play)
+                                      extended=a.extended, renew=not a.no_renew, lock_after=a.lock_after), h_play)
 
 
 # ---- 体检与演练 ----
@@ -731,6 +762,8 @@ def h_display(r: dict) -> str:
         name = next((s.get("name") for s in styles if s.get("id") == r["style"]), r["style"])
         others = "、".join(f"{s.get('id')}（{s.get('name')}）" for s in styles if s.get("id") != r["style"])
         line += f"\n界面风格 {r['style']}（{name}）" + (f"  ·  可选：{others}" if others else "")
+    if r.get("lang"):
+        line += f"\n界面语言 {r['lang']}（stick lang zh|en 改）"
     return line
 
 
@@ -903,6 +936,9 @@ def cmd_button(a, out):
         return 0
 
 
+MON_STATE_TEXT = {"ready": "就绪", "running": "运行中", "done": "完成", "stopped": "已停止", "error": "出错"}
+
+
 def cmd_monitor(a, out):
     c = make_connect(a)()
     if a.clear:
@@ -921,8 +957,12 @@ def cmd_monitor(a, out):
             return head + "，没有设状态"
         ttl = r.get("ttl_s")
         lines = [f"{head}，状态由 {r.get('owner')} 设" + (f"，{ttl} 秒后清" if ttl else "")]
-        lines += [f"  {k}: {st[k]}" for k in ("name", "mode", "source", "state", "title", "line1", "line2", "progress")
+        lines += [f"  {k}: {st[k]}（{MON_STATE_TEXT[st[k]]}）" if k == "state" and st[k] in MON_STATE_TEXT
+                  else f"  {k}: {st[k]}"
+                  for k in ("name", "mode", "source", "state", "title", "line1", "line2", "progress")
                   if st.get(k) not in (None, "")]
+        if r.get("note"):
+            lines.append(r["note"])
         return "\n".join(lines)
     return out.emit(r, h)
 
@@ -1122,10 +1162,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-f", "--follow", action="store_true", help="一直跟")
     s.add_argument("--since", type=int)
     s.add_argument("--max", type=int)
-    s.add_argument("--boots", action="store_true", help="列各次开机的黑匣子日志（编号、构建、大小、开机原因、结束方式）")
+    s.add_argument("--boots", action="store_true",
+                   help="列各次开机的黑匣子日志（编号、开机时刻、构建、大小、开机原因、结束方式；默认最近 20 次）")
     s.add_argument("--boot", type=int, metavar="N",
                    help="取某次开机的日志：N > 0 按编号；0 = 这次；-1 = 上一次，依此类推")
     s.add_argument("--tail", type=int, metavar="M", help="配 --boot：只看最后 M 行")
+    s.add_argument("--head", type=int, metavar="M", help="配 --boot：只看开头 M 行")
+    s.add_argument("--grep", metavar="字", help="配 --boot：只看含这段文字的行（不分大小写）")
+    s.add_argument("--limit", type=int, metavar="K", help="配 --boots：只列最近 K 次（默认 20，0 = 全部）")
     s = add("snap", cmd_snap, "截屏存 PNG")
     s.add_argument("path", nargs="?")
     s = add("crash", cmd_crash, "取崩溃转储")
@@ -1183,6 +1227,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="批次标签（1–32 个 [A-Za-z0-9_.:-]）")
     s.add_argument("--extended", action="store_true",
                    help="放开 F13–F24、NUMLOCK（默认只认标准 87 键；自检与演练用）")
+    s.add_argument("--no-renew", action="store_true", help="不自动续租约（到期设备就停）")
+    s.add_argument("--lock-after", action="store_true", help="播完上锁收尾（同 hid-lock）")
     s = add("selftest", cmd_selftest, "硬件层一键体检：连通、延迟、内存、HID 回环、时间线节奏、绝对指针、租约、急停"
             "（会真的按 F13–F24、移动光标；改固件后跑）")
     s.add_argument("--quick", action="store_true", help="只跑 info、latency、memory、hid_loop")
@@ -1345,6 +1391,7 @@ def build_parser() -> argparse.ArgumentParser:
     f = mc.add_parser("run", help="跑当前宏；给名字 = 试运行那个宏一遍（不改当前宏）。会真的按键：先确认前台窗口")
     f.add_argument("name", nargs="?", help="试运行的宏名；省略跑当前宏")
     f.add_argument("--sd", action="store_true", help="试运行 TF 卡上的")
+    f.add_argument("--rounds", type=int, metavar="N", help="跑 N 轮后停（1–20），用来试跑 loop 宏")
     f.set_defaults(fn=cmd_macro_run)
     f = mc.add_parser("stop", help="停下正在跑的宏（松开全部）")
     f.set_defaults(fn=cmd_macro_stop)

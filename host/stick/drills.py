@@ -1387,12 +1387,12 @@ def drill_crash(c: Client, obs: dict, kind: str = "panic", lease: int = 30, even
     if bb_file:
         name = bb_file.rsplit("/", 1)[-1]
         try:
-            lst = ops.log_boots(c)
+            lst = ops.log_boots(c, limit=None, started=False)
             b = next((x for x in lst["boots"] if x["name"] == name), None)
             if b is None:
                 obs["blackbox"] = {"file": name, "ended": None, "mark_found": False, "note": "卡上找不到崩溃前的日志文件"}
             else:
-                lg = ops.log_boot(c, b["n"], tail=20)
+                lg = ops.log_boot(c, b["n"], tail=20, started=False)
                 tail = lg.get("lines") or []
                 obs["blackbox"] = {"file": name, "ended": b.get("ended"),
                                    "mark_found": any(CRASH_MARK in str(ln) for ln in tail),

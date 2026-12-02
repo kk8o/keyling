@@ -35,7 +35,8 @@ static esp_err_t h_status(httpd_req_t *req)
 
 static esp_err_t h_reboot(httpd_req_t *req)
 {
-    status_event(STATUS_REBOOTING, -1, NULL);
+    net_set_restart_cause("net");   // 下次开机黑匣子文件名记 sw_net
+    status_event(STATUS_REBOOTING, -1, "net");
     esp_err_t err = net_reply_ok(req);
     net_schedule_restart(500);
     return err;
@@ -133,6 +134,7 @@ static esp_err_t h_crash(httpd_req_t *req)
     }
     const char *kind = wdt ? "int_wdt" : "panic";
     ESP_LOGE("debug", "故障注入：%s，约 500 ms 后崩溃", kind);
+    net_set_restart_cause("crash_test");   // 下次开机记 panic_crash_test / int_wdt_crash_test
     esp_timer_start_once(t, 500 * 1000);
     char out[48];
     snprintf(out, sizeof(out), "{\"ok\":true,\"kind\":\"%s\"}", kind);

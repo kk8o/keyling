@@ -73,7 +73,7 @@ def read_www_manifest(dist: Path) -> tuple[dict, bytes]:
     """读 dist/manifest.json 并核对每个 <路径>.gz 都在（大小与清单的 gz 一致）；返回 (清单, 原文)。"""
     mf = Path(dist) / "manifest.json"
     if not mf.is_file():
-        raise StickError("not_found", f"{rel(mf)} 不在：先 stick www build")
+        raise StickError("not_found", f"{rel(mf)} 不在：先构建（stick www build / stick_www_build）")
     raw = mf.read_bytes()
     try:
         m = json.loads(raw)
@@ -413,7 +413,8 @@ def macro_put(c: Client, file: Optional[str] = None, doc: Optional[dict] = None,
             remote_rev = "坏的"
         if remote_rev != local_rev and not force:
             raise StickError("conflict", f"{'TF 卡' if sd else '设备'}上的 {name} 是 rev {remote_rev}，本地是 rev "
-                                         f"{local_rev}：先 stick macro get 合并，或加 --force 覆盖",
+                                         f"{local_rev}：更新已有的宏要带设备上的 rev。先取设备上的合并（stick macro get / stick_macro_get），"
+                                         f"或强制覆盖（--force / force=true）",
                              data={"remote_rev": remote_rev, "local_rev": local_rev})
     base = max(local_rev, remote_rev) if force and isinstance(remote_rev, int) else local_rev
     doc["rev"] = base + 1
@@ -438,7 +439,7 @@ def macro_put(c: Client, file: Optional[str] = None, doc: Optional[dict] = None,
             ev = _player_call(c, {"cmd": "reload"}, ("selected",))
             res["reloaded"] = bool(ev)
         elif pl["running"]:
-            res["note"] = "当前宏正在跑，没让播放器 reload：停下后 stick macro select 再选一次"
+            res["note"] = "当前宏正在跑，没让播放器 reload：停下后再选一次（stick macro select / stick_macro_select）"
     return res
 
 
@@ -467,7 +468,7 @@ def _ensure_player(c: Client) -> Optional[str]:
     if pl["running"]:
         return None
     if not pl["installed"]:
-        raise StickError("no_player", "设备上没有宏播放器：先 stick push apps/macro")
+        raise StickError("no_player", "设备上没有宏播放器：先装上（stick push apps/macro / stick_push dir=apps/macro）")
     r = c.app_start(mac.APP_ID)
     if not r.get("ok"):
         raise StickError(r.get("error") or "app_error", f"宏播放器启动失败：{r.get('message', '')}")
@@ -486,13 +487,33 @@ def _player_call(c: Client, data: dict, expect: tuple, wait: float = EVENT_WAIT_
             if e.get("app") != mac.APP_ID or not isinstance(d, dict):
                 continue
             if d.get("ev") == "error":
-                raise StickError("macro_error", d.get("message") or "播放器报错", data={"event": d})
+                raise _macro_error(c, d)
             if d.get("ev") in expect:
                 return d
         mark = r.get("next", mark)
         if time.monotonic() > end:
             return None
         time.sleep(0.1)
+
+
+MACRO_RESUME = ("应用按键已被急停暂停：长按 BOOT 约 1 秒恢复（单击也能恢复，但会同时运行当前宏），"
+                "或 stick_start macro 重启播放器（命令行 stick start macro）")
+
+
+def _macro_error(c: Client, d: dict) -> StickError:
+    """播放器的 error 事件 → macro_error。应用来源被急停暂停（GET /v1/hid 的 app_paused）时带 resume 说怎么恢复。"""
+    msg = d.get("message") or "播放器报错"
+    data: dict = {"event": d}
+    paused = None
+    try:
+        paused = c.hid().get("app_paused")
+    except StickError:
+        pass
+    if paused or (paused is None and ("急停" in msg or "BOOT" in msg)):
+        data.update(app_paused=True, resume=MACRO_RESUME)
+        if "stick_start" not in msg and "长按" not in msg:
+            msg += f"（{MACRO_RESUME}）"
+    return StickError("macro_error", msg, data=data)
 
 
 def _cmd(c: Client, data: dict, expect: tuple) -> dict:
@@ -504,7 +525,7 @@ def _cmd(c: Client, data: dict, expect: tuple) -> dict:
         if started:
             res["stopped_app"] = started
     if ev is None:
-        res["note"] = f"{EVENT_WAIT_S:g} 秒内没收到播放器的回音：stick events 看看"
+        res["note"] = f"{EVENT_WAIT_S:g} 秒内没收到播放器的回音：看看事件（stick events / stick_events）"
     return res
 
 
@@ -516,25 +537,43 @@ def macro_select(c: Client, name: str, sd: bool = False) -> dict:
     return res
 
 
-def macro_run(c: Client, name: Optional[str] = None, sd: bool = False) -> dict:
-    """跑当前宏；给 name 就试运行那个宏（不改当前宏，按 once 跑一遍，loop 的也只跑一轮）。会真的按键。"""
+ROUNDS_MAX = 20
+
+
+def macro_run(c: Client, name: Optional[str] = None, sd: bool = False, rounds: Optional[int] = None) -> dict:
+    """跑当前宏；给 name 就试运行那个宏（不改当前宏，按 once 跑一遍，loop 的也只跑一轮）。会真的按键。
+    rounds（1–20）：跑几轮后停，用来试跑 loop 宏（12-03 起的播放器；旧播放器不认，started 事件里没有 rounds 时带 note）。"""
+    if rounds is not None and (isinstance(rounds, bool) or not isinstance(rounds, int)
+                               or not 1 <= rounds <= ROUNDS_MAX):
+        raise StickError("bad_args", f"rounds 要是 1–{ROUNDS_MAX} 的整数（跑几轮后停），现在是 {rounds!r}")
     data: dict = {"cmd": "run"}
     if name is not None:
         data.update(name=_name(name), where=_where(sd))
     elif sd:
-        raise StickError("bad_args", "--sd 要和宏名一起用（不给名字就跑当前宏）")
+        raise StickError("bad_args", "sd 要和宏名一起用（不给名字就跑当前宏）")
+    if rounds is not None:
+        data["rounds"] = rounds
     res = _cmd(c, data, ("started",))
     ev = res.get("event") or {}
     res.update(name=ev.get("name", name), where=ev.get("where"), trial=name is not None)
+    if rounds is not None:
+        res["rounds"] = ev.get("rounds", rounds)
+        if ev and "rounds" not in ev and not ev.get("already"):
+            note = "播放器的 started 事件里没有 rounds：旧播放器不认它，只按原样跑（试跑一轮 / loop 一直跑）"
+            res["note"] = f"{res['note']}；{note}" if res.get("note") else note
     return res
 
 
 def macro_stop(c: Client) -> dict:
-    """停下正在跑的宏（松开全部）；播放器没在跑就什么都不做。"""
+    """停下正在跑的宏（松开全部）；播放器没在跑就什么都不做。running 说的是宏播放器（应用 macro）在不在跑，
+    was_running 说的是停之前有没有宏在跑；sent_keys 是这一轮实际发出的 HID 动作数（新播放器的 stopped 事件带）。"""
     pl = _player_state(c)
     if not pl["running"]:
-        return {"ok": True, "running": False, "note": "宏播放器没在跑"}
+        return {"ok": True, "running": False, "was_running": False, "note": "宏播放器没在跑，也就没有宏在跑"}
     ev = _player_call(c, {"cmd": "stop"}, ("stopped",))
-    return {"ok": True, "running": True, "event": ev, "confirmed": ev is not None,
-            "was_running": bool(ev and not ev.get("idle"))}
+    res = {"ok": True, "running": True, "event": ev, "confirmed": ev is not None,
+           "was_running": bool(ev and not ev.get("idle"))}
+    if ev and "sent_keys" in ev:
+        res["sent_keys"] = ev["sent_keys"]
+    return res
 

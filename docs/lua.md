@@ -84,7 +84,7 @@ stick push apps/hello       # 正式安装：传清单与文件 → 启动 → �
 
 1. 日志写 `E (..) app:<id>: <错误>` 加 traceback；
 2. 发 `APP_ERROR` 事件（屏幕提示「应用出错」，detail 是应用编号）；
-3. 应用进 `error` 态：定时器全停，按键与消息不再送达，界面保留原样，便于截屏看现场。
+3. 应用进 `error` 态：定时器全停，按键与消息不再送达（主机发消息回 409 `app_error`，message 带报错原文），界面保留原样，便于截屏看现场。
 
 重新启动应用（`stick start <id>` 或重新 push）才恢复。顶层出错时 `POST /v1/apps/start` 回 `{"ok":false,"error":"app_error","message":"<Lua 错误>"}`。
 
@@ -147,6 +147,7 @@ stick push apps/hello       # 正式安装：传清单与文件 → 启动 → �
 | `sys.time()` | Unix 秒（整数）；没校时返回 `nil` |
 | `sys.date(fmt?, t?)` | 本地时间（设备时区，主机 `stick tz` 设）按 strftime 格式化，`fmt` 默认 `"%Y-%m-%d %H:%M:%S"`；不给 `t` 时用当前时间，没校时返回 `nil`；结果超过 127 字节抛错 |
 | `sys.heap()` | `{internal=, psram=, app=, app_max=}`：内部 RAM 与 PSRAM 剩余字节、本应用已用与上限 |
+| `sys.lang()` | 系统界面语言 `"zh"` / `"en"`（`stick lang` 切换后立即变）：应用自己的界面文字照它选中文或英文。0.1.0 内核没有这个函数，要兼容旧内核写 `local lang = sys.lang or function() return "zh" end` |
 
 校时走 SNTP，开机联网后几秒内完成。时钟类应用要处理 `nil`：
 
@@ -194,6 +195,7 @@ timer.after(5000, function() t:cancel() end)
   `long`：按住满 0.8 秒就发（不等松开），这一按松开后不再发 `click`。短按后紧接着长按只算 `long`。
 - 按住满 5 秒归系统（进配网），应用收到的是 `down`、`long`、`up`。
 - HID 解锁或输出期间按下 BOOT 是急停（见 5.9），按下那一刻就生效；应用照样收到这一按的事件，`stop` 为真。
+- 急停暂停了应用来源后，人再按的那一下（单击、双击、长按）内核先恢复，再照常交给 `fn`：所以 `click` 既恢复又是一次单击。对人提示「长按 BOOT 约 1 秒恢复」，`long` 别绑会发键的动作。
 - 宏的常用写法：空闲时单击开始，运行中单击停止并复位——运行中那一下不管是不是急停（`stop` 真假都一样）都当停止处理；
   双击换模式，长按回就绪。完整示例见第 6 节「BOOT 宏」。
 
@@ -202,7 +204,7 @@ timer.after(5000, function() t:cancel() end)
 | 函数 | 说明 |
 |---|---|
 | `app.id()` | 应用编号 |
-| `app.on_message(fn)` | 主机 `POST /v1/apps/msg`（`stick msg`）发来的 `data` 转成 Lua 值后调 `fn(data)`；传 `nil` 取消 |
+| `app.on_message(fn)` | 主机 `POST /v1/apps/msg`（`stick msg`）发来的 `data` 转成 Lua 值后调 `fn(data)`；传 `nil` 取消。没注册（或取消了）时主机发消息回 409 `no_handler`，应用在 error 态时回 409 `app_error`（带报错原文），消息不会悄悄丢掉 |
 | `app.emit(data)` | 发事件给主机（`GET /v1/apps/events`、`stick events -f`）；`data` 规则同 `json.encode`，JSON 不超过 4096 字节 |
 | `app.on_stop(fn)` | 停止前调一次 `fn()`，限 200 ms；error 态停止时不调 |
 | `app.data_dir()` | `"/fs/data/<id>"`（设备上的绝对路径，供日志显示；读写用 `fs`） |
@@ -293,11 +295,12 @@ app.emit({count = count, at = sys.time()})
 | `hid.wheel(n)` | 竖滚轮格数，±127，向上为正；横向滚轮没有单独的函数，发一条时间线 WHEEL：`hid.play(string.pack("<I2BBbb", 0, 6, 0, 0, n))`（向右为正） |
 | `hid.media(name)` | 多媒体键单击 |
 | `hid.ready() -> bool` | 电脑已枚举且应用来源开着 |
+| `hid.paused() -> bool` | 应用来源被急停暂停着（等人按 BOOT 恢复，或重启应用）；暂停时 `hid.*` 抛 `locked`、`hid.ready()` 为 `false`。没有 hid 权限时恒为 `false`。0.1.0 内核没有，兼容写 `local paused = hid.paused or function() return false end` |
 | `hid.wait(ms)` | 在队列里停 `ms` 毫秒（0–5000）再发后面的动作；本身立即返回 |
 | `hid.play(s) -> n` | 把时间线 `s`（二进制字符串，见下）整批入队，返回条数 |
 | `hid.busy() -> bool` | 队列里还有没发完的项（含主机经网络发的）或正在输出；没有 hid 权限时恒为 `false` |
 | `hid.play_file(name, tag?) -> true` | 播应用卡目录里的时间线文件（6 字节记录首尾相接，≤ 16 MB），设备边读边送，不占应用内存；整文件校验在后台做 |
-| `hid.play_status() -> t` | `{state=,path=,src=,records=,sent=,done=,duration_ms=,elapsed_ms=,why=,message=}`；`state`：`idle` `checking` `playing` `done` `stopped` |
+| `hid.play_status() -> t` | `{state=,path=,src=,records=,sent=,done=,duration_ms=,elapsed_ms=,why=,message=}`；`state`：`idle` `checking` `playing` `done` `stopped`；`sent` 已入队的条数，`done` 本次实际执行完的条数（同 `GET /v1/hid/play_file`） |
 | `hid.play_stop()` | 停掉自己开播的文件：清掉还没发的、松开全部（不算急停） |
 
 - 键名（不分大小写）：`A`–`Z`、`0`–`9`、`F1`–`F24`、`ENTER` `ESC` `BACKSPACE` `TAB` `SPACE` `MINUS` `EQUAL` `LBRACKET` `RBRACKET` `BACKSLASH` `SEMICOLON` `QUOTE` `GRAVE` `COMMA` `PERIOD` `SLASH` `CAPSLOCK` `PRINTSCREEN` `SCROLLLOCK` `PAUSE` `INSERT` `HOME` `PGUP` `DELETE` `END` `PGDN` `RIGHT` `LEFT` `DOWN` `UP` `NUMLOCK` `MENU`，以及 `LCTRL` `LSHIFT` `LALT` `LGUI` `RCTRL` `RSHIFT` `RALT` `RGUI`。
@@ -306,8 +309,10 @@ app.emit({count = count, at = sys.time()})
 - 多媒体：`volume_up` `volume_down` `mute` `play_pause` `next` `prev` `stop` `brightness_up` `brightness_down`。
 - 动作入队即返回，按顺序发出（每帧间隔 ≥ 8 ms，打字每字符两帧）。动作之间要停顿用 `hid.wait`；要逐帧控制节奏（拟人轨迹、按键时长）用 `hid.play`。
 - 被拒抛错：`locked`（应用来源没开：清单没有 hid，或急停后关了）、`not_mounted`（电脑没枚举、挂起或 serial 模式）、`queue_full`（队列 4096 项装不下整批；`text` 按字符计，时间线按记录计）、`bad_action: ...`（键名、修饰名、范围、时间线记录不对）。
-- 急停：输出期间按 BOOT 会清队列、松开全部键并暂停应用来源，之后 `hid.*` 抛 `locked`；
-  人再按一下 BOOT（单击 / 双击 / 长按，不是急停的那一按）内核先恢复应用来源再调 `button.on`，回调里马上能发。主机 `disarm` 也一样。
+- 急停：输出期间按 BOOT 会清队列、松开全部键并暂停应用来源，之后 `hid.paused()` 为 `true`、`hid.*` 抛 `locked`，状态栏显示「应用按键已暂停」。主机 `disarm` 也一样。
+  恢复：人再按一下 BOOT（单击 / 双击 / 长按，不是急停的那一按）内核先恢复应用来源，再照常调 `button.on`，回调里马上能发；或重启应用。
+  所以给人的提示写「长按 BOOT 约 1 秒恢复」：长按只恢复（应用别把 `long` 用作会发键的动作，不然恢复那一下就会发出去）；单击也能恢复，但应用同时收到这个 `click`（宏播放器会运行当前宏）。
+  恢复不经应用：应用要在屏幕上跟着变（暂停时提示怎么恢复、恢复后撤掉），就用定时器看 `hid.paused()`，见 6.5。
 - 自动测试只用 `F13`–`F24` 与净位移为零的鼠标动作。
 
 ```lua
@@ -322,6 +327,7 @@ end)
 
 - 同一时间只播一个文件，再开抛 `busy`；自己的 `hid.*` 动作照常可以插进来。
 - 停下的原因看 `hid.play_status().why`：`stop`（`hid.play_stop()`）、`flushed`（急停、应用停止）、`sd_read`（读卡出错、卡被拔）、`file_changed`（播放中文件被改）、`bad_action`（校验不过，`message` 写第几条）。
+- 进度：`sent` 是已入队的条数，`done` 是实际执行完的条数（开播时取应用来源执行计数作基数，封顶 `records`；被清掉的不算）。播放期间应用自己另发的 `hid.*` 也算进 `done`，同时发时会偏大。
 - 应用停止时内核关应用来源、清队列，正在播的文件随之停下。
 
 ```lua
@@ -497,12 +503,15 @@ dot:anim("x", 300, 800, "in_out")
 
 | 函数 | 说明 |
 |---|---|
-| `monitor.set(t)` | 整体替换：`name`（状态栏名字，≤ 48 字节）、`mode`（徽章，如 `"LOOP"` `"单次"`，≤ 12）、`source`（≤ 24）、`state`（`"ready"` 默认、`"running"`、`"stopped"`、`"error"`）、`title`（大字，≤ 48，省略按 state）、`line1` `line2`（≤ 48）、`progress`（0–100，省略不画）。不认识的字段、超长、越界抛错 |
+| `monitor.set(t)` | 整体替换：`name`（状态栏名字，≤ 48 字节）、`mode`（徽章，如 `"LOOP"` `"单次"`，≤ 12）、`source`（≤ 24）、`state`（`"ready"` 默认、`"running"`、`"done"`、`"stopped"`、`"error"`）、`title`（大字，≤ 48，省略按 state）、`line1` `line2`（≤ 48，省略留空）、`progress`（0–100，省略不画）。不认识的字段、超长、越界抛错。不过期（主机的 `ttl_s` 规则不适用） |
 | `monitor.clear()` | 清掉（只清自己设的） |
 | `monitor.visible() -> bool` | 监视页正在显示 |
 
 - 字符串按 UTF-8 字节算长度；数字自动转字符串。
 - state 为 `"stopped"` / `"error"` 时整页显示红色停止面板，`line1` / `line2` 写在框下面（如停在哪一步、怎么重新开始）。
+- state 为 `"done"` 时用成功色画「完成」（就绪的排法，圆换成绿色对勾），不是停止面板：一遍跑完、结果正常时用它。
+- 谁后设谁覆盖：主机 `POST /v1/monitor` 覆盖了应用设的之后，应用停止时不清它（那是主机的，按它的 `ttl_s` 到期）；应用设的被覆盖后不会恢复，要显示就再 `monitor.set`。主机 `{"clear":true}` 会清掉应用设的。
+- 不给 `line2` 就留空；输入回显的「等待按键」占位只在实时控制（没有应用或主机设的状态）时出现。
 - 宏的写法：每步 `hid.*` 之后更新一次，例：
 
 ```lua
@@ -594,6 +603,7 @@ stick push apps/macro                 # 装上并启动
 stick macro put 填单.json              # 校验后传到设备（--sd 传卡上）
 stick macro select 填单                # 设为当前宏；之后单击 BOOT 跑一遍，运行中单击停止并复位，双击换下一个
 stick macro run                        # 主机让它跑（会真的按键）；stick macro run 别的宏 = 试运行一遍
+stick msg '{"cmd":"run","name":"填单","rounds":3}'  # 试跑 3 轮就停（loop 宏试跑用）
 stick msg '{"cmd":"plan","name":"填单"}'  # 演练：只载入、检查，报步数、估计用时与前几步会调的 hid.*，不发 HID
 stick monitor / stick events -f        # 第几轮第几步、started / step / done / stopped / error 事件
 ```
@@ -605,6 +615,9 @@ stick monitor / stick events -f        # 第几轮第几步、started / step / d
 - **演练用假的 hid**：`exec` 经 `r.hid` 发动作，`plan` 换成把调用记成字符串的表，走的是同一段执行代码。
 - **repeat 不展开**：用一个栈 `{steps, i, left}` 逐个取叶子步骤，几十万步的宏也只占几个表；展开后的总步数载入时算一次，给进度用。
 - **急停**：回调的 `stop` 为真时只停止并复位，这一按后面的 `up`、`click` 也带 `stop`，都不当单击处理。
+- **暂停与恢复**：急停后 `hid.paused()` 为真。空闲页第二行换成「长按 BOOT 恢复」（`sys.lang()` 为 `en` 时 "Hold BOOT to resume"），出错停下时标题是「按键已暂停」/ "Keys paused"；主机这时让它跑回 `error` 事件「应用按键已被急停暂停：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器」。主机急停、长按恢复都不经应用回调，所以 `timer.every(500, refresh)` 半秒看一次 `hid.paused()`，变了就重画。长按不绑任何动作，正好只恢复；单击恢复的同时照常运行当前宏。
+- **发了多少键**：真跑时 `r.hid` 是包了一层的 `hid`，每次调用把这一步入队的动作数记进 `pending`，等队列发空（下一步之前，或停下时）再并进 `sent`；这时 `hid.paused()` 为真说明被急停清掉了，不算。`done` / `stopped` / `error` 事件带 `sent_keys`，口径见 docs/web.md 第 7 节。
+- **轮数**：消息 `run` 带 `rounds`（1–20）时跑满就停，不管宏是 once 还是 loop；`where_text` 显示「第 r/R 轮」。
 - **绝对位置**：百分比换成 0–32767，`string.pack("<I2BBbb", 0, 9, x & 0xFF, x >> 8, 0) .. string.pack("<I2BBbb", 0, 10, y & 0xFF, y >> 8, 0)` 交给 `hid.play`（ABS_X + MOVETO）。
 - **监视页的长度上限按字节**：宏名、label 有中文时先按 UTF-8 截断（不切开汉字）再 `monitor.set`，否则超长抛错。
 - **卡可能被拔**：当前宏在卡上时把原文存进 `kv`，`sd.read` 失败就用这份。
@@ -619,7 +632,7 @@ stick monitor / stick events -f        # 第几轮第几步、started / step / d
 | `deleted object` | 用了已删的 ui 对象（`ui.clear()` 会删全部） |
 | `ui.label: unknown property 'colour'` | 属性名写错 |
 | `ui.root() is read-only` | 对根对象 `set` / `anim` |
-| `locked` | hid 应用来源没开：清单 `perms` 没有 `"hid"`，或急停过 |
+| `locked` | hid 应用来源没开：清单 `perms` 没有 `"hid"`，或急停过（`hid.paused()` 为真；人长按 BOOT 约 1 秒恢复，或重启应用） |
 | `not_mounted` | 电脑没认到 HID |
 | `bad_action: timeline length 10 is not a multiple of 6` | 时间线记录没按 `"<I2BBbb"` 打包（每条必须正好 6 字节） |
 | `bad_action: record 3: ...` | 时间线第 3 条不合法：`op` 不认识、`dt` 超 5000、没用到的字段不为 0 等 |

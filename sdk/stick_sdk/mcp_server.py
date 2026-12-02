@@ -50,7 +50,7 @@ def _screen_arg() -> Optional[Screen]:
     return SCREEN() if SCREEN else None
 
 
-_RESUME = "设备上应用的 HID 已暂停（急停所致）：人按一下设备的 BOOT 键（单击、双击、长按都行），或重启那个应用（如 stick-mcp 的 stick_start macro）才恢复"
+_RESUME = "设备上应用的 HID 已暂停（急停所致）：人长按设备的 BOOT 键约 1 秒（单击也能恢复，但会同时运行当前宏），或重启那个应用（如 stick-mcp 的 stick_start macro）才恢复"
 
 
 def _mark_app_paused(r, c):
@@ -327,7 +327,7 @@ def scroll(dy: Annotated[int, Field(description="竖向格数，向上为正")] 
 @mcp.tool(annotations=DANGER, description="立即急停：清掉设备队列、松开全部键与鼠标键、上锁（约 20 毫秒生效）。"
                                           "任何时候都可以调；正在执行的 run_plan 会以 hid_stopped 结束。"
                                           "同时暂停设备上应用的 HID（如宏播放器按 BOOT 也不再发键）："
-                                          "人再按一下设备的 BOOT 键（单击、双击、长按都行）、或重启那个应用才恢复；"
+                                          "人长按设备的 BOOT 键约 1 秒（单击也能恢复，但会同时运行当前宏）、或重启那个应用才恢复；"
                                           "结果里 app_paused 与 resume 写着。与硬件层 stick-mcp 的 stick_stop（停 Lua 应用）不同。")
 def stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     def go():

@@ -21,6 +21,7 @@ static const char *TAG = "sd_http";
 #define DEPTH_MAX  16
 #define WALK_CAP   4096                         // 递归删除用的路径缓冲（PSRAM）
 #define OFF_MAX    0x7fffffffULL                // newlib 的文件偏移是 32 位
+#define MTIME_VALID 1577836800                  // 2020-01-01 UTC：早于它的修改时间当作没有（没校时写的是 1980 年）
 
 // ---------------- 路径与参数 ----------------
 
@@ -510,11 +511,13 @@ static esp_err_t h_list(httpd_req_t *req)
         cJSON_AddStringToObject(it, "name", e->d_name);
         bool dir = e->d_type == DT_DIR;
         cJSON_AddBoolToObject(it, "dir", dir);
-        if (!dir) {
-            snprintf(p, cap, "%s/%s", full, e->d_name);
-            struct stat es;
-            cJSON_AddNumberToObject(it, "size", stat(p, &es) == 0 ? (double)es.st_size : 0);
-        }
+        snprintf(p, cap, "%s/%s", full, e->d_name);
+        struct stat es;
+        const bool have = stat(p, &es) == 0;
+        if (!dir) cJSON_AddNumberToObject(it, "size", have ? (double)es.st_size : 0);
+        // 修改时间（UTC 秒）：FAT 存的是本地时间，按设备现在的时区换算；没校过时写的（1980 年等）给 null
+        if (have && es.st_mtime >= MTIME_VALID) cJSON_AddNumberToObject(it, "mtime", (double)es.st_mtime);
+        else cJSON_AddNullToObject(it, "mtime");
         cJSON_AddItemToArray(arr, it);
         count++;
     }

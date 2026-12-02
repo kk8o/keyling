@@ -185,14 +185,19 @@ def rec_from_dict(d, i: int = 0) -> Rec:
     return r
 
 
+# 87 键以外的键（F13–F24、NUMLOCK）被拒时给的说法与替代办法
+KEYS87_HINT = ("不在标准 87 键里：F13–F24、NUMLOCK 默认只给自检与演练用。要用的话传 extended"
+               "（命令行 --extended，MCP extended=true）；或换成不常用的 87 键如 PAUSE、SCROLLLOCK；"
+               "或写成带 hid 权限的 Lua 应用、放上 TF 卡的时间线（设备播卡上的时间线不分 87 键）")
+
+
 def keys87_error(recs: Iterable[Rec]) -> Optional[str]:
     """时间线里有标准 87 键以外的键（F13–F24、NUMLOCK）就返回原因，否则 None。只看 key_down / key_up 的用途码
     （key_up 0 = 全部松开，不算）。主机下发时间线默认按这个查，extended 才放开。"""
     for i, r in enumerate(recs):
         if r.op in (OP_KEY_DOWN, OP_KEY_UP) and r.a and r.a not in KEYS_87:
             name = next((n for n, c in KEYS.items() if c == r.a), f"0x{r.a:02X}")
-            return (f"第 {i + 1} 条记录：{name} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
-                    f"确需使用传 extended）")
+            return f"第 {i + 1} 条记录：{name} {KEYS87_HINT}"
     return None
 
 
@@ -395,8 +400,7 @@ def from_actions(actions, keyset: str = "87") -> list[Rec]:
         except ValueError as e:
             raise ValueError(f"第 {i + 1} 个动作：{e}") from None
         if keyset == "87" and k in ("tap", "down", "up") and v and v not in KEYS_87:
-            raise ValueError(f"第 {i + 1} 个动作：{a[k]} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
-                             f"确需使用传 extended）")
+            raise ValueError(f"第 {i + 1} 个动作：{a[k]} {KEYS87_HINT}")
         if k == "tap":
             frame(OP_KEY_DOWN, v, mods)
             frame(OP_KEY_UP, v)

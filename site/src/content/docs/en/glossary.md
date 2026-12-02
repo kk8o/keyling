@@ -50,7 +50,7 @@ order: 310
 | App source | Keyboard and mouse actions sent by a Lua app on the device. The app must declare the `hid` permission in its manifest |
 | Arm | Allow output from the network source. The command is `stick hid-arm` |
 | Lease | How long arming lasts, 1–600 seconds. If it expires without renewal, the device releases all keys and disarms |
-| Emergency stop | Immediately clears the queue, releases all keys and mouse buttons, and disarms. Triggered by pressing BOOT or sent by the host |
+| Emergency stop | Immediately clears the queue, releases all keys and mouse buttons, and disarms. Triggered by pressing BOOT or sent by the host. Afterwards the keys of apps on the device are paused; hold BOOT for about 1 second to resume |
 | Action | A single keyboard or mouse operation described in JSON, such as a key tap, typing text, a move, or a click |
 | Timeline | The device's execution format: a series of 6-byte records, each with a time interval, executed frame by frame on time |
 | Absolute pointer | A mouse positioned by absolute coordinates; maps only to the computer's primary display |

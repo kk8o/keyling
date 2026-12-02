@@ -21,7 +21,7 @@ The SDK works purely with coordinates and does not recognize UI elements. Workin
 - **Foreground window checks**: A plan declares guards, such as "Notepad must be in the foreground". They are checked before the run and periodically during it, and the device stops immediately if one fails.
 - **Two styles**: Fast and precise by default. You can switch to a human style for a whole plan or for a single step, covering key hold times, gaps between characters, and mouse paths.
 - **Post-run verification**: The computer captures raw input from this device only, then compares it with the plan item by item when the run ends.
-- **Session cleanup**: Output is armed automatically and the lease is renewed during the run. Whether the run ends normally, fails, or is interrupted, all keys are released and output is disarmed. A normal end is a plain disarm that leaves the macro player on the device alone; only after an emergency stop during the run does the macro player need a press of BOOT to resume.
+- **Session cleanup**: Output is armed automatically and the lease is renewed during the run. Whether the run ends normally, fails, or is interrupted, all keys are released and output is disarmed. A normal end is a plain disarm that leaves the macro player on the device alone; only after an emergency stop during the run does the macro player need BOOT held for about 1 second to resume.
 
 ## Requirements
 

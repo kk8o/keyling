@@ -251,6 +251,13 @@ static int h_busy(lua_State *L)
     return 1;
 }
 
+// 应用来源是不是被急停暂停着（等人按 BOOT 恢复，或重启应用）：暂停时 hid.* 抛 locked、hid.ready() 为 false
+static int h_paused(lua_State *L)
+{
+    lua_pushboolean(L, lrt_app(L)->perm_hid && hid_app_paused());
+    return 1;
+}
+
 static int h_ready(lua_State *L)
 {
     bool ok = false;
@@ -273,7 +280,8 @@ void lrt_open_hid(lua_State *L)
         {"move", h_move},   {"click", h_click}, {"press", h_press}, {"release", h_release},
         {"wheel", h_wheel}, {"media", h_media}, {"ready", h_ready}, {"wait", h_wait},
         {"play", h_play},   {"busy", h_busy},   {"play_file", h_play_file},
-        {"play_status", h_play_status},         {"play_stop", h_play_stop},           {NULL, NULL},
+        {"play_status", h_play_status},         {"play_stop", h_play_stop},           {"paused", h_paused},
+        {NULL, NULL},
     };
     luaL_newlib(L, fns);
     lua_setglobal(L, "hid");

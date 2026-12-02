@@ -42,7 +42,9 @@ After an emergency stop:
 | Source | How to resume |
 |---|---|
 | Network source | The host arms again |
-| App on the device | Press BOOT once more (click, double-click or long press) to restore the app's output access |
+| App on the device | Hold BOOT for about 1 second to resume. A click also resumes, but it runs the current macro at the same time. Or restart that app |
+
+While an app on the device is paused, the status bar shows **App keys paused**.
 
 The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/disarm`. For the normal wrap-up when the host is done, use `stick hid-lock` (`POST /v1/hid/lock`): it also releases and disarms, but it is not an emergency stop and does not pause apps on the device. The device handles the request without waiting for the queue, so a network emergency stop always takes effect immediately; measured at about 20 ms in the middle of a long sequence.
 

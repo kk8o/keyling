@@ -64,7 +64,7 @@ Tools map one-to-one to CLI commands: add the `stick_` prefix and replace `-` wi
 | `stick_hid_send` | Send keyboard and mouse actions |
 | `stick_hid_release` | Release all keys without disarming |
 | `stick_hid_lock` | Wrap up when done: release all keys and disarm, leaving the macro player on the device alone |
-| `stick_hid_disarm` | Emergency stop and disarm (pauses the output of apps on the device until BOOT is pressed) |
+| `stick_hid_disarm` | Emergency stop and disarm (pauses the output of apps on the device until BOOT is held for about 1 second) |
 | `stick_hid` | Output state: armed or not, queue, keys held, reason for the last stop |
 | `stick_hid_play` | Send a timeline (a file, an array of records, or an action list), for long sequences with precise timing |
 | `stick_monitor` | Show what is happening on the device's monitor screen |

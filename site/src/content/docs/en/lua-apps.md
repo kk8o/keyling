@@ -125,7 +125,7 @@ end)
 
 - Actions return as soon as they are queued and are sent in order. Use `hid.wait` to pause between actions.
 - For frame-by-frame timing, submit a timeline with `hid.play`. Put large timeline files on the microSD card and play them with `hid.play_file`.
-- Pressing BOOT during output is an emergency stop: it clears the queue, releases everything, and pauses the app's output. The callback's second argument, `stop`, is true when the press was an emergency stop. Press BOOT once more (click, double-click or long press) to restore the app's output access.
+- Pressing BOOT during output is an emergency stop: it clears the queue, releases everything, and pauses the app's output. The callback's second argument, `stop`, is true when the press was an emergency stop. To resume, the user holds BOOT for about 1 second, or restarts the app. A click or double-click also resumes, and the gesture is then passed to `button.on` as usual, so a click both resumes and counts as a click. `hid.paused()` tells whether the app's output is paused; don't bind key-sending actions to `long`.
 - Rejected calls throw an error: `locked`, `not_mounted`, `queue_full`, `bad_action`.
 
 > **Warning** An app with the `hid` permission really sends keystrokes to the computer. While debugging, start with keys like F13–F24 that usually no program responds to.

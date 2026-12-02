@@ -39,7 +39,7 @@ static int l_set(lua_State *L)
             lua_pop(L, 1);
         } else if (!strcmp(k, "state")) {
             if (!ui_mon_state_parse(lua_tostring(L, -1), &st.state))
-                return luaL_error(L, "monitor.set: 'state' expects ready, running, stopped or error");
+                return luaL_error(L, "monitor.set: 'state' expects ready, running, done, stopped or error");
         } else if (!strcmp(k, "progress")) {
             if (!lua_isnumber(L, -1)) return luaL_error(L, "monitor.set: 'progress' expects 0..100");
             const lua_Number p = lua_tonumber(L, -1);

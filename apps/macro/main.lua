@@ -2,7 +2,12 @@
 -- 与主机 host/stick/macro.py）。不认识的写法（顶层 v、key / type / scroll 步骤）载入时报错，不自动改。
 -- 宏文件：/fs/data/macro/<宏名>.json（fs.*）与卡上 /sd/stick/data/macro/<宏名>.json（sd.*）；文件名就是宏名。
 -- BOOT：单击 = 运行（once 跑一遍、loop 开）；运行中单击 = 停止并复位；双击 = 换下一个宏；急停的那一按 = 停止并复位。
+-- 急停后应用按键暂停（hid.paused()）：屏幕提示长按 BOOT 恢复（内核在单击、双击、长按时都会恢复，但单击同时运行当前宏）。
 -- 主机 / 网页：POST /v1/apps/msg 的 data = {"cmd":"select"|"run"|"stop"|"reload"|"plan", ...}；状态看 /v1/monitor，事件看 /v1/apps/events。
+-- run 可带 rounds（1–20）：跑这么多轮后停（loop 宏试跑用；once 宏就跑 rounds 遍）。
+-- done / stopped / error 事件带 sent_keys：本次运行（从 started 起）实际发出的 HID 动作数，口径：
+--   tap down up media move moveto click（n 次算 n）press release wheel hwheel 各算 1，text 每个字符算 1；wait 不算，
+--   停止时播放器补发的松开（up all、release）不算；一步的动作等 HID 队列发空才计入，被急停清掉的不算。
 -- 执行方式：逐步发 hid.*，等队列空了再走下一步；等待用定时器（不占 HID 队列），所以停止最多晚一步（打字按 16 字符一批）。
 -- plan：只载入、检查，再用假的 hid 走前几步，报步数、估计用时、每步会调的 hid.*（不发 HID）。
 
@@ -16,6 +21,12 @@ local OBJ_MAX = 500                      -- 步骤对象（展开前，含 repea
 local TEXT_MAX, WAIT_MAX, LABEL_MAX = 1000, 600000, 24
 local NAME_MAX, NOTE_MAX = 48, 1000       -- 宏名、说明的字节数上限（UTF-8）
 local CURRENT = "_current.json"          -- 当前宏 {"where","name"}，给主机与网页读（kv 的 cur 是备份）
+
+-- 系统界面语言（sys.lang，内核 0.1.0 之后才有；没有就按中文）与应用来源暂停（hid.paused，同上，没有就当没暂停）
+local lang = sys.lang or function() return "zh" end
+local paused = hid.paused or function() return false end
+local function L(zh, en) return lang() == "en" and en or zh end
+local function resume_hint() return L("长按 BOOT 恢复", "Hold BOOT to resume") end
 
 local function set(s)
   local t = {}
@@ -199,13 +210,24 @@ local warned = false
 
 local function src(where) return where == "sd" and "TF 卡" or "设备" end
 
+-- 最近一屏里有跟着暂停状态变的提示（t.hint：没暂停时的第二行，暂停时换成「长按 BOOT 恢复」；
+-- t.resume_idle：暂停才出的报错屏，恢复后回空闲页）。急停、恢复都不经应用，定时看 hid.paused() 变了就重画
+local watch, watch_paused = nil, false
+
 local function show(t)
   local m = t.m or cur
+  local line2 = t.line2
+  if t.hint or t.resume_idle then
+    watch, watch_paused = t, paused()
+    if t.hint then line2 = watch_paused and resume_hint() or t.hint end
+  else
+    watch = nil
+  end
   monitor.set{name = cut(m and m.name or "宏播放器", 48),   -- 名字、大字放不下屏幕会滚动，不用省略
               mode = t.badge or (m and m.mode == "loop" and "LOOP") or (m and "单次") or "",
               source = m and src(m.where) or "", state = t.state or "ready",
               title = t.title and cut(t.title, 48) or nil,
-              line1 = cut(t.line1, 48), line2 = cut(t.line2, 48), progress = t.progress}
+              line1 = cut(t.line1, 48), line2 = cut(line2, 48), progress = t.progress}
 end
 
 local function show_idle(line1)
@@ -215,8 +237,16 @@ local function show_idle(line1)
     show{state = "error", title = "宏有错", line1 = cur.err, line2 = "改好后 reload，或双击换下一个"}
   else
     show{title = cur.name, line1 = line1 or (cur.total .. " 步 · " .. src(cur.where)),
-         line2 = "单击运行 · 双击切换"}
+         hint = "单击运行 · 双击切换"}
   end
+end
+
+-- 暂停状态变了（急停、长按恢复、主机急停）就重画最近那一屏；运行中不管（下一步会报 locked）
+local function refresh()
+  if run or not watch then return end
+  local p = paused()
+  if p == watch_paused then return end
+  if watch.resume_idle and not p then show_idle() else show(watch) end
 end
 
 -- ---- 宏文件 ----
@@ -389,9 +419,13 @@ local function save_current(m)
 end
 
 -- ---- 执行 ----
+local PAUSED_MSG = "应用按键已被急停暂停：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器"
+
 local function hid_msg(err)
   local e = tostring(err)
-  if e:find("locked", 1, true) then return "hid 已上锁（急停过）：按一下 BOOT 恢复" end
+  if e:find("locked", 1, true) then
+    return "hid 已上锁（急停暂停了应用按键）：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器"
+  end
   if e:find("not_mounted", 1, true) then return "电脑没认到 HID：插好或唤醒电脑" end
   return e
 end
@@ -479,6 +513,27 @@ local function exec(r, s)
   error(msg, 0)
 end
 
+-- 真跑时的 hid：照常入队，再把这一步入队的动作数记进 r.pending（口径见文件开头；text 按字符数）
+local COUNTED = {"tap", "down", "up", "media", "move", "click", "press", "release", "wheel"}
+local function counted(r)
+  local h = {}
+  for _, fn in ipairs(COUNTED) do
+    local f = hid[fn]
+    h[fn] = function(...) f(...); r.pending = r.pending + 1 end
+  end
+  h.text = function(s) hid.text(s); r.pending = r.pending + #s end
+  h.play = function(s) local n = hid.play(s); r.pending = r.pending + 1; return n end   -- moveto、hwheel 各一条
+  return h
+end
+
+-- 上一步入队的动作发完了（或要停了）：没被急停清掉就算已发
+local function settle(r)
+  if r.pending > 0 then
+    if not paused() then r.sent = r.sent + r.pending end
+    r.pending = 0
+  end
+end
+
 local function type_chunk(r)
   local t = r.typing
   local part = t.s:sub(t.pos, t.pos + TYPE_CHUNK - 1)
@@ -489,7 +544,10 @@ end
 
 local function where_text(r)
   local pos = "第 " .. r.i .. "/" .. r.m.total .. " 步"
-  if r.mode == "loop" then return "第 " .. r.round .. " 轮 · " .. pos end
+  if r.rounds and r.rounds > 1 then
+    return (r.trial and "试跑 · " or "") .. "第 " .. r.round .. "/" .. r.rounds .. " 轮 · " .. pos
+  end
+  if r.mode == "loop" and not r.rounds then return "第 " .. r.round .. " 轮 · " .. pos end
   return (r.trial and "试跑 · " or "") .. pos
 end
 
@@ -506,27 +564,36 @@ local function halt(why)
   if not r then return end
   run = nil
   if r.t then r.t:cancel() end
+  settle(r)                              -- 急停清掉的不算；主机 / 单击停下时队列里剩的照样发完，算上
   release_all(r)
   app.emit{ev = "stopped", name = r.m.name, where = r.m.where, why = why, round = r.round, step = r.i,
-           total = r.m.total, trial = r.trial or nil}
+           total = r.m.total, trial = r.trial or nil, rounds = r.rounds, sent_keys = r.sent}
   show{m = r.m, badge = r.trial and "试跑" or nil, state = "stopped", line1 = "停在" .. where_text(r),
-       line2 = "单击从第 1 步重新开始"}
+       hint = "单击从第 1 步重新开始"}
 end
 
 local function fail(err)
   local r = run
   run = nil
   if r and r.t then r.t:cancel() end
+  if r then settle(r) end
   release_all(r)
   local msg = hid_msg(err)
-  app.emit{ev = "error", name = r and r.m.name or nil, message = msg, step = r and r.i or nil}
-  show{m = r and r.m or nil, state = "error", title = "出错停下", line1 = r and where_text(r) or "", line2 = msg}
+  app.emit{ev = "error", name = r and r.m.name or nil, message = msg, step = r and r.i or nil,
+           sent_keys = r and r.sent or nil}
+  if paused() then                       -- 急停暂停了应用按键：屏幕只写怎么恢复，恢复后回空闲页
+    show{m = r and r.m or nil, state = "error", title = L("按键已暂停", "Keys paused"),
+         line1 = r and where_text(r) or "", line2 = resume_hint(), resume_idle = true}
+  else
+    show{m = r and r.m or nil, state = "error", title = "出错停下", line1 = r and where_text(r) or "", line2 = msg}
+  end
 end
 
 local function finish(r)
   run = nil
   local ms = sys.uptime_ms() - r.t0
-  app.emit{ev = "done", name = r.m.name, where = r.m.where, steps = r.m.total, ms = ms, trial = r.trial or nil}
+  app.emit{ev = "done", name = r.m.name, where = r.m.where, steps = r.m.total, ms = ms, trial = r.trial or nil,
+           rounds = r.rounds, sent_keys = r.sent}
   if r.trial then
     show_idle("试跑完 " .. r.m.name)
   else
@@ -543,7 +610,11 @@ local function step(r)
   end
   local s = next_leaf(r)
   if not s then
-    if r.mode ~= "loop" then return true end
+    if r.rounds then                     -- 给了轮数：跑满就停（不管宏本身是 once 还是 loop）
+      if r.round >= r.rounds then return true end
+    elseif r.mode ~= "loop" then
+      return true
+    end
     r.round, r.i = r.round + 1, 0
     r.stack = {{steps = r.m.doc.steps, i = 0, left = 1}}
     s = next_leaf(r)
@@ -569,11 +640,13 @@ local function pump()
     r.t = timer.after(POLL_MS, pump)
     return
   end
+  settle(r)
   local ok, res = pcall(step, r)
   if not ok then fail(res) elseif res then finish(r) end
 end
 
-local function start(m, trial, by)
+-- rounds：nil = 按宏的 mode（试跑时 once）；1–20 = 跑这么多轮后停
+local function start(m, trial, by, rounds)
   if run then return end
   if not m or m.err then
     local msg = m and m.err or "没有宏：先 stick macro put，或在网页上新建"
@@ -581,16 +654,24 @@ local function start(m, trial, by)
     show_idle()
     return
   end
+  if paused() then                       -- 急停暂停了应用按键（主机让跑时会走到这里；单击 BOOT 的话内核已先恢复）
+    app.emit{ev = "error", name = m.name, message = PAUSED_MSG}
+    show{m = m, state = "error", title = L("按键已暂停", "Keys paused"), line1 = m.name, line2 = resume_hint(),
+         resume_idle = true}
+    return
+  end
   if not hid.ready() then
-    local msg = "HID 没就绪：电脑没认到，或急停后还没按 BOOT 恢复"
+    local msg = "HID 没就绪：电脑没认到，插好或唤醒电脑"
     app.emit{ev = "error", name = m.name, message = msg}
     show{m = m, state = "error", title = "不能运行", line1 = m.name, line2 = msg}
     return
   end
-  run = {m = m, trial = trial, mode = trial and "once" or m.mode, stack = {{steps = m.doc.steps, i = 0, left = 1}},
-         i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump, held = {}, hid = hid}
+  run = {m = m, trial = trial, mode = (trial and not rounds) and "once" or m.mode, rounds = rounds,
+         stack = {{steps = m.doc.steps, i = 0, left = 1}}, i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump,
+         held = {}, sent = 0, pending = 0}
+  run.hid = counted(run)
   app.emit{ev = "started", name = m.name, where = m.where, mode = run.mode, total = m.total,
-           trial = trial or nil, by = by}
+           trial = trial or nil, by = by, rounds = rounds}
   show{m = m, badge = trial and "试跑" or nil, state = "running", line1 = where_text(run), line2 = "开始",
        progress = 0}
   run.t = timer.after(0, pump)
@@ -782,9 +863,10 @@ end
 -- ---- 输入 ----
 button.on(function(ev, stop)
   if stop then                           -- 急停的那一按（down、up、click 都带 stop）：停止并复位，别的不做
-    if run then halt("estop") end
+    if run then halt("estop") else refresh() end   -- 空闲时马上把提示换成「长按 BOOT 恢复」
     return
   end
+  refresh()                              -- 长按等手势刚恢复了应用按键：提示换回来
   if ev == "click" then
     if run then halt("boot") else start(cur, false, "boot") end
   elseif ev == "double" then
@@ -799,9 +881,14 @@ app.on_message(function(d)
     return
   end
   if d.cmd == "plan" then plan(d) return end
-  local cmd, name, where = d.cmd, d.name, d.where
+  local cmd, name, where, rounds = d.cmd, d.name, d.where, d.rounds
   if name == json.null then name = nil end
+  if rounds == json.null then rounds = nil end
   if where == nil or where == json.null then where = "fs" end
+  if cmd == "run" and rounds ~= nil and not int_in(rounds, 1, 20) then
+    app.emit{ev = "error", message = "rounds 要是 1–20 的整数（跑几轮后停），现在是 " .. cut(json.encode(rounds), 40)}
+    return
+  end
   if (cmd == "select" or (cmd == "run" and name ~= nil))
       and (type(name) ~= "string" or (where ~= "fs" and where ~= "sd")) then
     app.emit{ev = "error", message = cmd .. " 要带 name（字符串），where 只认 fs / sd"}
@@ -814,17 +901,17 @@ app.on_message(function(d)
     if run then
       app.emit{ev = "started", name = run.m.name, where = run.m.where, mode = run.mode, total = run.m.total,
                already = true}
-    elseif name ~= nil then              -- 试跑：不改当前宏，按 once 跑一遍（loop 的也只跑一轮）
+    elseif name ~= nil then              -- 试跑：不改当前宏，按 once 跑一遍（loop 的也只跑一轮）；给了 rounds 就跑这么多轮
       load_async(where, name, function(m, err)
         if not m then
           app.emit{ev = "error", name = name, where = where, message = err}
           show_idle("试跑不了：" .. err)
         elseif not run then
-          start(m, true, "host")
+          start(m, true, "host", rounds)
         end
       end)
     else
-      start(cur, false, "host")
+      start(cur, false, "host", rounds)
     end
   elseif cmd == "stop" then
     if run then halt("host") else app.emit{ev = "stopped", why = "host", idle = true} end
@@ -862,5 +949,6 @@ do
   else
     show_idle()
   end
+  timer.every(500, refresh)              -- 主机急停、长按恢复都不经应用回调：半秒看一次暂停状态
   print("宏播放器已启动")
 end

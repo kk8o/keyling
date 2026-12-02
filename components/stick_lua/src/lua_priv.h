@@ -54,6 +54,8 @@ int lrt_read_file(const char *path, size_t max, char **out, size_t *len);
 int lrt_load_script(lua_State *L, const char *path, const char *chunkname);
 // 文件名检查：1–64 字节，不含 / \，不以 . 开头
 bool lrt_name_ok(const char *name);
+// app.on_message 登记或撤掉之后调：记下当前应用有没有消息处理函数（HTTP 线程据此回 no_handler）
+void lrt_msg_handler_note(lrt_app_t *a);
 
 // ---- lua_json.c ----
 // Lua 值 → cJSON。describe=false：遇到函数等抛不出的值返回 NULL 并把原因写进 err；

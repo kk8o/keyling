@@ -30,7 +30,9 @@ Macros are run by an app on the device, the **macro player**. The player must be
 
 While a macro runs, the screen shows the [monitor screen](/en/docs/hardware#monitor-screen): macro name, mode, which round and step, and progress. When it stops, a red stop panel shows which step it stopped at.
 
-> **Note** When an agent or the CLI has armed keyboard and mouse output, pressing BOOT always triggers an emergency stop, and the macro player does not receive the click. Let the other side finish first, or run `stick hid-disarm`.
+> **Note** When an agent or the CLI has armed keyboard and mouse output, pressing BOOT always triggers an emergency stop, and the macro player does not receive the click. Let the other side finish first, or run `stick hid-lock` to wrap up and disarm (`stick hid-disarm` is an emergency stop and pauses the macro player).
+
+After an emergency stop, the macro player's keys are paused: the status bar shows **App keys paused** and the screen shows **Hold BOOT to resume**. Hold BOOT for about 1 second to resume; clicks then run macros as usual. A click also resumes, but it runs the current macro at the same time.
 
 ## Once and loop
 

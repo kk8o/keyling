@@ -126,7 +126,7 @@ void ui_monitor_source(ui_hid_source_t fn);
 // 配对请求的专门页（docs/web.md 第 6 节）：内核 main 调一次；不调（恢复固件）就用通用系统页，页面代码不链接
 void ui_pair_page_enable(void);
 
-typedef enum { UI_MON_READY, UI_MON_RUNNING, UI_MON_STOPPED, UI_MON_ERROR } ui_mon_state_t;
+typedef enum { UI_MON_READY, UI_MON_RUNNING, UI_MON_STOPPED, UI_MON_ERROR, UI_MON_DONE } ui_mon_state_t;
 typedef enum { UI_MON_NONE, UI_MON_APP, UI_MON_HOST } ui_mon_owner_t;
 #define UI_MON_NAME_MAX   48   // 各字段字节上限（UTF-8，不含 \0）；名字与大字放不下就循环滚动，上限同宏名
 #define UI_MON_MODE_MAX   12
@@ -137,14 +137,14 @@ typedef struct {
     char name[UI_MON_NAME_MAX + 1];       // 状态栏左边（空 = 设备编号）
     char mode[UI_MON_MODE_MAX + 1];       // 徽章，如 "LOOP" "单次"
     char source[UI_MON_SOURCE_MAX + 1];   // 徽章右边的小字，如 "Lua"
-    char title[UI_MON_TITLE_MAX + 1];     // 大字（空 = 按 state：就绪 / 运行中 / 已停止 / 出错）
+    char title[UI_MON_TITLE_MAX + 1];     // 大字（空 = 按 state：就绪 / 运行中 / 已停止 / 出错 / 完成）
     char line1[UI_MON_LINE_MAX + 1];      // 如 "第 12 轮"
     char line2[UI_MON_LINE_MAX + 1];      // 如 "3/7 保存"
     ui_mon_state_t state;
     int8_t progress;                      // 0–100；-1 = 不画进度条
 } ui_mon_status_t;
 
-const char *ui_mon_state_name(ui_mon_state_t s);        // "ready" "running" "stopped" "error"
+const char *ui_mon_state_name(ui_mon_state_t s);        // "ready" "running" "stopped" "error" "done"
 bool ui_mon_state_parse(const char *name, ui_mon_state_t *out);
 // 设状态（整体替换）。ttl_ms 0 = 不过期（应用用）；主机给 1–3600 秒，过期自动清。任何来源都能覆盖。
 void ui_monitor_set(const ui_mon_status_t *st, ui_mon_owner_t owner, uint32_t ttl_ms);

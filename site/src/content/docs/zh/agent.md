@@ -64,7 +64,7 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 | `stick_hid_send` | 发键盘鼠标动作 |
 | `stick_hid_release` | 松开所有键，不上锁 |
 | `stick_hid_lock` | 用完收尾：松开所有键并上锁，不影响设备上的宏播放器 |
-| `stick_hid_disarm` | 急停并上锁（会暂停设备上应用的输出，按一下 BOOT 恢复） |
+| `stick_hid_disarm` | 急停并上锁（会暂停设备上应用的输出，长按 BOOT 约 1 秒恢复） |
 | `stick_hid` | 输出状态：是否解锁、队列、按着的键、最近一次停下的原因 |
 | `stick_hid_play` | 下发时间线（文件、记录数组或动作列表），用于精确节奏的长序列 |
 | `stick_monitor` | 在设备屏幕的监视页上写明正在做什么 |

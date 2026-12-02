@@ -63,7 +63,7 @@
 系统保留、不能改的：开机提示的 2 秒内按下进恢复固件；HID 网络来源已解锁、正在输出或电脑端还按着键时按下是急停（按下那一刻生效，不等手势判断），这一按的事件带 `stop` 标记、按多久都不进配网。双击里第一下是急停时，第二下与 `double` 事件也带 `stop`，不会恢复应用来源。
 配对请求在等 BOOT 时（第 3 节「按 BOOT 配对」）：单击 = 允许、双击 = 拒绝，这两下归系统，应用（`button.on`）和主机（`/v1/button`）都收不到；`down` / `up` / `long` 照常给。急停的那一按（含双击里任一下）不算允许或拒绝，事件照常带 `stop` 给应用与主机。
 分配（2026-12-01）：stick_button 先交给系统过滤（stick_core，只有一个：开机提示、按住 5 秒、配对），它可以吞掉手势事件（不吞 `down`）；再按订阅顺序给 stick_hid（急停、事件环）、Lua 运行时。stick_hid 判定急停时调 `button_mark_stop()`，系统过滤据 `button_press_stop()` 不认这一手势（含只排着队、还没输出的应用 HID）。
-急停暂停了开着的应用来源后，人再按一下（不是急停的那一按）的单击 / 双击 / 长按会先恢复它，应用回调里马上能发 `hid.*`。
+急停暂停了开着的应用来源后（状态 `HID_APP_PAUSED`，状态栏「应用按键已暂停」），人再按一下（不是急停的那一按）的单击 / 双击 / 长按会先恢复它，再把这一手势照常交给应用与主机，应用回调里马上能发 `hid.*`。所以**对人的说法统一是「长按 BOOT 约 1 秒恢复（单击也能恢复，但会同时运行当前宏）；或重启那个应用」**：长按（满 0.8 秒、不到 5 秒）宏播放器不响应，只恢复；单击恢复的同时宏播放器把它当单击，运行当前宏；双击恢复并换下一个宏。按住满 5 秒照旧进配网。站长 12-03 定：固件不吞恢复那一按，只改说明。
 
 主机：`GET /v1/button?since=N&max=M` → `{"ok":true,"next":n,"down":false,"press_stop":false,"events":[{"seq","ms","ev","stop"}]}`（环里留最近 32 条，`since` 取上次的 `next`）；
 `stick button`（列出）/ `stick button -f`（跟踪）/ `stick button --wait`；`ops.button_events`、`ops.button_wait`；MCP `stick_button`（`wait_s` 等手势）。
@@ -115,7 +115,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | GET /v1/status | HMAC | 内核与恢复固件 | 状态总线快照：当前有哪些状态、事件。active 是当前开着的状态，recent 是最近的事件；屏幕、灯珠都按这些显示。 |
 | GET /v1/logs?since=..&max=.. | HMAC | 内核与恢复固件 | 日志环。增量取：since 填上次的 next。boot 变了说明重启过，序号从 0 重来。每 300 毫秒轮询一次就是实时跟踪。 |
 | POST /v1/identify | HMAC | 内核与恢复固件 | 找设备：屏幕与灯珠提示 5 秒。用来认出是哪一台，不改任何设置；不要请求体。 |
-| POST /v1/reboot | HMAC | 内核与恢复固件 | 回复后 0.5 秒重启。重启前先松开所有键。新内核待确认时重启等于回滚（引导程序回到上一版本）；不要请求体。风险：会重启。 |
+| POST /v1/reboot | HMAC | 内核与恢复固件 | 回复后 0.5 秒重启。重启前先松开所有键。新内核待确认时重启等于回滚（引导程序回到上一版本）；不要请求体。下次开机 GET /v1/info 的 restart_cause 为 net。风险：会重启。 |
 | GET /v1/lang | HMAC | 内核与恢复固件 | 屏幕（系统界面）的语言：zh / en，chosen 表示有人选过。只管设备屏幕（系统界面）；应用的文字与回复里的 message 不随它变。 |
 | POST /v1/lang | HMAC | 内核与恢复固件 | 设屏幕语言，存下并立即生效。存进设备，屏幕立即按新语言重建，不重启；回复同 GET。只管设备屏幕（系统界面）；应用的文字与回复里的 message 不随它变。错误：400 `bad_lang`、500 `nvs`。 |
 | GET /v1/time | HMAC | 只在内核 | 时间与时区（POSIX TZ + IANA 名）。时钟经 SNTP 校时；时区决定 local、Lua 的 os.date 与屏幕上的时间。 |
@@ -137,15 +137,15 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | DELETE /v1/ui/preview | HMAC | 只在内核 | 撤掉样张预览。立即撤掉样张预览；没在显示也回成功。 |
 | GET /v1/display | HMAC | 只在内核 | 屏幕设置：亮度、调暗、关背光、界面风格。设备闲着时先调暗、再关背光（只关背光，设备照常运行）；按 BOOT、系统页与提示条出现、监视页被设置、样张预览都算有动静、会点亮。界面风格是系统界面（主页、监视页、系统页、状态栏、提示条）的样子，styles 列出可选的。存进设备，立即生效；内核与恢复固件都照它点背光，恢复固件的界面风格固定是 b，接口只在内核。 |
 | POST /v1/display | HMAC | 只在内核 | 改屏幕设置或界面风格，存下并立即生效。只改带了的字段；回复同 GET。改完算一次有动静，屏幕马上按新亮度点亮。带 style 就换界面风格：不重启，系统界面立即按新风格重建，正在显示的系统页、提示条、监视页跟着换，应用画的界面不动。错误：400 `bad_json`、400 `bad_display`、500 `nvs`。 |
-| POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、400 `wrong_key`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`、500 `no_memory`、500 `copy_failed`。 |
+| POST /v1/ota?slot=..&reboot=.. | HMAC | 内核与恢复固件 | 写签名固件镜像（stick deploy 用）。请求体是构建出的 .bin 原样（签名密钥签过，Content-Length 必填）。边收边写进目标分区，收完校验并验签，通过才设为下次引导。slot=kernel 写另一个内核槽，重启后新内核待确认：60 秒内 POST /v1/ota/confirm，否则回滚。slot=rescue 只在内核可用，经另一个内核槽中转，那个槽里的回退版本会被清掉。网页调不了，用 stick deploy / stick deploy rescue。写完重启的下次开机 restart_cause 为 ota。风险：会重启。错误：400 `bad_slot`、409 `pending`、409 `busy`、400 `wrong_project`、400 `bad_image`、400 `wrong_key`、413 `too_large`、500 `no_slot`、500 `ota_begin`、500 `set_boot`、500 `no_memory`、500 `copy_failed`。 |
 | POST /v1/ota/confirm | HMAC | 内核与恢复固件 | 确认待确认的内核。新内核开机后 60 秒内调，标记有效、不再回滚；超时或待确认期间崩溃就回滚到上一版本。stick deploy 做完健康检查自动调。错误：409 `not_pending`、500 `confirm`。 |
-| POST /v1/ota/rollback | HMAC | 内核与恢复固件 | 切到另一个内核槽并重启。引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。风险：会重启。错误：409 `no_fallback`、500 `set_boot`、409 `busy`、500 `no_memory`。 |
-| POST /v1/boot | HMAC | 内核与恢复固件 | 切引导分区并重启。设下次引导的固件，回复后约 0.5 秒重启。在恢复固件里用 kernel 回内核。主机：stick boot rescue\|kernel。风险：会重启。错误：400 `bad_target`、409 `no_image`、500 `set_boot`、409 `busy`、500 `no_memory`。 |
+| POST /v1/ota/rollback | HMAC | 内核与恢复固件 | 切到另一个内核槽并重启。引导另一个内核槽里的版本，回复后约 0.5 秒重启；新内核待确认时调就是立即放弃它。恢复固件里不能用。下次开机 restart_cause 为 rollback。风险：会重启。错误：409 `no_fallback`、500 `set_boot`、409 `busy`、500 `no_memory`。 |
+| POST /v1/boot | HMAC | 内核与恢复固件 | 切引导分区并重启。设下次引导的固件，回复后约 0.5 秒重启。在恢复固件里用 kernel 回内核。主机：stick boot rescue\|kernel。下次开机 restart_cause 为 switch。风险：会重启。错误：400 `bad_target`、409 `no_image`、500 `set_boot`、409 `busy`、500 `no_memory`。 |
 | GET /v1/crash | HMAC | 内核与恢复固件 | 崩溃转储原文（stick crash --decode 解）。崩溃转储分区的原文（ESP-IDF raw 格式），用 stick crash --decode（按构建号找归档的 ELF）或 esp-coredump --core-format raw 解。摘要（任务、PC、回溯）在 GET /v1/info 的 crash 里。错误：404 `no_crash`。 |
 | DELETE /v1/crash | HMAC | 内核与恢复固件 | 清除崩溃转储。擦掉崩溃转储分区；没有转储也回成功。风险：改删数据。错误：500 `erase`。 |
 | POST /v1/debug/status | HMAC | 内核与恢复固件 | 注入一条状态，看系统页 / 提示条 / 图标。界面调试：叫出状态对应的系统页、提示条或状态栏图标来看，只给界面看，不改设备实际状态。set 到时还原成注入前的样子（原来置着就恢复原值，已被设备自己改写过就不动；同一时间只留最近注入的一条）；clear 只撤掉自己注入的那条。注入 HID_* 的那几秒里单击 BOOT 会当急停。错误：400 `bad_args`。 |
 | POST /v1/debug/net_drop | HMAC | 内核与恢复固件 | 故障注入：断网 N 秒后自动重连（这个网页也会断）。演练用（stick drill wifi）：回复后约 300 毫秒断开 Wi-Fi，seconds 秒内不重连、不进配网，到时自动重连原网络。期间设备连不上。风险：可能离线。错误：400 `bad_args`、409 `not_connected`。 |
-| POST /v1/debug/crash | HMAC | 内核与恢复固件 | 故障注入：约 0.5 秒后崩溃重启。演练用（stick drill crash / crash-wdt）：先打一行 E 级日志，回复后约 500 毫秒崩溃重启。照常留崩溃转储（GET /v1/crash）、计入启动保护的连续崩溃次数，黑匣子里看得到崩溃前的日志。风险：会重启。错误：400 `bad_args`、409 `busy`。 |
+| POST /v1/debug/crash | HMAC | 内核与恢复固件 | 故障注入：约 0.5 秒后崩溃重启。演练用（stick drill crash / crash-wdt）：先打一行 E 级日志，回复后约 500 毫秒崩溃重启。照常留崩溃转储（GET /v1/crash）、计入启动保护的连续崩溃次数，黑匣子里看得到崩溃前的日志；下次开机 restart_cause 为 crash_test，黑匣子文件名的开机原因如 panic_crash_test。风险：会重启。错误：400 `bad_args`、409 `busy`。 |
 <!-- 生成结束 -->
 
 上表「范围」写「只在内核」的，与 `/v1/hid*`、`/v1/usb`、`/v1/monitor`（第 8 节）、`/v1/apps*`、`/v1/fs*`、`/v1/sd*`、`/v1/eval`（第 9 节）、`/v1/pair`（第 3 节）与设备网页（第 9 节「设备网页」）只在内核；恢复固件对这些路径回 404（这些代码不链接进恢复固件）。
@@ -160,7 +160,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
   "id": "stick-a1b2c3", "mode": "kernel",
   "fw": {"project": "stick_kernel", "version": "0.1.0", "build": "1a2b3c4d5e6f7a8b", "idf": "v6.1.1", "date": "Nov 29 2026 12:00:00"},
   "uptime_ms": 12345,
-  "reset_reason": "poweron",
+  "reset_reason": "sw",
+  "restart_cause": "ota",
   "heap": {"internal_free": 123456, "internal_min": 100000, "psram_free": 7000000},
   "wifi": {"ssid": "home", "rssi": -60, "ip": "192.168.1.20", "provisioning": false, "known": 2},
   "paired": true,
@@ -180,6 +181,21 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 ```
 
 - `reset_reason`：poweron、sw、panic、int_wdt、task_wdt、wdt、brownout、deepsleep、other。
+- `restart_cause`（2026-12-03，内核与恢复固件都有）：上一次重启是谁发起的。各重启点在重启前调 `net_set_restart_cause`（`stick_net.h`），记进 RTC 不掉电内存（带魔数与校验）；开机时读出并作废 RTC 里那条。这次开机是 `sw` / `panic` / `int_wdt` / `task_wdt` / `wdt` 复位且有记录时给那个词，否则 `null`（上电、欠压后 RTC 内存可能是残留，不信）。记下后 5 秒内没重启就作废（那次重启没成，免得之后真崩溃被认成这个原因）。后记的覆盖先记的；通用重启路径（`net_schedule_restart`、`ota_boot_into`）只在调用方没记过时才记自己的。
+
+  | 词 | 谁 |
+  |---|---|
+  | `ota` | `POST /v1/ota` 写完重启 |
+  | `switch` | 切引导分区：`POST /v1/boot`、开机按 BOOT 进恢复固件等经 `ota_boot_into` 的 |
+  | `rollback` | `POST /v1/ota/rollback` |
+  | `unconfirmed` | 新内核没在时限内确认，自动回滚 |
+  | `crash_loop` | 连续崩溃，启动保护切进恢复固件 |
+  | `net` | `POST /v1/reboot` |
+  | `console` | 串口 `reboot` / `boot` |
+  | `usb` | `POST /v1/usb` 切 USB 模式后重启 |
+  | `crash_test` | `POST /v1/debug/crash` 故障注入（开机原因 `panic` / `int_wdt`） |
+
+  重启前发的 `REBOOTING` 事件 detail 写成「原因 目标」，如 `ota kernel_b`、`switch rescue`、`rollback kernel_a`、`unconfirmed rollback`、`net`（目标是分区名；重启页不显示 detail）。黑匣子文件名的开机原因写成 `<reset_reason>_<restart_cause>`（见第 9 节「日志黑匣子」）。
 - 槽 `state`：valid、pending、new、invalid、aborted、undefined、empty。
 - `ota.last.result`：none、written、confirmed、rolled_back、failed。
 - `ota.sign_key`：设备经 Wi-Fi 更新时认的签名公钥摘要 = 正在运行的固件末尾签名块里公钥的 SHA-256（与 `release.json` 的 `key_digest` 同算法）。不烧 eFuse，设备认哪把钥取决于它在跑谁签的固件；读不出签名块时为空串。主机 `stick deploy` 上传前拿它和镜像的签名比，不同就报 `wrong_key`、不上传。2026-12-02 起有，旧固件没有这一项。
@@ -239,7 +255,12 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
   - icon：图标名（stick_ui 映射到 LVGL 符号）
   - text / text_en：屏幕上的短标题，中文 / 英文（只用 ASCII），按界面语言取（第 4 节「界面语言」）；对外 JSON 不带标题
 - `value`：进度百分比或倒计时秒数，不用填 -1。`detail` 最长 63 字节。
-- `PROVISIONING` 的 detail 是 `"<ssid>\t<password>"`；`WIFI_UP` 的 detail 是 IP。
+- `PROVISIONING` 的 detail 是 `"<ssid>\t<password>"`；`WIFI_UP` 的 detail 是 IP；`REBOOTING`（事件）的 detail 是「重启原因 目标分区」，如 `ota kernel_b`、`switch rescue`、`net`（第 4 节 `/v1/info` 的 `restart_cause`）。
+- 2026-12-03 新加的状态：
+
+  | id | kind / view / prio | 图标 | 中文 / 英文 | detail | 谁置、谁清 |
+  |---|---|---|---|---|---|
+  | `HID_APP_PAUSED` | STATE / BAR / 6 | KEYBOARD | 应用按键已暂停 / App keys paused | 应用编号 | 急停（BOOT 或主机 disarm）暂停了开着的应用来源时 stick_lua 跟着 stick_hid 的暂停标记置上；人按 BOOT 恢复（第 2 节「BOOT 键」）、应用停止、出错或重启时清掉。出现在 `GET /v1/status` 的 `active` 与状态栏 |
 - 事件的 detail 是机器代码（急停原因 `boot` `host` `lease` `idle` `usb`、崩溃原因 `panic` `int_wdt` `task_wdt` `wdt`、更新失败码、分区名 `kernel_a` `kernel_b` `rescue`），接口与日志原样用；提示条与「接收更新」页经 `ui_detail_text`（stick_ui.c 一张表，中英两列）按界面语言显示，如「HID 已急停：主机」/ "Emergency stop · Host"、「更新已写入：内核 B」；表里没有的代码原样显示。组件加新代码时顺手补这张表（两列都写）并重跑字体子集。
 
 ## 6. 串口控制台（USB 串口 / JTAG）
@@ -282,7 +303,12 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - 发帧失败：端点 100 ms 不就绪或发送失败（USB 还连着）时，本地按住状态已经改了而电脑端没跟上；输出任务空下来就重发当前按住状态（全量报告），隔 50 ms 重试到发出去或断开，不会留下电脑端一直按着的键。
 - 应用来源（Lua `hid.*`）：清单 `perms` 里有 `"hid"` 的应用启动时开、停止时关，不需要 arm。关闭时（应用停止、出错、被替换）清掉队列里应用来源的项并松开全部。
 - 正在发送时状态 `HID_ACTIVE`（屏幕琥珀描边、灯珠琥珀常亮）；队列空 300 毫秒后清除。
-- 急停：解锁、输出期间，或电脑端还按着键时（应用 `hid.down` 后在等，2026-12-02）按下 BOOT → 清队列、松开所有键与鼠标键、上锁、关应用来源，发 `HID_STOPPED`（detail `boot`）。之后网络来源要重新 arm；应用来源暂停，人再按一下 BOOT（单击 / 双击 / 长按，不是急停的那一按）自动恢复，或重启应用。`POST /v1/hid/disarm` 也走急停（detail `host`），但不算故障。HTTP 处理从不等待队列（没有 `wait`），所以网络急停任何时候都立即生效（约 20 毫秒；实测长序列中途 22 ms）；主机等执行完：睡到规划结束时刻，再查 `GET /v1/hid` 的 `done_seq`。按下 BOOT 急停的那一按，按住多久都不进配网。
+- 急停：解锁、输出期间，或电脑端还按着键时（应用 `hid.down` 后在等，2026-12-02）按下 BOOT → 清队列、松开所有键与鼠标键、上锁、关应用来源，发 `HID_STOPPED`（detail `boot`）。之后网络来源要重新 arm；应用来源暂停（`app_paused`，状态 `HID_APP_PAUSED`），人长按 BOOT 约 1 秒恢复（单击、双击也能恢复，但手势同时交给应用：宏播放器单击会运行当前宏，见第 2 节「BOOT 键」），或重启应用。`POST /v1/hid/disarm` 也走急停（detail `host`），但不算故障。HTTP 处理从不等待队列（没有 `wait`），所以网络急停任何时候都立即生效（约 20 毫秒；实测长序列中途 22 ms）；主机等执行完：睡到规划结束时刻，再查 `GET /v1/hid` 的 `done_seq`，并看下面的执行 / 丢弃计数判断有没有被丢。按下 BOOT 急停的那一按，按住多久都不进配网。
+- 执行与丢弃计数（2026-12-03）：`done_seq` 的语义不变（seq 不大于它的批次都已执行完**或已丢弃**），所以光看它分不出这批是发出去了还是被清掉了。`GET /v1/hid` 另给：
+  - `executed`：开机以来全部来源实际执行完的项数（text 按字符计，wait 也算一项）；旧字段 `sent` 同值，留着兼容。
+  - `dropped`：开机以来丢弃的项数 = 清队列时队列里的项 + 被中止的当前项 + 没被清却执行失败（帧没发出去）的项。每项要么算 `executed`、要么算 `dropped`，只算一次。
+  - `last_drop`：最近一次丢了至少 1 项的清队列 `{"why","seq_from","seq_to","items"}`，没有为 `null`（0 项的清队列不记，免得正常收尾盖掉有内容的那次；执行失败只进 `dropped`，不改它）。`why`：`lease` 租约到期、`idle` 按着键空等太久（按租约到期处理）、`disarm` 主机急停、`stop` BOOT 急停等、`lock` 正常收尾上锁、`cancel` 取消（如卡上停播）、`app_off` 应用来源关闭、`usb` USB 断开或挂起、`reboot` 重启前（重启后归零，一般看不到）。按来源清时，`seq_from`–`seq_to` 区间里另一来源的批次不受影响。
+  - 主机判断一批 `seq` 的结局：`done_seq ≥ seq` 之后，`last_drop` 为 null 或 `seq` 不在它的区间里、`dropped` 也没比发之前大，就是执行完；否则看 `last_drop.why`。按来源分的执行计数 `hid_exec_count(src)` 只给固件内部用（卡上播放算 `done`）。
 - 限速：JSON 动作每帧报告间隔不小于 8 毫秒，时间线记录不小于 4 毫秒；打字每个字符 按下一帧 + 松开一帧。队列 4096 项（PSRAM；`text` 按字符计，时间线按记录计），装不下整批时 429 `queue_full`；一次 `POST /v1/hid` 最多 512 个动作。
 - 内存：HID 请求体与 cJSON 节点都在 PSRAM（内核开机时 `cJSON_InitHooks` 改为优先 PSRAM），一批再大也不占内部内存。
 - 电脑没枚举（没插、挂起、serial 模式）：503 `not_mounted`。
@@ -301,13 +327,13 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 <!-- 由 web/spec/openapi.json 生成，勿手改（ops /v1/hid /v1/hid/arm /v1/hid/disarm /v1/hid/lock /v1/hid/timeline /v1/usb） -->
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
-| GET /v1/hid | HMAC | 只在内核 | HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）。随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq。 |
+| GET /v1/hid | HMAC | 只在内核 | HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）。随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq。done_seq 把丢弃的也算处理完：要断定执行完，再看 last_drop（seq_from ≤ seq ≤ seq_to 说明这批有项被丢，why 写原因）或 dropped 比发之前大了没有。 |
 | POST /v1/hid | HMAC | 只在内核 | 发键盘鼠标动作（按键会打进电脑前台窗口）。一批动作排进队列后立即回复，不等执行完。帧与帧之间至少 8 毫秒：tap、click、media 各两帧（按下、松开），text 每个字符两帧。整批先全部校验，有一个不对就 400 bad_action、一个都不发。要先 POST /v1/hid/arm 解锁。这个写法已冻结，不再加动作：新功能只加在时间线（POST /v1/hid/timeline），主机工具用 stick.hidtl.from_actions 把动作转成时间线。风险：会按键。错误：400 `bad_action`、400 `bad_args`、403 `hid_locked`、503 `not_mounted`、429 `queue_full`。 |
 | POST /v1/hid/arm | HMAC | 只在内核 | 解锁 HID 输出（租约；到期自动上锁、松开所有键），再调就是续期。网络来源（主机、网页、Agent）的输出要先解锁。租约 seconds 秒（1–600，省略 60）；再调就是续期，剩余时间改为新值。到期自动上锁：清掉网络来源排着的项、松开所有键，GET /v1/hid 的 stopped 记 lease。长序列由主机自己按时续期；主机崩溃或断网，最多一个租约后设备停下并松手。风险：会按键。错误：400 `bad_seconds`。 |
-| POST /v1/hid/disarm | HMAC | 只在内核 | 急停并上锁。急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人按一下 BOOT 或重启应用恢复）。stopped 记 host。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停。 |
+| POST /v1/hid/disarm | HMAC | 只在内核 | 急停并上锁。急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用）。stopped 记 host，丢掉的项记进 GET /v1/hid 的 last_drop（why disarm）。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停。 |
 | POST /v1/hid/lock | HMAC | 只在内核 | 正常收尾上锁（不急停）。主机用完 HID 后的正常收尾，同租约到期：清掉队列里网络来源的项、松开所有键与鼠标键、上锁。不急停：stopped 不变、不发 HID_STOPPED、屏幕不弹停止面板，也不碰应用来源（宏播放器照常响应 BOOT）。没解锁时也回成功。要立即停下用 POST /v1/hid/disarm。主机：stick.ops.hid_lock（软件层 SDK 执行完自动调）。 |
 | POST /v1/hid/timeline?tag=.. | HMAC | 只在内核 | 时间线（6 字节记录，按理想时刻准时执行）。唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。风险：会按键。错误：400 `bad_action`、400 `bad_args`、413 `too_large`、403 `hid_locked`、503 `not_mounted`、429 `queue_full`。 |
-| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口。风险：会重启。错误：400 `bad_mode`、500 `nvs`。 |
+| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口。下次开机 restart_cause 为 usb。风险：会重启。错误：400 `bad_mode`、500 `nvs`。 |
 <!-- 生成结束 -->
 
 `/v1/info` 加 `"hid":{"usb":"hid","mounted":true,"armed":false}`。
@@ -398,18 +424,23 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 设备是「可编程键盘」：屏幕在用 HID 时当状态监视器（横屏 320×148 应用区上方一层，样张在设备上看过）。
 
 - **左边**：电脑正在收到的输入，跟着最近的动作在键盘 / 鼠标两种视图间切换（每 50 ms 刷新，只记已经发出去的帧）。
-  - 键盘：水晶键帽显示最后按的键（按下变冰蓝、下沉，松开 150 ms 回弹），Ctrl / Shift / Alt / Win 胶囊在按住或刚点按时点亮（左右合并），下方是最近按键（还没按过键时键帽上一个暗键盘、下方「等待按键」；单字符连写，F13、^S 这类前后空格，放不下就丢最旧的）。
+  - 键盘：水晶键帽显示最后按的键（按下变冰蓝、下沉，松开 150 ms 回弹），Ctrl / Shift / Alt / Win 胶囊在按住或刚点按时点亮（左右合并），下方是最近按键（还没按过键时键帽上一个暗键盘；下方的「等待按键」占位只在实时控制时有，应用或主机设了状态时留空，2026-12-03；单字符连写，F13、^S 这类前后空格，放不下就丢最旧的）。
   - 鼠标：机身左、右键与滚轮点亮；缩略图里绝对指针画位置与最近轨迹（只映射主屏），相对移动画从中心指向移动方向的箭头；下方一行说明（拖动中、左键、滚轮 上、绝对定位、移动）。
-- **右边**：水晶胶囊（mode）+ 来源（source）、大字状态（title，省略按 state：就绪 / 运行中 / 已停止 / 出错）、line1、进度管（progress，省略不画）与 line2。胶囊按状态着色：就绪灰、运行绿、停止 / 出错红、实时控制琥珀；运行中标题前有呼吸的绿点（标题白字），出错标题红字，实时控制标题琥珀字。监视页显示时状态栏左边换成 name（空则设备编号）。
-- **谁来设右边**：Lua 应用 `monitor.set{..}`（docs/lua.md 5.11，应用停止时自动清）或主机 `POST /v1/monitor`（带 ttl_s，过期自动清）；后设的覆盖先设的。都没设时，网络来源解锁或有网络批次在执行就自动显示「实时控制」：徽章 MCP、来源 = 批次标签、批次 done/count 与进度、租约剩余秒数（分批续传的空档沿用上一批，不闪）。
-- **什么时候显示**：有状态，或网络来源解锁 / 有网络批次在执行，或停止面板在显示；条件消失后再留 3 秒。只有应用来源在输出而应用没设状态时不显示（应用自己的界面不被盖住）。
+- **右边**：水晶胶囊（mode）+ 来源（source）、大字状态（title，省略按 state：就绪 / 运行中 / 完成 / 已停止 / 出错）、line1、进度管（progress，省略不画）与 line2（不给就留空）。胶囊按状态着色：就绪灰、运行绿、停止 / 出错红、实时控制琥珀；运行中标题前有呼吸的绿点（标题白字），出错标题红字，实时控制标题琥珀字。监视页显示时状态栏左边换成 name（空则设备编号）。
+- **state**：`ready` 就绪、`running` 运行中、`done` 完成、`stopped` 已停止、`error` 出错；别的值 400 `bad_args`（「state 只能是 ready running done stopped error」，Lua `monitor.set` 同样抛错）。`done`（2026-12-03）表示任务做完：用成功色（令牌 `ok`）画「完成 / Done」，不是红色停止面板——B 柔光用就绪的排法、播放圆换成绿色对勾圆；A、C 顶行状态字「完成」/ `DONE` 用成功色。
+- **谁来设右边**：Lua 应用 `monitor.set{..}`（docs/lua.md 5.11）或主机 `POST /v1/monitor`；谁后设谁覆盖，被覆盖的不会恢复。
+  - 主机设的带 `ttl_s`：1–3600，省略 60，超范围 400 `bad_args`；每次 POST 整体替换并重新计时，要显示更久就在到期前再 POST。`GET /v1/monitor` 的 `ttl_s` 是剩余秒数（向上取整）。
+  - 应用设的不过期（`ttl_s` 为 null），应用停止时清掉；主机覆盖了应用设的之后 `owner` 变成 `host`，应用停止不清它。
+  - `{"clear":true}` 不管谁设的都清；Lua `monitor.clear()` 只清应用自己设的。
+  - 都没设时，网络来源解锁或有网络批次在执行就自动显示「实时控制」：徽章 MCP、来源 = 批次标签、批次 done/count 与进度、租约剩余秒数（分批续传的空档沿用上一批，不闪）。
+- **什么时候显示**：有状态，或网络来源解锁 / 有网络批次在执行，或停止面板在显示；条件消失后再留 3 秒（给分批续传不闪）。例外（2026-12-03）：状态被 clear 或到期时不留这 3 秒，屏幕立即收起，`GET /v1/monitor` 的 `visible` 紧接着就是 false；网络来源解锁着时清掉后照样显示实时控制，`visible` 为 true。只有应用来源在输出而应用没设状态时不显示（应用自己的界面不被盖住）。
 - **停止面板**：急停（HID_STOPPED）时如果停下前确实在干活（在输出、队列不空或有按住的键），红色水晶面板滑入盖住整页 4 秒：「已停止」+「BOOT 急停 / 主机急停 / 租约到期 / USB 断开 · 键已松开」+「队列已清空」。空闲时的 disarm 是正常收尾，不弹。应用把 state 设成 stopped / error 时一直显示停止面板，下面两行用它的 line1 / line2（如「停在第 12 轮 3/7 保存」「再单击从第 1 步开始」），30 秒内的急停原因也写上。监视页显示时「HID 已急停」提示条不再弹。
 
 <!-- 由 web/spec/openapi.json 生成，勿手改（ops /v1/monitor） -->
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
 | GET /v1/monitor | HMAC | 只在内核 | 监视页状态（名字、模式、第几步、进度）。监视页是否在显示、显示的状态由谁设的、还剩几秒。 |
-| POST /v1/monitor | HMAC | 只在内核 | 设监视页状态（整体替换）。设监视页显示的状态（整体替换，字段都可省）。主机设的带 ttl_s（省略 60 秒），到期自动清；与应用的 monitor.set 后设的覆盖先设的。{"clear":true} 清掉。只改屏幕，不发任何输入。错误：400 `bad_args`、400 `bad_json`。 |
+| POST /v1/monitor | HMAC | 只在内核 | 设监视页状态（整体替换）。设监视页显示的状态（整体替换，字段都可省）。主机设的带 ttl_s（1–3600，省略 60），到期自动清；每次 POST 整体替换并重新计时，要显示更久就在到期前再 POST。与应用的 monitor.set 谁后设谁覆盖（被覆盖的不会恢复）。{"clear":true} 不管谁设的都清掉。清掉或到期后屏幕立即收起（网络来源解锁着时回到实时控制）。只改屏幕，不发任何输入。错误：400 `bad_args`、400 `bad_json`。 |
 <!-- 生成结束 -->
 
 主机：`stick monitor`（查看）、`stick monitor '<JSON>' --ttl 60`、`stick monitor --clear`；`ops.monitor_get / monitor_set / monitor_clear`；MCP `stick_monitor`。只改屏幕，不发任何输入。
@@ -443,7 +474,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - 沙盒：只开 `base`（去掉 `dofile` `loadfile` `load` 的二进制块、`collectgarbage` 只留 `count`）、`string`、`table`、`math`、`utf8`、`coroutine`；没有 `io` `os` `debug` `package`。`require(name)` 只从应用自己目录读 `<name>.lua`。
 - 超时：每次进入 Lua（顶层或一次回调）限 200 毫秒，顶层限 1000 毫秒；超时抛 `timeout` 错误。
 - 内存：每个应用上限 2 MB（PSRAM），超了抛 `not enough memory`。
-- 回调里出错：记日志（`E (..) app:<id>: <错误与 traceback>`），发 `APP_ERROR`（detail 应用编号），应用进入 error 态：定时器全停、界面保留，等主机或按键重启。
+- 回调里出错：记日志（`E (..) app:<id>: <错误与 traceback>`），发 `APP_ERROR`（detail 应用编号），应用进入 error 态：定时器全停、界面保留，等主机或按键重启；这期间发给它的消息回 409 `app_error`（带报错原文）。
 - 日志：`print` 与 `log.*` 写进系统日志，标签 `app:<id>`，`/v1/logs` 可见。
 
 ### Lua API（摘要，细节见 docs/lua.md）
@@ -452,6 +483,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 sys.id() sys.version() sys.build() sys.uptime_ms() sys.time()  -- time：Unix 秒或 nil
 sys.date(fmt)                       -- strftime 本地时间；没校时返回 nil
 sys.heap()                          -- {internal=, psram=, app=, app_max=}
+sys.lang()                          -- 系统界面语言 "zh" / "en"（第 4 节「界面语言」）
 log.i(...) log.w(...) log.e(...)    -- print 等同 log.i
 
 timer.after(ms, fn) -> t            -- 一次性
@@ -460,7 +492,8 @@ t:cancel()
 
 button.on(fn(ev, stop))             -- ev："down" "up" "click" "double" "long"；stop = 这一按是急停；按住 5 秒归系统；配对弹出时的单击 / 双击归系统
 
-app.id() app.on_message(fn(data))   -- 主机 POST /v1/apps/msg 发来的 JSON 已转成 Lua 值
+app.id() app.on_message(fn(data))   -- 主机 POST /v1/apps/msg 发来的 JSON 已转成 Lua 值；
+                                    -- 没注册时主机发消息回 409 no_handler，应用出错停着回 409 app_error（不再回成功而丢掉）
 app.emit(data)                      -- 发给主机：GET /v1/apps/events
 app.on_stop(fn)                     -- 停止前调用，限 200 ms
 app.data_dir()                      -- "/fs/data/<id>"
@@ -473,6 +506,7 @@ json.encode(v) json.decode(s)
 hid.tap(key, mods?) hid.down(key, mods?) hid.up(key?)   -- 要清单 perms 里有 "hid"
 hid.text(s) hid.move(dx, dy) hid.click(btn?) hid.press(btn) hid.release(btn)
 hid.wheel(n) hid.media(name) hid.ready()                -- ready：已枚举且应用来源开着
+hid.paused()                                            -- 应用来源被急停暂停着（没有 hid 权限恒 false）
 hid.wait(ms) hid.play(s) hid.busy()                     -- play：第 8 节时间线（string.pack("<I2BBbb", ...) 拼）
 hid.play_file(name) hid.play_status() hid.play_stop()   -- 卡上的时间线文件（本节「卡上的时间线与应用素材」）
 sd.read/size/list/write/append/remove/ready             -- 应用在卡上的目录 /sd/stick/data/<id>/
@@ -519,7 +553,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 | POST /v1/apps/stop | HMAC | 只在内核 | 停当前应用，回主页。停掉在跑的应用（先调 app.on_stop，限 200 毫秒），关闭应用来源，回主页。没有应用在跑也回成功。不用带请求体。错误：400 `bad_json`、503 `lua_busy`。 |
 | POST /v1/apps/auto | HMAC | 只在内核 | 设 / 取消开机自启动（id 为 null 取消）。开机 3 秒后自动启动这个应用；id 为 null 取消。连续 3 次在启动后 10 秒内出错会自动取消。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、400 `bad_manifest`、500 `nvs`。 |
 | POST /v1/apps/delete | HMAC | 只在内核 | 删应用目录（不删它的数据目录）。删掉 /apps/<id> 整个目录：在跑就先停，是自启动的就取消。数据目录 /data/<id> 不删。风险：改删数据。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、500 `io_error`、503 `lua_busy`。 |
-| POST /v1/apps/msg | HMAC | 只在内核 | 发消息给在跑的应用；宏播放器：select / run / stop / reload / plan。把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到。风险：会按键。错误：400 `bad_json`、409 `no_app_running`、500 `msg_failed`。 |
+| POST /v1/apps/msg | HMAC | 只在内核 | 发消息给在跑的应用；宏播放器：select / run / stop / reload / plan。把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。送不到时不入队、直接报错：应用出错停着 409 app_error，应用没注册 app.on_message 409 no_handler。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。风险：会按键。错误：400 `bad_json`、409 `no_app_running`、409 `app_error`、409 `no_handler`、500 `msg_failed`。 |
 | GET /v1/apps/events?since=..&max=.. | HMAC | 只在内核 | 应用发的事件（app.emit）。app.emit 的事件环，留最近 64 条，重启清空。增量读：since 传上次回复的 next。since 省略为 0，即从环里最早的一条起。 |
 | POST /v1/eval | HMAC | 只在内核 | 在应用的 Lua 状态里跑一段代码（能调 hid，小心）。先把 code 当表达式试（前面加 return），不行再当语句。在正在跑的应用的 Lua 状态里执行，能读写它的变量、调 hid；没有应用就用临时状态（只有 sys log json 与标准库）。出错、超时也回 HTTP 200，ok 为 false。请求体最多 64 KB。风险：会按键。错误：400 `bad_json`、500 `eval_failed`、503 `lua_busy`。 |
 | GET /v1/fs/list?path=.. | HMAC | 只在内核 | 列存储区的目录（最多 256 项）。列出一层的文件与子目录，附存储区总量与已用量。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_storage`、500 `io_error`。 |
@@ -559,7 +593,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 <!-- 由 web/spec/openapi.json 生成，勿手改（ops sd） -->
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
-| GET /v1/sd/list?path=.. | HMAC | 只在内核 | 列 TF 卡上的目录（最多 256 项）。列出一层的文件与子目录，附卡的总量与已用量。上传中断留下的临时文件 x~ 也会列出。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_card`、500 `io_error`、503 `sd_busy`。 |
+| GET /v1/sd/list?path=.. | HMAC | 只在内核 | 列 TF 卡上的目录（最多 256 项）。列出一层的文件与子目录，附卡的总量与已用量。上传中断留下的临时文件 x~ 也会列出。每项带修改时间 mtime（UTC 秒，没校时写的为 null）。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_card`、500 `io_error`、503 `sd_busy`。 |
 | GET /v1/sd?path=..&offset=..&length=.. | HMAC | 只在内核 | 分块读 TF 卡上的文件（每次 ≤ 1 MB）。回复是 [offset, offset+length) 原样的字节，头 X-Size 是文件总大小。主机每块 256 KB，读到 X-Size 为止；中断后从已有的字节数接着读（stick sd get 自动续传）。读到一半出错时设备只能断开连接，少收了就重读这一块。错误：400 `bad_path`、400 `bad_args`、416 `bad_offset`、404 `not_found`、400 `is_dir`、503 `no_card`、500 `io_error`、503 `sd_busy`。 |
 | PUT /v1/sd?path=..&offset=..&final=..&outside=.. | HMAC | 只在内核 | 分块写 TF 卡上的文件（每块 ≤ 1 MB，可续传）。每块写进临时文件 path~ 的 offset 处：offset=0 新建，之后 offset 要等于已写的字节数；final=1 写完把 path~ 改名为 path（覆盖同名文件）。offset 与 final 都省略 = 小文件一次传完。自动建上级目录。这一块没收全或哈希不符时临时文件截回 offset，从 offset 重发即可。主机每块 256 KB（stick sd put，可传整个目录）。目标默认要在 /stick/ 下，写到卡上别处要带 outside=1。风险：改删数据。错误：400 `bad_path`、400 `bad_args`、409 `bad_offset`、413 `too_large`、409 `is_dir`、409 `bad_parent`、507 `no_space`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`、403 `outside_stick`。 |
 | DELETE /v1/sd?path=..&recursive=..&outside=.. | HMAC | 只在内核 | 删 TF 卡上的文件或目录（recursive=1 连里面一起删）。目录要是空的，recursive=1 连里面的东西一起删，不能删根。默认只许删 /stick/ 下（设备自己的目录）；卡上原有的东西是站长的，确实要删才带 outside=1。风险：改删数据。错误：400 `bad_path`、404 `not_found`、409 `not_empty`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`、409 `too_deep`、403 `outside_stick`。 |
@@ -569,6 +603,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 - 临时文件 `P~` 在卡上看得见（中断的上传会留下它，下次 `offset=0` 覆盖）；别把自己的文件起名成 `x~`。
 - GET 读到一半出错时已开始回复，只能断开连接，主机按 `X-Size` 发现没收全。
 
+- `GET /v1/sd/list` 每项（文件与目录）带 `mtime`（2026-12-03）：修改时间，UTC 秒；早于 2020-01-01 或没校时写的（FAT 里是 1980 年等）为 `null`。FAT 存的是本地时间、精度 2 秒，读出时按设备**现在**的时区换算，所以改过时区后旧文件的时间会偏。存储区的 `GET /v1/fs/list` 没有这一项。
 - `path` 相对卡根（以 `/` 开头），不许 `..`、`//`、反斜杠、控制字符，也不许 FAT 不认的 `: * ? " < > |`，最长 160 字节（UTF-8）：400 `bad_path`。
 - 没卡或挂不上：503 `no_card`，`message` 说原因（没检测到卡 / 不是 FAT / 刚试过，2 秒后再试）。读写中途出 I/O 错：500 `io_error`，并卸载待重挂。
 - `/v1/info` 加 `"sd":{"present":true,"card":"USD","kind":"SDHC/SDXC","bus_khz":40000,"total":n,"used":n}`；没挂上 `{"present":false,"reason":"no_card|not_fat|io_error"}`。`total`、`used` 是 FAT 的统计（字节）。
@@ -578,11 +613,12 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 
 卡在时，内核把系统日志（与 `/v1/logs` 同样的行）追加写到卡上，重启、断电、崩溃后还能看出事前的日志。实现在 `components/stick_sd/sd_blackbox.c`，从日志环读（`stick_log.h` 的 `log_copy`），不改打日志的路径。
 
-- 文件：`/sd/stick/logs/<编号>-<构建号前 8 位>-<重启原因>.log`，如 `000123-d801ac74-poweron.log`。编号 6 位十进制 = 开机计数（NVS `blackbox/boot`，每次开机加 1；全程没卡的那次开机也占一个号）；卡上已有更大的编号（换了卡、NVS 被擦）时接着卡上最大编号 + 1，并把计数写回。重启原因是**这次开机**的原因（同 `/v1/info` 的 `reset_reason`）：上一次开机是怎么结束的，看下一个文件的名字（`panic` = 上一次崩溃了）；编号断开说明中间那几次开机没留日志，这时结束方式未知。
+- 文件：`/sd/stick/logs/<编号 6 位>-<构建号前 8 位>-<开机原因>.log`，如 `000123-d801ac74-poweron.log`、`000124-d801ac74-sw_ota.log`。编号 6 位十进制 = 开机计数（NVS `blackbox/boot`，每次开机加 1；全程没卡的那次开机也占一个号）；卡上已有更大的编号（换了卡、NVS 被擦）时接着卡上最大编号 + 1，并把计数写回。开机原因是**这次开机**的原因（同 `/v1/info` 的 `reset_reason`）；上一次重启前记过原因时（2026-12-03，第 4 节 `restart_cause`）写成「基础原因 _ 发起方」，如 `sw_ota`、`sw_net`、`sw_switch`、`panic_crash_test`、`int_wdt_crash_test`，最长 21 个字符（`[a-z_]+`）。上一次开机是怎么结束的，看下一个文件的名字（`panic` = 上一次崩溃了，`sw_ota` = 上一次是 OTA 写完重启）；编号断开说明中间那几次开机没留日志，这时结束方式未知。主机 `stick logs --boots` 的结束方式 `ended` 因此也会是 `sw_ota` 这类写法。
 - 内容：UTF-8 文本，一行一条，`\n` 换行，行就是 `/v1/logs` 的 `text`（带 `I (毫秒) 标签:` 前缀）。以 `#` 开头的是黑匣子自己的行：
-  - 第一行头：`# stick 黑匣子 <编号> <设备编号> <项目> <版本> <构建号 16 位> 重启原因 <r> 开机标识 <boot>`（`boot` 同 `/v1/logs`）。
+  - 第一行头：`# stick 黑匣子 <编号> <设备编号> <项目> <版本> <构建号 16 位> 重启原因 <r> 开机标识 <boot>`（`boot` 同 `/v1/logs`；`<r>` 与文件名里的开机原因同一写法，如 `sw_ota`）。
   - 丢行：`# 丢了 N 行`（卡不在或来不及写，日志环已覆盖）。
-  - 校时：校时后写一行 `# 校时 <本地时间 YYYY-MM-DD HH:MM:SS> = 开机后 <毫秒> ms`，用来把行首的毫秒换算成钟点。
+  - 校时：校时后写一行，用来把行首的毫秒换算成钟点。2026-12-03 起的格式（写死，主机按它解析）：`# 校时 2026-12-03T07:12:05+11:00 Australia/Sydney = 开机后 12345 ms`——本地时间 ISO 8601 带 UTC 偏移，后面是时区名（IANA，取自 NVS `apps/zone`）；没设过时区名、或开机后改过时区（TZ 串与开机时读的对不上）就只写偏移，连同前面的空格省掉。旧固件写的是 `# 校时 <本地时间 YYYY-MM-DD HH:MM:SS> = 开机后 <毫秒> ms`（没有偏移，按写时的时区），旧日志里还有，主机两种都认。
+  - 文件修改时间：校时后每次写完都把这个文件的修改时间设回**开机时刻**（`utime`；FAT 的 `f_close` 会把它改成「现在」），所以 `GET /v1/sd/list` 的 `mtime` 就是那次开机的时刻；整次开机都没校时（没联网）就不设，FAT 记的是没校时的写入时间，`mtime` 为 null。
   - 到上限：`# 本次开机日志超过 16 MB，后面不再写`。
 - 写入：后台任务（PSRAM 栈、低优先级、core 0）每秒把新行追加并关闭文件（`fclose` 时 FAT 目录项与簇链落盘）；有 E 级（`E (` 开头）的行时 100 毫秒内写。没新行就不碰卡。掉电最多丢约 1 秒；崩溃时 panic 的打印不经日志环，看 `stick crash`。
 - 卡不在：每 10 秒试一次；插回后接着写同一个文件，期间被日志环覆盖的行记 `# 丢了 N 行`。开机时没卡，插上后再建这次开机的文件（日志环里还在的行照样补写）。
@@ -600,7 +636,8 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 - 经 HTTP 开播最多等校验 1 秒（HTTP 服务只有一个任务，等久了续期、急停都进不来）：1 秒内校验完照常回 records 与 duration_ms；没完先回 `{"ok":true,"state":"checking","records":n}`，主机查 GET 等它变成 playing（或 stopped，`why` 是 `bad_action` 等）。`stick sd play` / `ops.sd_play` 自己等。
 - 播放期间文件一直开着（每块都重开再 seek 时 16 MB 校验要 14.7 秒）；卡层卸载前先关掉它。
 - 开播的检查顺序：`path`、`tag` → 正在播（`busy`）→ 闸门（`hid_locked`）→ 枚举（`not_mounted`）→ 卡（`no_card`）→ 文件（`not_found`、`is_dir`）→ 长度 → 逐条校验。`path` 末尾的 `/` 照 `/v1/sd` 处理，指向目录回 `is_dir`。
-- `records`、`sent`、`done` 都按记录条数计（不是帧数）；`elapsed_ms` 从校验通过、开始送料算起。
+- `records`、`sent`、`done` 都按记录条数计（不是帧数）；`elapsed_ms` 从校验通过、开始送料算起。`sent` = 已入队（交给 HID 队列的条数，不等于已执行）；`done` = 本次播放**实际执行**的条数（2026-12-03）：开播时取 stick_hid 同一来源的执行计数作基数（`hid_exec_count`），之后的增量，封顶 `records`；被清掉、没执行的不算，所以停播后停在实际值（以前按批次算，被清掉的那批也算进去）。同一来源在播放期间另发的动作也会计入，并发时偏大。是否播完仍按 `done_seq` 判断（执行完或已丢弃都算处理完），播完但 `done < records` 说明有记录执行失败，记一行 W 日志。
+- 停播日志：`停播 <路径>：<原因>（已执行 x / 入队 y / 共 z 条）`；正常播完 `播完 <路径>（z 条）`。
 - 播放任务（PSRAM 栈）一次读 4096 条进 PSRAM 缓冲，队列有空就整批交给 HID（`hid_submit_timeline_tag`，每批 ≤ 512 条，批次标签 = 开播时给的 `tag`，没给为 `sdplay`），缓冲剩一半时预读下一块：队列加缓冲约 8 千条在手，卡被别的请求占住几秒也不断流。每 20 毫秒查一次。
 - 来源：主机经 HTTP 开播的算网络来源（要先 `hid-arm`，租约照常；长宏要主机续期），应用开播的算应用来源（要 `hid` 权限）。闸门、急停、租约到期、应用停止：HID 清掉该来源的队列（`flush`），播放任务发现后停下，不会在清过之后接着往下播。
 - 停播：送料停止，并清掉该来源队列里没发的项、松开全部（`hid_cancel`，不算急停：不上锁、不关应用来源）。
@@ -611,7 +648,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
 | POST /v1/hid/play_file | HMAC | 只在内核 | 从 TF 卡边读边播时间线文件。从 TF 卡上的时间线文件边读边播，适合大宏。文件内容同 POST /v1/hid/timeline 的体（没有文件头），1 条到 16 MB。先整文件校验（超过 1 秒先回 state=checking，再查 GET 等它变成 playing 或 stopped），再按批送进队列。要先解锁，长文件照常续期。同一时间只播一个。风险：会按键。错误：400 `bad_args`、400 `bad_path`、404 `not_found`、409 `is_dir`、400 `bad_action`、409 `busy`、403 `hid_locked`、503 `not_mounted`、503 `no_card`、503 `sd_busy`、503 `no_mem`。 |
-| GET /v1/hid/play_file | HMAC | 只在内核 | 卡上时间线的播放状态。最近一次播放的进度与结论。播完 state 为 done；中途停下为 stopped，why 写原因。 |
+| GET /v1/hid/play_file | HMAC | 只在内核 | 卡上时间线的播放状态。最近一次播放的进度与结论。播完 state 为 done；中途停下为 stopped，why 写原因。done 是实际执行的条数、sent 是已入队的条数；停播时设备日志记「停播 <路径>：<原因>（已执行 x / 入队 y / 共 z 条）」。 |
 | POST /v1/hid/play_file/stop | HMAC | 只在内核 | 停播。停播：清掉还没执行的、松开全部，不上锁（租约照旧）。没在播也回成功。 |
 <!-- 生成结束 -->
 
