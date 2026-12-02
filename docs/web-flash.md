@@ -83,6 +83,14 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 - 第 4 项：`stick pair --wifi` 单击 BOOT 配对成功；`stick macro run 画图测试` 在主屏 1920×1080、输入法英文下 33 秒跑完，画图里鹈鹕骑自行车与英文句子完整。
 - 第 6 项：经 Wi-Fi `stick deploy` 把本机构建 2fbd6690 推上 kernel_b 并确认（16.5 秒，时区自动同步），`stick rollback` 回到 kernel_a（valid）。
 
+**12-02 晚实测（keyling.dev 线上安装页，正式发布包 0.1.0-8a70968b = 内核 f280ef12 / 恢复固件 8c7380f3，官方密钥，全新安装 + 只更新固件）**：清单 6 项全部通过。
+
+- 全新安装（第 1–2 项）：配网后运行 kernel_a（valid）、kernel_b 空，开机过 60 秒不回滚，开机原因 poweron；`stick info --latest` 判定与官网发布包一致，签名密钥「官方」。
+- 第 3 项：日志「存储区已挂载」「字库已载入 4 档」，没有格式化；`/fonts/cjk.ttf`、应用 clock / hello / macro、示例宏「画图测试」、设备网页 0.1.0+475d4c04、`llms.txt` 与 `llms.en.txt` 都在。配网期间照旧有一条 `httpd_accept_conn: error in accept (23)`。时区回默认，`stick tz` 同步。
+- 第 4 项：`stick pair --wifi` 单击 BOOT 成功（`--url` 要写在子命令前：`stick --url http://<IP> pair --wifi`）；`stick macro run 画图测试` 在主屏 1536×864（缩放后）下约 17 秒跑完 271 步，画图里鹈鹕骑自行车与英文句子完整。试跑完播放器显示「没有宏」（全新安装后没有当前宏），之后单击 BOOT 按单次又跑了一遍，也完整。
+- 第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 把本机构建 d31dc1de 推上 kernel_b 并确认（16.1 秒），`stick rollback` 回到 kernel_a（valid）。
+- 第 5 项（只更新固件，设备原来跑在 kernel_a、kernel_b 是 d31dc1de）：刷完开机进 kernel_a（valid），kernel_b 显示 undefined（otadata 第二份留空，旧内核还在），开机过 60 秒不回滚；Wi-Fi 自动连上，记住的网络、配对（原密钥照用）、应用、当前宏「画图测试」、时区 Australia/Sydney、语言、设备网页 0.1.0+475d4c04 都在，日志没有格式化。
+
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
 ## 5. 签名与信任
