@@ -210,7 +210,11 @@ With a microSD card inserted, the black-box log is available: `stick logs --boot
 
 ### Do I need a microSD card
 
-No. The microSD card is optional; it stores the black-box log, macro backups and large timeline files. The device never formats your card.
+No. Without a card everything else works as usual, and neither the screen nor the web page shows an error. The card stores the black-box log, macros on the card, large timeline files and app assets. It must be FAT32; exFAT is not supported. The device never formats your card and never touches the files already on it. For uses, choosing a card, inserting and removing it, and checking its status, see [Device and screen: microSD card](/en/docs/hardware#microsd-card).
+
+### The microSD card shows as missing or "not FAT"
+
+The card is most likely exFAT (common on cards of 64 GB and larger). Format it as FAT32 on a computer and insert it again; Windows' built-in formatter doesn't offer FAT32 for cards over 32 GB, so a card of 32 GB or less is recommended. No restart is needed: the card mounts the next time device info is checked.
 
 ### The screen dimmed by itself
 

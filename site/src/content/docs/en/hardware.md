@@ -147,20 +147,45 @@ The emergency-stop press doesn't count as any gesture; for how output resumes af
 
 ## microSD card
 
-The microSD card is an optional extension. Everything else works without one.
+The microSD card is optional. Without one, the keyboard and mouse, macros, the device web page, apps, and updates all work as usual, and neither the screen nor the web page shows an error. A card adds the uses below.
 
-- The file system must be FAT. The device never formats a card automatically; if it can't mount one, it only reports why.
-- Hot-plugging is supported.
-- The device writes its own content only to the card's `/stick/` directory and leaves existing files alone.
+### What the card is for
 
-| Use | Location on the card |
-|---|---|
-| Black-box log: logs from before a restart, power loss, or crash | `/stick/logs/` |
-| Macros on the card | `/stick/data/macro/` |
-| App data and assets | `/stick/data/<app ID>/` |
-| Large timeline files that the device streams as it plays | Any path, for example `/stick/macros/` |
+| Use | Location on the card | Without a card |
+|---|---|---|
+| Black-box log: one file per boot, so you can read the logs from before a restart, power loss, or crash | `/stick/logs/` | Only recent logs in memory (`stick logs`), lost on restart |
+| Macros on the card: backups and long recordings | `/stick/data/macro/` | The **microSD card** group in the macro list shows **No microSD card**; macros on the device are unaffected |
+| Large timeline files that the device streams as it plays, up to 16 MB each | Any path, for example `/stick/macros/` | The host sends long sequences over the network in batches |
+| App data and assets (images and so on) | `/stick/data/<app ID>/` | An app's `sd.*` calls return `no_card` |
 
-Manage files with `stick sd ls|get|put|rm`; see [The stick command line](/en/docs/cli).
+### Choosing and formatting a card
+
+- The file system must be FAT32 (or FAT16). **exFAT is not supported.** Cards of 64 GB and larger usually ship as exFAT; such a card won't mount and the reason shows as not FAT. Format it as FAT32 on a computer first. Windows' built-in formatter doesn't offer FAT32 for cards over 32 GB, so a card of 32 GB or less is recommended.
+- Capacity needs are small: the black box uses at most 256 MB, so a card of a few GB is plenty. Testing used a 4 GB SDHC card.
+- The device never formats a card and never touches the files already on it. It writes its own content only under `/stick/`, and writing or deleting files through the command line or the API is limited to `/stick/` by default.
+
+### Inserting and removing the card
+
+- Insert the card before or after power-on; no restart is needed. The board has no card-detect pin, so the device notices the next time it uses the card: viewing device info and reading or writing card files both check for the card first, and the black box retries every 10 seconds, then catches up on this boot's log once a card appears.
+- Removing the card doesn't restart the device, and nothing else is affected.
+- The black box writes to the card once a second, so removing the card loses at most the last second or so of log lines. After you put it back, the device keeps writing the same file and records how many lines were lost in between.
+- If you remove the card while a timeline on it is playing, the device stops playback at once and releases all keys (74 ms in testing).
+
+### Checking the card's status
+
+The screen doesn't show the card's status. Check it here:
+
+| Where | Card present | No card, or can't mount |
+|---|---|---|
+| Device card on the device web page's home page | Capacity and used space | **No card** |
+| `stick info` | `TF 卡 SDHC/SDXC 3.74 GB · 已用 …` (microSD, size, used) | `TF 卡 没插` (not inserted), `TF 卡 不是 FAT（不会自动格式化）` (not FAT; never formatted automatically) or `TF 卡 读写出错，下次访问重挂` (I/O error; remounts on next access) |
+| `sd` in `GET /v1/info` | `present: true`, with capacity | `present: false`, with `reason` `no_card`, `not_fat` or `io_error` |
+
+Without a card, the card endpoints return 503 `no_card` with the reason in `message`; see [HTTP API: microSD card](/en/docs/api/sd).
+
+### Managing files on the card
+
+Use `stick sd ls|get|put|rm`; see [The stick command line](/en/docs/cli). On the device web page's **Macros** page you can also move a macro to the card and back. To write or delete files outside `/stick/`, add `--outside` to the command.
 
 ## USB modes
 
