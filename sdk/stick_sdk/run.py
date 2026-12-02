@@ -4,7 +4,7 @@ with connect() as dev:  —— 按需解锁；退出（正常、异常、Ctrl+C�
 设备连接是惰性的：只编译（dry_run）不碰设备。
 
 执行（Session.run）：
-    1. 预编译（compile_plan_s2，同步点假设到达目标）：先挡住坏计划、算规划时长与全部指向点、定下自动种子。
+    1. 预编译（compile_plan，同步点假设到达目标）：先挡住坏计划、算规划时长与全部指向点、定下自动种子。
     2. guard 查一次（不满足什么都不发），按规划时长解锁。
     3. 驱动 iter_compile：Segment 一产出就上传（队列满才等，流水线）；Sync 等到已传的段执行完、读本机光标、send 回去。
     4. 所有等待都在 _Exec._wait 里：每 min(checkpoint_ms, 100) ms 一轮，按期巡检 guard（不满足立即急停）、
@@ -24,7 +24,7 @@ from stick import hidtl, ops
 from stick.client import Client, StickError
 
 from . import gainstore
-from .compile import Caps, Compiled, Segment, Sync, compile_plan_s2, iter_compile, step_one_based
+from .compile import Caps, Compiled, Segment, Sync, compile_plan, iter_compile, step_one_based
 from .plan import Plan, Robot, Style
 from .pointing import GainModel
 from .screen import Screen
@@ -32,9 +32,8 @@ from .verify import NO_DEVICE, Recorder
 
 log = logging.getLogger(__name__)
 
-ARM_MARGIN_S = 15     # 解锁时长 = 规划时长 + 这么多秒
+ARM_MARGIN_S = 15     # 解锁时长 = 规划时长 + 这么多秒（执行中的续期规则同硬件层 stick.ops.Lease）
 ARM_MAX_S = 600
-RENEW_BELOW_S = 15    # 执行中租约剩余少于这个就续到 min(600, 剩余规划 + ARM_MARGIN_S)
 POLL_S = 0.1          # 执行中查 GET /v1/hid 的间隔
 DONE_POLL_S = 0.02    # 过了规划结束时刻还没执行完，每隔这么久查一次
 WAIT_GRACE_S = 10.0   # 规划结束后再等这么久还没执行完算超时
@@ -58,21 +57,34 @@ def _fail(e: StickError, **extra) -> dict:
     return d
 
 
+class PlanFailed(StickError):
+    """dev.plan(check=True)（默认）执行失败时抛出：code、message 同结果里的 error、message，完整结果在 .result。"""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("error") or "failed", result.get("message") or "", data=result)
+        self.result = result
+
+
 class PlanContext(Plan):
-    """dev.plan(...) 返回的编排器：with 块正常结束时自动 run()，结果放在 .result。"""
+    """dev.plan(...) 返回的编排器：with 块正常结束时自动 run()，结果放在 .result。
+    check=True（默认）时执行失败（ok 为 false，如 guard_failed、hid_stopped）抛 PlanFailed，免得失败被悄悄忽略；
+    check=False 时只把结果放进 .result，由调用方看 ok。"""
     session: "Session" = None
     result: Optional[dict] = None
+    check: bool = True
 
     def __enter__(self) -> "PlanContext":
         return self
 
     def __exit__(self, et, ev, tb) -> bool:     # 有异常就不执行、原样抛出
         if et is None:
-            self.result = self.run()
+            self.run()
         return False
 
-    def run(self) -> dict:                       # = session.run(self)
+    def run(self) -> dict:                       # = session.run(self)，check 时失败抛 PlanFailed
         self.result = self.session.run(self)
+        if self.check and self.result.get("ok") is False:
+            raise PlanFailed(self.result)
         return self.result
 
     def compile(self) -> Compiled:               # = session.compile(self)
@@ -104,7 +116,7 @@ class _Exec:
         self.seqs: list[int] = []
         self.last_seq: Optional[int] = None
         self.guard_checks = checks
-        self.renewals = 0
+        self.lease = ops.Lease(self.c, st0 if st0.get("armed") else {"armed": True})   # 刚解锁过：一定在租约里
         self.cp = plan.checkpoint_ms / 1000 if plan.guard and plan.checkpoint_ms else None
         self.tick = min(self.cp, POLL_S) if self.cp else POLL_S
         self.next_guard = self.t0 + (self.cp or 0)
@@ -123,20 +135,17 @@ class _Exec:
 
     def _poll(self, deadline: float) -> dict:
         n = self.executing()
-        st = ops._hid_poll(self.c, self.stopped0, deadline, "" if n is None else f"（执行到第 {n} 段）",
-                           {"segment": n})
+        st = ops.hid_poll(self.c, self.stopped0, deadline, "" if n is None else f"（执行到第 {n} 段）",
+                          {"segment": n})
         self.last_poll = time.monotonic()
         self.done_seq = int(st.get("done_seq") or 0)
         self.qmax = int(st.get("queue_max") or self.qmax)
-        if st.get("armed"):
-            have = float(st.get("armed_left_s") or 0)
-            if have < RENEW_BELOW_S:
-                left = max(self.expected_end - self.last_poll, self.planned_end - self.last_poll, 0.0)
-                want = min(ARM_MAX_S, math.ceil(left) + ARM_MARGIN_S)
-                if want > have:
-                    ops.hid_arm(self.c, want)
-                    self.renewals += 1
+        self.lease.feed(st, max(self.expected_end, self.planned_end) - self.last_poll)
         return st
+
+    @property
+    def renewals(self) -> int:
+        return self.lease.renewals
 
     def _wait(self, done: Callable[[dict], bool], need_end: bool = True) -> dict:
         """等到 done(状态) 成立（need_end 时还要过了已传段的规划结束时刻）。期间巡检与续期。"""
@@ -176,9 +185,7 @@ class _Exec:
         recs = seg.records
         k, seq, started = 0, None, None
         while k < len(recs):
-            n = min(len(recs) - k, self.qmax, hidtl.MAX_RECORDS)
-            if k + n < len(recs) and n > 1 and recs[k + n - 1].op == hidtl.OP_ABS_X:
-                n -= 1
+            n = ops.batch_len(recs, k, min(len(recs) - k, self.qmax, hidtl.MAX_RECORDS))
             self._guard(time.monotonic())
             try:
                 r = self.c.hid_timeline(hidtl.encode(recs[k:k + n]), tag=tag)
@@ -206,6 +213,8 @@ class Session:
     persist_gain=True：建会话时按当前签名（显示器布局 + 鼠标设置，gainstore.signature）读回增益，
     每次 run 结束后增益有变化就立即写回（docs/sdk.md 第 10.3 节）。签名算不出来只记日志、当作不持久。"""
     recorder: Optional[Callable[[], Recorder]] = None   # plan.verify 用的记录器工厂（测试注入假事件源）；None = Recorder
+    device_local: Optional[bool] = None                 # 设备是否插在本机（connect 填；None = 不知道）
+    last_lock: Optional[dict] = None                    # 最近一次收尾上锁的回复（close 填）
 
     def __init__(self, client: Optional[Client] = None, screen: Optional[Screen] = None,
                  caps: Optional[Caps] = None, connect: Optional[Callable[[], Client]] = None,
@@ -266,11 +275,13 @@ class Session:
         return False
 
     def plan(self, style: Optional[Style] = None, guard: Optional[dict] = None, frame=None,
-             checkpoint_ms: int = 200, verify: bool = False, keyset: str = "87") -> PlanContext:
+             checkpoint_ms: int = 200, verify: bool = False, keyset: str = "87", check: bool = True) -> PlanContext:
+        """新建绑定本会话的计划编排器。check=True（默认）时执行失败抛 PlanFailed；False 时看 .result["ok"]。"""
         p = PlanContext(style=style if style is not None else Robot(), guard=guard, frame=frame,
                         checkpoint_ms=checkpoint_ms, verify=verify, keyset=keyset)
         p.session = self
         p.result = None
+        p.check = check
         return p
 
     def _cursor(self) -> Optional[tuple[int, int]]:
@@ -292,8 +303,8 @@ class Session:
             raise StickError("no_pointing", f"同步点读不到本机光标：{e}") from e
 
     def compile(self, plan: Plan, cursor: Optional[tuple[int, int]] = None) -> Compiled:
-        """compile_plan_s2(plan, screen, caps, 当前光标, 增益)：只编译，同步点假设到达目标，不改增益。"""
-        return compile_plan_s2(plan, self.screen, self.caps, cursor if cursor is not None else self._cursor(),
+        """compile_plan(plan, screen, caps, 当前光标, 增益)：只编译，同步点假设到达目标，不改增益。"""
+        return compile_plan(plan, self.screen, self.caps, cursor if cursor is not None else self._cursor(),
                                gain=self.gain)
 
     def _ensure_armed(self, planned_ms: int) -> dict:
@@ -426,29 +437,44 @@ class Session:
             log.warning("%s 失败（忽略）：%s", what, e)
 
     def close(self) -> None:
-        """尽力：RELEASE_ALL + disarm；没连过设备就什么都不做；任何异常只记日志。"""
+        """尽力收尾：正常上锁（stick.ops.hid_lock：清网络来源、松开全部、上锁，一次请求；不急停，所以不暂停设备上
+        应用的 HID，宏播放器照常响应 BOOT；旧固件回落到 disarm）。回复存进 last_lock。没连过设备就什么都不做；
+        任何异常只记日志。"""
         if self._client is None:
             return
         try:
-            ops.hid_release_all(self._client)
-        except StickError as e:
-            if e.code != "hid_locked":   # 已上锁（急停或租约到期）时设备已经松开过，不算问题
-                log.warning("RELEASE_ALL 失败（忽略）：%s", e)
+            self.last_lock = ops.hid_lock(self._client)
         except Exception as e:
-            log.warning("RELEASE_ALL 失败（忽略）：%s", e)
-        self._safe("disarm", ops.hid_disarm)
+            log.warning("上锁失败（忽略）：%s", e)
+
+
+def device_local(screen: Optional[Screen] = None) -> Optional[bool]:
+    """设备是不是插在跑本程序的这台电脑上：Windows 上查 Raw Input 设备列表（VID_303A&PID_82F0）；
+    传了替身 screen、或不是 Windows 时为 None（不知道）。"""
+    if screen is not None or sys.platform != "win32":
+        return None
+    from stick import rawinput
+
+    return rawinput.device_present()
 
 
 def connect(device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None,
-            screen: Optional[Screen] = None, client: Optional[Client] = None) -> Session:
-    """建会话。设备按硬件层 stick.ops.make_connect 解析（第一次用到时才连）；给了 client 就直接用（测试用）。
-    caps：abs_area = 主显示器；cursor = Windows 且没传替身 screen。不在这里解锁（run 时按需解锁）。
+            screen: Optional[Screen] = None, client: Optional[Client] = None,
+            local: Optional[bool] = None) -> Session:
+    """建会话。设备按硬件层 stick.ops.make_connect 解析（第一次用到时才连；没给的取 STICK_DEVICE / STICK_URL /
+    STICK_KEY）；给了 client 就直接用（测试用）。不在这里解锁（run 时按需解锁）。
+    caps：abs_area = 主屏；cursor = 能读本机光标且设备插在本机——local 省略时自动判断（device_local：Windows 上查
+    Raw Input 设备列表；查不出当作在本机），设备不在本机时不做副屏闭环（报 no_pointing）、verify 跳过。
     能读本机光标时持久化增益（persist_gain=True，按显示器布局 + 鼠标设置跨会话复用），替身屏幕不读不写。"""
-    can_cursor = sys.platform == "win32" and screen is None
+    if local is None:
+        local = device_local(screen)
+    can_cursor = sys.platform == "win32" and screen is None and local is not False
     scr = screen if screen is not None else Screen()
     caps = Caps(abs_area=scr.primary().rect, cursor=can_cursor)
     conn = None if client is not None else (lambda: ops.make_connect(device, url, key)())
-    return Session(client=client, screen=scr, caps=caps, connect=conn, persist_gain=can_cursor)
+    s = Session(client=client, screen=scr, caps=caps, connect=conn, persist_gain=can_cursor)
+    s.device_local = local
+    return s
 
 
 def run_plan(d: dict, device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None,
@@ -460,6 +486,10 @@ def run_plan(d: dict, device: Optional[str] = None, url: Optional[str] = None, k
         return _fail(e)
     try:
         with connect(device, url, key, screen=screen, client=client) as s:
-            return s.run(plan)
+            r = s.run(plan)
     except StickError as e:
         return _fail(e)
+    lk = s.last_lock
+    if isinstance(lk, dict) and "app_paused" in lk and not plan.dry_run:
+        r["app_paused"] = bool(lk["app_paused"])   # 收尾后设备上应用的 HID 是否处于急停暂停（执行中急停过才会是 true）
+    return r

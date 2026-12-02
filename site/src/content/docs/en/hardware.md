@@ -138,7 +138,7 @@ These take priority over apps and cannot be changed.
 
 | When | Action | Effect |
 |---|---|---|
-| During output, or while the network source is armed | Press | **Emergency stop**: the moment the button goes down, clears the queue, releases all keys and mouse buttons, and disarms, without waiting for gesture detection |
+| While armed, during output, or while the computer still has keys held down | Press | **Emergency stop**: the moment the button goes down, clears the queue, releases all keys and mouse buttons, and disarms, without waiting for gesture detection |
 | While a pairing request is shown | Click / double-click | Allow / deny |
 | Within the 2 seconds the boot screen shows **Press BOOT for rescue** | Press | Enters rescue firmware |
 | Before plugging in USB | Hold, then plug in | Enters the chip's download mode, for installing firmware and unbricking |

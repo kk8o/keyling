@@ -11,7 +11,7 @@ play_abort(why) 模拟停播、读卡出错、文件被改）；
 日志黑匣子只有 info 的 blackbox 段（可设 blackbox），文件用 seed_log() 放到卡上；
 应用「运行」只认 main 文件里整行的 print("..") / app.emit(<JSON>) / error("..")；
 eval 只认 return <JSON 字面量>（或 nil）；ui 回固定的树。
-网页工具（docs/web.md 第 5 节）：不是 /v1/* 的 GET 按路径发存储区 /www/<路径>.gz（gzip、缓存头、ETag 取清单哈希、304），
+设备网页（docs/web.md 第 5 节）：不是 /v1/* 的 GET 按路径发存储区 /www/<路径>.gz（gzip、缓存头、ETag 取清单哈希、304），
 没装时 / 回兜底页；/v1/info 的 www 段读 /www/manifest.json。
 按 BOOT 配对（第 6 节）：POST /v1/pair 后默认等 press("click") 允许（"double" 拒绝），pair_auto="approve"/"deny" 直接决定。
 宏播放器（第 7 节）的最小模拟：应用 macro 在跑时 apps/msg 的 select / run / stop / reload 改状态、写 /data/macro/_current.json
@@ -55,7 +55,7 @@ SD_LIST_MAX = 256
 SD_TOTAL = 4_026_531_840      # 约 3.75 GB 的 FAT 卷
 PAIR_NAME_MAX = 32
 APP_MACRO = macromod.APP_ID
-# 网页工具（docs/web.md 第 5 节）
+# 设备网页（docs/web.md 第 5 节）
 # 同固件 components/stick_apps/apps_www.c
 WWW_TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
              "css": "text/css; charset=utf-8", "svg": "image/svg+xml", "json": "application/json",
@@ -604,6 +604,19 @@ class FakeDevice:
         self.app_allowed = False
         self._hid_halt(why)
 
+    def hid_lock(self) -> None:
+        """正常收尾上锁（POST /v1/hid/lock）：同租约到期，清网络来源、松开全部、上锁；不记 stopped、不发 HID_STOPPED、
+        不碰应用来源。"""
+        if self.play["state"] == "playing" and self.play["src"] == "net":
+            self.play_refresh()
+            if self.play["state"] == "playing":
+                self._play_finish("flushed")
+        self._hid_q.clear()
+        self.hid_done = self.hid_seq
+        if self.armed_until:
+            self.armed_until = 0.0
+        self.hid_release()
+
     def hid_lease_expire(self) -> None:
         """租约到期：清掉网络来源的待执行项（假设备只有网络来源的队列）、松开全部、上锁；应用来源不受影响。"""
         self._hid_halt("lease")
@@ -947,7 +960,7 @@ class FakeDevice:
             self.key = os.urandom(32)    # 没有密钥就先生成（同固件）
         self.log(f"pair: {state} {self.pair['name']}")
 
-    # ---- 网页工具 ----
+    # ---- 设备网页 ----
     def www_manifest(self) -> Optional[dict]:
         raw = self.files.get("/www/manifest.json")
         if raw is None:
@@ -1136,7 +1149,8 @@ class _Handler(BaseHTTPRequestHandler):
                  ("GET", "/v1/wifi"), ("POST", "/v1/wifi"), ("POST", "/v1/wifi/forget"), ("GET", "/v1/snap"),
                  ("GET", "/v1/lang"), ("POST", "/v1/lang"),
                  ("POST", "/v1/debug/net_drop"), ("POST", "/v1/debug/crash"), ("POST", "/v1/debug/status")}
-        kernel_only = {("GET", "/v1/hid"), ("POST", "/v1/hid/arm"), ("POST", "/v1/hid/disarm"), ("POST", "/v1/hid"),
+        kernel_only = {("GET", "/v1/hid"), ("POST", "/v1/hid/arm"), ("POST", "/v1/hid/disarm"), ("POST", "/v1/hid/lock"),
+                       ("POST", "/v1/hid"),
                        ("POST", "/v1/hid/timeline"), ("POST", "/v1/hid/play_file"), ("GET", "/v1/hid/play_file"),
                        ("POST", "/v1/hid/play_file/stop"),
                        ("POST", "/v1/usb"), ("GET", "/v1/apps"), ("POST", "/v1/apps/start"),
@@ -1437,7 +1451,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._ok(state="waiting", left_s=max(0, math.ceil(p["until"] - time.time())))
             return self._ok(state=p["state"])
 
-    # ---- 网页工具的静态托管（docs/web.md 第 5 节） ----
+    # ---- 设备网页的静态托管（docs/web.md 第 5 节） ----
     def _www(self, raw_path: str) -> None:
         dev = self.dev
         path = urllib.parse.unquote(raw_path)
@@ -1758,7 +1772,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._ok(armed_left_s=s)
         if route == ("POST", "/v1/hid/disarm"):
             dev.hid_stop("host")
-            return self._ok()
+            return self._ok(app_paused=dev.app_paused)
+        if route == ("POST", "/v1/hid/lock"):
+            dev.hid_lock()
+            return self._ok(app_paused=dev.app_paused)
         if route == ("POST", "/v1/hid"):
             if "wait" in js:
                 return self._err(400, "bad_args", WAIT_GONE)
@@ -1781,7 +1798,7 @@ class _Handler(BaseHTTPRequestHandler):
             if cost > QUEUE_MAX or cost > dev.queue_max - dev.hid_queue():
                 return self._err(429, "queue_full", f"队列上限 {QUEUE_MAX}，这批占 {cost}")
             try:
-                recs = hidtl.from_actions(acts)   # 只用来模拟执行时长与按住状态
+                recs = hidtl.from_actions(acts, keyset="full")   # 只用来模拟执行时长与按住状态（设备认全键表）
             except ValueError as e:
                 return self._err(400, "bad_action", str(e))
             dev.hid_seq += 1

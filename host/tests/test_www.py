@@ -164,7 +164,7 @@ def test_cli(fake, key, tmp_path, capsys):
     make_dist(tmp_path, "3.1.0")
     base = ["--url", fake.url, "--key", key.hex()]
     assert main(base + ["www", "push", "--dir", str(tmp_path)]) == 0
-    assert "已推网页工具 3.1.0" in capsys.readouterr().out
+    assert "已推设备网页 3.1.0" in capsys.readouterr().out
     assert main(base + ["--json", "www", "status", "--dir", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out)["same"] is True
     assert main(base + ["www", "status", "--dir", str(tmp_path)]) == 0

@@ -135,3 +135,33 @@ def test_call_hid_disarm_marks_app_paused(fake, key, tmp_path):
     assert _json(_run(lambda c: c.call_tool("stick_hid", dev)))["app_paused"]
     _run(lambda c: c.call_tool("stick_start", {"id": "hidapp", "settle": 0, **dev}))
     assert not _json(_run(lambda c: c.call_tool("stick_hid", dev)))["app_paused"]
+
+
+def test_hid_lock_keeps_app_source(fake, key, tmp_path):
+    """stick_hid_lock 是正常收尾：松开并上锁，但不急停、不暂停应用来源；旧固件（404）回落到 disarm。"""
+    from stick import ops
+    from stick.client import Client
+    d = tmp_path / "hidapp"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"id": "hidapp", "name": "h", "version": "0.1.0", "main": "main.lua",
+                                                 "perms": ["hid"]}), encoding="utf-8")
+    (d / "main.lua").write_text("print(1)\n", encoding="utf-8")
+    c = Client(fake.url, key, timeout=5)
+    ops.push(c, str(d), settle=0)
+    ops.hid_arm(c, 30)
+    dev = {"url": fake.url, "key": key.hex()}
+    r = _json(_run(lambda m: m.call_tool("stick_hid_lock", dev)))
+    assert r["ok"] and "app_paused" not in r and "fallback" not in r
+    st = c.hid()
+    assert not st["armed"] and st["app_allowed"] and not st["app_paused"] and st["stopped"] is None
+
+
+def test_hid_lock_falls_back_on_old_firmware(client, monkeypatch):
+    from stick import ops
+    from stick.client import StickError
+
+    def gone():
+        raise StickError("not_found", "/v1/hid/lock", 404)
+    monkeypatch.setattr(client, "hid_lock", gone)
+    r = ops.hid_lock(client)
+    assert r["ok"] and r["fallback"] == "disarm"

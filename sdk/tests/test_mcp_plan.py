@@ -308,13 +308,15 @@ def test_stop(fake, client, dev):
 
 
 def test_stop_and_run_report_app_paused(fake, client, dev, fake_screen):
-    """应用来源开着时急停 / 执行结束上锁会暂停它：结果里写 app_paused 与恢复办法；dry_run 不碰设备不写。"""
+    """应用来源开着时急停会暂停它：结果里写 app_paused 与恢复办法。执行正常结束是普通上锁（POST /v1/hid/lock），
+    不暂停应用来源、不写 app_paused；dry_run 不碰设备不写。"""
     fake.dev.app_allowed = True
     res, r = _call("stop", dev)
     assert r["app_paused"] and "BOOT" in r["resume"]
     fake.dev.app_paused, fake.dev.app_allowed = False, True
     res, r = _call("run_plan", {"plan": {"plan": 1, "steps": [{"do": "type", "text": "a"}]}, **dev})
-    assert r["ok"] and r["app_paused"], r
+    assert r["ok"] and "app_paused" not in r, r
+    assert fake.dev.app_allowed and not fake.dev.app_paused and not fake.dev.armed
     res, r = _call("run_plan", {"plan": {"plan": 1, "dry_run": True, "steps": [{"do": "type", "text": "a"}]}, **dev})
     assert "app_paused" not in r
 
@@ -509,3 +511,32 @@ def test_run_plan_verify_skipped_when_not_local(fake, dev, fake_screen):
 def test_run_plan_without_verify_has_no_verify(fake, dev, fake_screen):
     res, r = _call("run_plan", {"plan": {"plan": 1, "steps": [{"do": "type", "text": "x"}]}, **dev})
     assert r["ok"] and "verify" not in r, r
+
+
+def test_screen_device_local_and_scroll_args(fake_screen, dev):
+    """screen 带 device_local（替身屏幕时不知道：null）；scroll 的 x、y 要一起给。"""
+    res, d = _call("screen", {})
+    assert d["device_local"] is None
+    res, d = _call("scroll", {"dy": -2, "x": 100, **dev})
+    assert res.is_error and d["error"] == "bad_args"
+    tools = _tools()
+    assert "back" in json.dumps(tools["click_at"].input_schema)
+    assert "stick_stop" in tools["stop"].description
+
+
+def test_run_plan_input_schema():
+    """run_plan 的 plan 参数带计划的 JSON Schema（引用改到参数下），示例计划能按它校验通过、坏计划不通过。"""
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = _tools()["run_plan"].input_schema
+    plan_s = schema["properties"]["plan"]
+    assert "$ref" not in json.dumps(plan_s) and "steps" in plan_s["properties"]
+    v = jsonschema.Draft202012Validator(schema)
+    good = {"plan": 1, "steps": [{"do": "click", "at": [10, 10], "count": 3, "mods": ["ctrl"]},
+                                 {"do": "media", "name": "mute"}, {"do": "type", "text": "hi"}]}
+    assert not list(v.iter_errors({"plan": good}))
+    assert list(v.iter_errors({"plan": {"plan": 1, "steps": [{"move_to": {"at": [1, 2]}}]}}))
+
+
+def test_click_at_mods_count3(fake_screen, dev):
+    res, d = _call("click_at", {"x": 300, "y": 300, "count": 3, "mods": ["shift"], **dev})
+    assert not res.is_error and d["ok"], d

@@ -21,14 +21,14 @@ The SDK works purely with coordinates and does not recognize UI elements. Workin
 - **Foreground window checks**: A plan declares guards, such as "Notepad must be in the foreground". They are checked before the run and periodically during it, and the device stops immediately if one fails.
 - **Two styles**: Fast and precise by default. You can switch to a human style for a whole plan or for a single step, covering key hold times, gaps between characters, and mouse paths.
 - **Post-run verification**: The computer captures raw input from this device only, then compares it with the plan item by item when the run ends.
-- **Session cleanup**: Output is armed automatically and the lease is renewed during the run. Whether the run ends normally, fails, or is interrupted, all keys are released before output is disarmed.
+- **Session cleanup**: Output is armed automatically and the lease is renewed during the run. Whether the run ends normally, fails, or is interrupted, all keys are released and output is disarmed. A normal end is a plain disarm that leaves the macro player on the device alone; only after an emergency stop during the run does the macro player need a press of BOOT to resume.
 
 ## Requirements
 
 | Requirement | Details |
 |---|---|
 | OS | Windows. Reading displays, windows, and the cursor is currently implemented only for Windows |
-| Location | Runs on **the computer the device is plugged into**: the SDK reads the local screen and windows, and both secondary-display pointing and post-run verification require the device to be plugged in locally |
+| Location | Runs on **the computer the device is plugged into**: the SDK reads the local screen and windows. The SDK detects whether the device is plugged in locally (`device_local` in the MCP tool `screen`); if it isn't, only the primary display can be targeted, and secondary-display pointing and post-run verification are unavailable |
 | Device | Already set up on Wi-Fi and paired with the host tools. See [The stick command line](/en/docs/cli) |
 | Environment | Git and uv. The SDK currently runs from the repository; the device does not ship its install package |
 
@@ -174,8 +174,8 @@ The SDK includes an MCP server, `stick-sdk-mcp`. It is already registered in `.m
 | `screen` | Read-only: displays, absolute pointer coverage, foreground window, cursor; can find windows by class, process, or title |
 | `windows` | Read-only: visible top-level windows with class, process, title, client area, and display |
 | `run_plan` | Submit a plan and run it in one go. The first choice for multi-step operations |
-| `move_to`, `click_at`, `drag_path`, `type_text`, `press_keys`, `scroll` | Single-step plans, suited to simple one- or two-step operations |
-| `stop` | Emergency stop, immediately |
+| `move_to`, `click_at`, `drag_path`, `type_text`, `press_keys`, `scroll` | Single-step plans, suited to simple one- or two-step operations; `click_at`, `drag_path` and `scroll` take `mods` (modifiers held down) |
+| `stop` | Emergency stop, immediately (not the same as `stick_stop` in the hardware-layer `stick-mcp`, which stops the Lua app on the device) |
 
 Recommended workflow:
 
@@ -209,6 +209,7 @@ with connect() as dev:                                   # no arguments needed i
 
 - The builder's methods map one-to-one to plan steps. `p.to_json()` gives the plan JSON and `Plan.from_json(d)` goes the other way, losslessly in both directions.
 - `p.compile()` compiles without running.
+- When a run fails (the guard isn't met, an emergency stop, and so on), `with dev.plan()` raises `PlanFailed` with the full result in `e.result`; to check `p.result["ok"]` yourself, use `dev.plan(check=False)`.
 - `dev.stop()` triggers an emergency stop immediately.
 
 All the examples in the repository really operate the computer:

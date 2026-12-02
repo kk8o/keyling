@@ -673,7 +673,7 @@ def drill_reboot(c: Client, obs: dict, lease: int = 30, events=AUTO, present=AUT
     _say(progress, f"reboot：解锁并下发 10 秒 F14 点按，{lead_s:g} 秒后经另一个 Client 重启设备")
     with _Raw.open(events) as raw, _Presence(present) as pres:
         c.hid_arm(int(lease))
-        ops.hid_play(c, tap_recs(14, 40, 50, 200), wait=False, tag="drill-reboot")
+        ops.hid_play(c, tap_recs(14, 40, 50, 200), wait=False, extended=True, tag="drill-reboot")
         time.sleep(lead_s)
         c2 = Client(c.url, c.key, timeout=5)
         obs["cache_before"] = _cache_state(c)
@@ -779,7 +779,7 @@ def drill_concurrent(c: Client, obs: dict, lease: int = 30, events=AUTO, progres
     _say(progress, "concurrent：A 解锁并下发 4 秒 F15 点按，1 秒后 B 急停；再 A、B 并发各发几段短序列")
     with _Raw.open(events) as raw:
         a.hid_arm(int(lease))
-        r = ops.hid_play(a, tap_recs(15, 20, 40, 160), wait=False, tag="drill-conc-a")
+        r = ops.hid_play(a, tap_recs(15, 20, 40, 160), wait=False, extended=True, tag="drill-conc-a")
         obs["seq_long"] = r.get("seq")
         time.sleep(1.0)
         t_s0 = time.time()
@@ -820,7 +820,7 @@ def drill_concurrent(c: Client, obs: dict, lease: int = 30, events=AUTO, progres
         def worker(name: str, cl: Client, n: int):
             for i in range(rounds):
                 try:
-                    rr = ops.hid_play(cl, tap_recs(n, 2, 40, 60), wait=True, tag=f"drill-conc-{name}{i}")
+                    rr = ops.hid_play(cl, tap_recs(n, 2, 40, 60), wait=True, extended=True, tag=f"drill-conc-{name}{i}")
                     seqs[name].append(int(rr["seq"]))
                     done.append(bool(rr.get("done")))
                 except StickError as e:
@@ -975,7 +975,7 @@ def drill_soak(c: Client, obs: dict, minutes: float = 30, lease: int = 30, event
             if queue_end is None or queue_end - now < batch_s + 1.0:
                 recs = soak_batch(rng, int(batch_s * 1000))
                 try:
-                    r = ops.hid_play(c, recs, wait=False, tag=f"drill-soak-{batches}")
+                    r = ops.hid_play(c, recs, wait=False, extended=True, tag=f"drill-soak-{batches}")
                 except StickError as e:
                     run_error = f"第 {batches + 1} 批下发失败：{e.code} {e.message}"
                     rows.append(_sample(c, len(rows), time.monotonic() - t0))
@@ -1066,7 +1066,7 @@ def drill_usb(c: Client, obs: dict, lease: int = 30, events=AUTO, present=AUTO, 
     rc = Client(c.url, c.key, timeout=2)
     with _Raw.open(events) as raw, _Presence(present) as pres:
         c.hid_arm(lease)
-        ops.hid_play(c, hold_recs(17, window + replug_wait + 30), wait=False, tag="drill-usb")
+        ops.hid_play(c, hold_recs(17, window + replug_wait + 30), wait=False, extended=True, tag="drill-usb")
         st, t_down = _poll(c.hid, lambda s: _held_has(s, 17), 3.0)
         if t_down is None:
             raise StickError("drill_failed", "下发后 3 秒内设备没按住 F17", data={"hid": st})
@@ -1198,7 +1198,7 @@ def drill_wifi(c: Client, obs: dict, lease: int = 8, events=AUTO, progress: Prog
     obs["lease_s"] = lease
     with _Raw.open(events) as raw:
         c.hid_arm(lease)
-        ops.hid_play(c, hold_recs(18, window + lease + 30), wait=False, renew=False, tag="drill-wifi")
+        ops.hid_play(c, hold_recs(18, window + lease + 30), wait=False, renew=False, extended=True, tag="drill-wifi")
         st, t_down = _poll(c.hid, lambda s: _held_has(s, 18), 3.0)
         if t_down is None:
             raise StickError("drill_failed", "下发后 3 秒内设备没按住 F18", data={"hid": st})
@@ -1341,7 +1341,7 @@ def drill_crash(c: Client, obs: dict, kind: str = "panic", lease: int = 30, even
     bb_file = (bb0 or {}).get("file") if (bb0 or {}).get("state") == "writing" else None
     with _Raw.open(events) as raw:
         c.hid_arm(int(lease))
-        ops.hid_play(c, hold_recs(19, 60), wait=False, renew=False, tag="drill-crash")
+        ops.hid_play(c, hold_recs(19, 60), wait=False, renew=False, extended=True, tag="drill-crash")
         st, t_down = _poll(c.hid, lambda s: _held_has(s, 19), 3.0)
         if t_down is None:
             raise StickError("drill_failed", "下发后 3 秒内设备没按住 F19", data={"hid": st})

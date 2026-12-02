@@ -1,4 +1,5 @@
-"""拟人输入模型（docs/interfaces.md 第 10 节）：把意图（打一段字、移到某处、点一下、拖一下）规划成第 8 节的时间线记录。
+"""拟人输入模型（sdk/docs/sdk.md 第 5a 节）：把意图（打一段字、移到某处、点一下、拖一下）规划成硬件层的时间线记录
+（docs/interfaces.md 第 8 节「时间线」）。对外的入口只有计划的 style（Human）；本模块的函数也可以单独调用、单独测试。
 
 纯函数：给了种子结果完全相同（只用 random.Random(seed)）。时间单位毫秒，鼠标位移单位 HID 计数（不是像素）。
 做法：先按绝对时刻生成事件，排好序再转成 dt；相邻帧间隔不小于 hidtl.FRAME_MIN_MS，超过 DT_MAX 的停顿拆 NOP，
@@ -83,6 +84,8 @@ DRAG_PRESS = (80, 150)                     # 按下后停顿再拖
 DRAG_RELEASE = (50, 120)                   # 拖到后停顿再松开
 DRAG_SLOW = (1.3, 1.6)                     # 拖动比普通移动慢
 DRAG_MS_MIN, DRAG_MS_MAX = 200, 2500
+MOD_LEAD = (40, 90)                        # 鼠标步骤带修饰键（ctrl+点击等）：最后一个修饰键按下到鼠标动作
+MOD_LAG = (30, 80)                         # 鼠标动作结束到松开修饰键
 
 LSHIFT = KEYS["LSHIFT"]
 BACKSPACE = KEYS["BACKSPACE"]

@@ -223,7 +223,7 @@ def test_no_pointing_and_unreachable(scr):
 
 def test_validate_step_is_one_based(scr):
     with pytest.raises(StickError) as e:
-        compile_plan(Plan().type("a").click(count=3), scr, CAPS)
+        compile_plan(Plan().type("a").click(count=4), scr, CAPS)
     assert e.value.code == "bad_plan" and e.value.data["step"] == 2
     with pytest.raises(StickError) as e:
         compile_plan(Plan().type("中文"), scr, CAPS)

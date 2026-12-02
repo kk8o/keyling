@@ -299,10 +299,7 @@ def cmd_crash(a, out):
 
 def _simple(method: str, done: str):
     def run(a, out):
-        c = make_connect(a)()
-        r = getattr(c, method)()
-        r.setdefault("ok", True)
-        return out.emit(r, lambda r: done)
+        return out.emit(ops.simple(make_connect(a)(), method), lambda r: done)
 
     return run
 
@@ -355,12 +352,12 @@ def cmd_pair(a, out):
     return out.emit(r, lambda r: f"已配对 {r['id']}（经 Wi-Fi，{r['mode']} {r.get('version')}，{r['url']}）")
 
 
-# ---- 网页工具（docs/web.md 第 5、10 节） ----
+# ---- 设备网页（docs/web.md 第 5、10 节） ----
 def cmd_www_build(a, out):
     from . import webops
 
     r = webops.www_build(progress=out.progress)
-    return out.emit(r, lambda r: f"网页工具 {r.get('version')}：{r['files']} 个文件，gzip 后 {ops.fmt_size(r['gz'])}"
+    return out.emit(r, lambda r: f"设备网页 {r.get('version')}：{r['files']} 个文件，gzip 后 {ops.fmt_size(r['gz'])}"
                                  f"（原 {ops.fmt_size(r['size'])}）→ {r['dir']}（{r['seconds']} 秒）")
 
 
@@ -368,7 +365,7 @@ def cmd_www_push(a, out):
     from . import webops
 
     r = webops.www_push(make_connect(a)(), a.dir, progress=out.progress)
-    return out.emit(r, lambda r: f"已推网页工具 {r.get('version')}：{r['uploaded']} 个文件 {ops.fmt_size(r['bytes'])}"
+    return out.emit(r, lambda r: f"已推设备网页 {r.get('version')}：{r['uploaded']} 个文件 {ops.fmt_size(r['bytes'])}"
                                  f"（{r['seconds']} 秒）" + (f"，删掉旧的 {', '.join(r['deleted'])}" if r["deleted"] else ""))
 
 
@@ -376,7 +373,7 @@ def h_www_status(r: dict) -> str:
     loc, dev = r.get("local"), r.get("device")
     lines = [f"本地 {loc['version']}（{loc['files']} 个文件，{ops.fmt_size(loc['gz'])}，{loc.get('built') or '-'}）"
              if loc else f"本地 没有构建（{r.get('local_error')}）",
-             f"设备 {dev.get('version')}（api {dev.get('api')}）" if dev else "设备 没装网页工具"]
+             f"设备 {dev.get('version')}（api {dev.get('api')}）" if dev else "设备 没装设备网页"]
     if r.get("note"):
         lines.append(r["note"])
     elif loc:
@@ -485,7 +482,7 @@ def cmd_macro_run(a, out):
     def h(r):
         if ev.get("already"):
             return _macro_done(r, f"{ev.get('name')} 已经在跑")
-        what = (f"试跑 {r['name']}（按 once 跑一遍）" if r["trial"] else f"开始跑 {r.get('name') or '当前宏'}"
+        what = (f"试运行 {r['name']}（按 once 跑一遍）" if r["trial"] else f"开始跑 {r.get('name') or '当前宏'}"
                 + (f"（{'LOOP' if ev.get('mode') == 'loop' else '单次'}）" if ev else ""))
         return _macro_done(r, what + (f"，{ev['total']} 步" if ev.get("total") is not None else "")
                            + "；停：stick macro stop 或单击 BOOT")
@@ -573,7 +570,13 @@ def cmd_hid_arm(a, out):
 
 
 def cmd_hid_disarm(a, out):
-    return out.emit(ops.hid_disarm(make_connect(a)()), lambda r: "已急停并上锁")
+    return out.emit(ops.hid_disarm(make_connect(a)()), lambda r: "已急停并上锁" + (
+        "；设备上应用的 HID 已暂停，按一下 BOOT 恢复" if r.get("app_paused") else ""))
+
+
+def cmd_hid_lock(a, out):
+    return out.emit(ops.hid_lock(make_connect(a)()), lambda r: "已松开并上锁" + (
+        "（旧固件：用的是急停）" if r.get("fallback") else ""))
 
 
 def cmd_hid_send(a, out):
@@ -607,12 +610,13 @@ def cmd_hid_check(a, out):
 def h_play(r: dict) -> str:
     s = (f"{r.get('records')} 条记录，{r.get('batches')} 批，规划 {r.get('planned_ms', 0) / 1000:.2f} 秒"
          + (f"，实际 {r.get('elapsed_ms', 0) / 1000:.2f} 秒" if r.get("done") else "，已入队未等完")
-         + (f"，续租约 {r['renewals']} 次" if r.get("renewals") else ""))
+         + (f"，续期 {r['renewals']} 次" if r.get("renewals") else ""))
     return s + (f"，种子 {r['seed']}" if "seed" in r else "")
 
 
 def cmd_hid_play(a, out):
-    return out.emit(ops.hid_play_file(make_connect(a)(), a.file, wait=not a.no_wait, tag=a.tag), h_play)
+    return out.emit(ops.hid_play_file(make_connect(a)(), a.file, wait=not a.no_wait, tag=a.tag,
+                                      extended=a.extended), h_play)
 
 
 # ---- 体检与演练 ----
@@ -1065,7 +1069,7 @@ def cmd_sd_play(a, out):
         s = f"已开播 {r['records']} 条，预计 {_secs(r['duration_ms'])}"
         if "state" not in r:
             return s
-        return s + "\n" + play_end_text(r) + (f"，续租约 {r['renewals']} 次" if r.get("renewals") else "")
+        return s + "\n" + play_end_text(r) + (f"，续期 {r['renewals']} 次" if r.get("renewals") else "")
 
     code = out.emit(r, h)
     return code or (1 if a.wait and not r.get("completed") else 0)
@@ -1160,7 +1164,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("hid", cmd_hid, "HID 状态")
     s = add("hid-arm", cmd_hid_arm, "解锁网络来源的 HID 输出")
     s.add_argument("seconds", nargs="?", type=int, default=60, help="1–600 秒，默认 60")
-    add("hid-disarm", cmd_hid_disarm, "急停：清队列、松开全部键、上锁")
+    add("hid-lock", cmd_hid_lock, "正常收尾：清队列、松开全部、上锁（不急停，不影响设备上的应用）")
+    add("hid-disarm", cmd_hid_disarm, "急停：清队列、松开全部键、上锁（并暂停设备上应用的 HID）")
     s = add("hid-send", cmd_hid_send, "发 HID 动作（要先 hid-arm）")
     s.add_argument("actions", help='动作 JSON，如 \'[{"tap":"S","mods":["ctrl"]}]\'；@文件 或 - 读标准输入；'
                                    '键默认只认标准 87 键')
@@ -1174,8 +1179,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = add("hid-play", cmd_hid_play, "下发二进制时间线文件（6 字节一条，见 docs/interfaces.md 第 8 节；要先 hid-arm）")
     s.add_argument("file")
-    s.add_argument("--no-wait", action="store_true", help="入队就返回，不等执行完（之后也不续租约）")
+    s.add_argument("--no-wait", action="store_true", help="入队就返回，不等执行完（之后也不续期）")
     s.add_argument("--tag", help="批次标签（1–32 个 [A-Za-z0-9_.:-]）")
+    s.add_argument("--extended", action="store_true",
+                   help="放开 F13–F24、NUMLOCK（默认只认标准 87 键；自检与演练用）")
     s = add("selftest", cmd_selftest, "硬件层一键体检：连通、延迟、内存、HID 回环、时间线节奏、绝对指针、租约、急停"
             "（会真的按 F13–F24、移动光标；改固件后跑）")
     s.add_argument("--quick", action="store_true", help="只跑 info、latency、memory、hid_loop")
@@ -1244,7 +1251,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-f", "--follow", action="store_true", help="持续跟踪新的事件（Ctrl+C 停）")
     s.add_argument("--wait", action="store_true", help="等下一个单击 / 双击 / 长按，打出来就退出")
     s.add_argument("--timeout", type=float, default=30.0, help="--wait 最多等几秒")
-    s = add("monitor", cmd_monitor, "监视页：查看，或设 / 清右边的状态")
+    s = add("monitor", cmd_monitor, "监视页：查看，或设 / 清上面显示的状态（名字、模式、第几步、进度）")
     s.add_argument("status", nargs="?", help='状态 JSON，如 \'{"name":"填单","mode":"LOOP","state":"running",'
                                               '"line1":"第 3 轮","progress":40}\'；@文件 或 - 读标准输入；省略只查看')
     s.add_argument("--ttl", type=int, default=60, help="主机设的状态多少秒后自动清（1–3600，默认 60）")
@@ -1290,21 +1297,21 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("-r", "--recursive", action="store_true", help="连目录删")
     f.set_defaults(fn=cmd_sd_rm)
     f = sd.add_parser("play", help="让设备播卡上的时间线文件（6 字节一条，同 hid-play 的文件；会真的按键。"
-                                   "要先 hid-arm，不自动解锁；长宏 --wait 会续租约）")
+                                   "要先 hid-arm，不自动解锁；长宏 --wait 会续期）")
     f.add_argument("path", nargs="?", help="卡上的时间线文件，如 /stick/macros/a.tl")
     f.add_argument("--tag", help="批次标签（1–32 个 [A-Za-z0-9_.:-]），省略时设备用 sdplay")
     f.add_argument("--wait", action="store_true", help="显示进度，等播完或被停（被停退出码 1）")
     f.add_argument("--status", action="store_true", help="只看播放状态")
     f.add_argument("--stop", action="store_true", help="停播（清掉没发的项、松开全部，不上锁）")
     f.set_defaults(fn=cmd_sd_play)
-    s = add("www", None, "设备网页工具（docs/web.md）：构建、推到设备、看版本")
+    s = add("www", None, "设备网页（docs/web.md）：构建、推到设备、看版本")
     ww = s.add_subparsers(dest="www_cmd", required=True, metavar="操作")
     f = ww.add_parser("build", help="在仓库根下跑 node web/tools/build.mjs，产出 web/dist/")
     f.set_defaults(fn=cmd_www_build)
     f = ww.add_parser("push", help="按 manifest 把 <路径>.gz 逐个传到设备 /www/，最后写 manifest.json，删掉旧文件")
     f.add_argument("--dir", default=None, help="构建输出目录，默认 web/dist")
     f.set_defaults(fn=cmd_www_push)
-    f = ww.add_parser("status", help="本地构建与设备上网页工具的版本对比")
+    f = ww.add_parser("status", help="本地构建与设备上设备网页的版本对比")
     f.add_argument("--dir", default=None, help="构建输出目录，默认 web/dist")
     f.set_defaults(fn=cmd_www_status)
     s = add("macro", None, "宏（宏 JSON，web/spec/macro.schema.json；设备上的宏播放器 apps/macro 播；docs/web.md 第 7 节）")
@@ -1331,9 +1338,9 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("name")
     f.add_argument("--sd", action="store_true", help="TF 卡上的")
     f.set_defaults(fn=cmd_macro_select)
-    f = mc.add_parser("run", help="跑当前宏；给名字 = 试跑那个宏一遍（不改当前宏）。会真的按键：先确认前台窗口")
-    f.add_argument("name", nargs="?", help="试跑的宏名；省略跑当前宏")
-    f.add_argument("--sd", action="store_true", help="试跑 TF 卡上的")
+    f = mc.add_parser("run", help="跑当前宏；给名字 = 试运行那个宏一遍（不改当前宏）。会真的按键：先确认前台窗口")
+    f.add_argument("name", nargs="?", help="试运行的宏名；省略跑当前宏")
+    f.add_argument("--sd", action="store_true", help="试运行 TF 卡上的")
     f.set_defaults(fn=cmd_macro_run)
     f = mc.add_parser("stop", help="停下正在跑的宏（松开全部）")
     f.set_defaults(fn=cmd_macro_stop)

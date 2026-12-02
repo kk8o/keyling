@@ -23,7 +23,7 @@ def test_defaults_and_layout():
         assert sim.screen.cursor() == (960, 540)
         assert isinstance(sim.backend, SimBackend) and sim.device is sim.backend.dev
         assert sim.summary() == {"cursor": [960, 540], "text": "", "keys": [], "clicks": [], "drags": [],
-                                 "wheel": [0, 0], "held": {"keys": [], "buttons": []}, "records": 0}
+                                 "wheel": [0, 0], "media": [], "held": {"keys": [], "buttons": []}, "records": 0}
     with Sim(displays=TWO) as sim:
         ds = sim.screen.displays()
         assert ds[0] == Display(Rect(*TWO[0]), True) and ds[1] == Display(Rect(*TWO[1]), False)

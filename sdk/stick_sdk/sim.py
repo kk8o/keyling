@@ -13,8 +13,9 @@
 回放规则（SimBackend._advance）：
     - ABS_X + MOVETO：按 compile.device_to_screen 落到主屏（四舍五入）。
     - MOVE：位移 × accel(每帧计数)，再夹进显示器（先夹进虚拟桌面外接框，不在任何显示器里就贴到最近的显示器）。
-    - KEY_DOWN / KEY_UP、BTN_DOWN / BTN_UP、WHEEL、RELEASE_ALL：按设备语义维护按住表，记下打出的文字、组合键、
-      点击、拖动、滚轮。每条记录的时刻按时间线规划时刻（hidtl.schedule_ms 同一套规则）跨段累加。
+    - KEY_DOWN / KEY_UP、BTN_DOWN / BTN_UP、WHEEL、CONSUMER、RELEASE_ALL：按设备语义维护按住表，记下打出的文字、
+      组合键、点击、拖动（按下鼠标键时按着的修饰键记进 mods）、滚轮、多媒体键。
+      每条记录的时刻按时间线规划时刻（hidtl.schedule_ms 同一套规则）跨段累加。
     - 假设备队列里还没执行到的记录（hid_speed > 0 时）先不回放，执行到了再回放。
 """
 from __future__ import annotations
@@ -27,8 +28,9 @@ from typing import Callable, Optional, Sequence, Union
 from stick import hidtl
 from stick.client import Client, StickError
 from stick.fake import FakeDevice, FakeServer
-from stick.hidtl import (BUTTONS, CHAR_OF, FRAME_MIN_MS, KEYS, MOD_MAX, MOD_MIN, MODS, OP_ABS_X,
-                         OP_BTN_DOWN, OP_BTN_UP, OP_KEY_DOWN, OP_KEY_UP, OP_MOVE, OP_MOVETO, OP_RELEASE_ALL, OP_WHEEL)
+from stick.hidtl import (BUTTONS, CHAR_OF, FRAME_MIN_MS, KEYS, MEDIA, MOD_MAX, MOD_MIN, MODS, OP_ABS_X,
+                         OP_BTN_DOWN, OP_BTN_UP, OP_CONSUMER, OP_KEY_DOWN, OP_KEY_UP, OP_MOVE, OP_MOVETO,
+                         OP_RELEASE_ALL, OP_WHEEL)
 
 from .compile import Caps, device_to_screen, step_one_based
 from .plan import Plan
@@ -44,6 +46,7 @@ DOUBLE_CLICK_MS = 500          # 同一点这么久之内的连点合成 count�
 _OPS = {v: k for k, v in hidtl.OP_NAMES.items()}
 _KEY_NAME = {v: k.lower() for k, v in KEYS.items()}
 _BUTTON_NAME = {v: k for k, v in BUTTONS.items()}
+_MEDIA_NAME = {v: k for k, v in MEDIA.items()}
 _MOD_NAMES = list(MODS)        # 修饰位从低到高：ctrl shift alt gui rctrl rshift ralt rgui
 _SHIFT_BITS = MODS["shift"] | MODS["rshift"]
 _BACKSPACE = KEYS["BACKSPACE"]
@@ -75,6 +78,10 @@ def _displays(ds: Sequence[DisplayLike]) -> list[Display]:
 
 def _mods_text(bits: int) -> str:
     return "".join(f"{n}+" for i, n in enumerate(_MOD_NAMES) if bits >> i & 1)
+
+
+def _mods_list(bits: int) -> list[str]:
+    return [n for i, n in enumerate(_MOD_NAMES) if bits >> i & 1]
 
 
 class SimBackend(FakeBackend):
@@ -109,7 +116,9 @@ class SimBackend(FakeBackend):
         self._clicks: list[dict] = []
         self._drags: list[dict] = []
         self._wheel = [0, 0]             # [dx, dy]
-        self._btn_down: dict[int, tuple[int, tuple[int, int]]] = {}   # 键位 → (按下时刻, 位置)
+        self._media: list[str] = []      # 按下过的多媒体键（hidtl.MEDIA 的名字，认不出的写 0x 用途码）
+        self.consumer = 0                # 当前按住的 Consumer 用途码（0 = 没有）
+        self._btn_down: dict[int, tuple[int, tuple[int, int], int]] = {}   # 键位 → (按下时刻, 位置, 修饰位)
         self._last_up: dict[int, int] = {}                             # 键位 → 上次单击松开的时刻
         self._lone: dict[int, bool] = {}                               # 修饰键 → 按下后还没按过普通键
         self.downs: list[tuple[int, int]] = []
@@ -227,12 +236,19 @@ class SimBackend(FakeBackend):
         elif op == OP_WHEEL:
             self._wheel[0] += r.c
             self._wheel[1] += r.b
+            self._not_lone()
+        elif op == OP_CONSUMER:
+            code = r.a | r.b << 8
+            if code and code != self.consumer:
+                self._media.append(_MEDIA_NAME.get(code, f"0x{code:x}"))
+            self.consumer = code
         elif op == OP_RELEASE_ALL:
             for bit in range(5):
                 if self.buttons & 1 << bit:
                     self._btn_release(1 << bit, t)
             self.keys_held = []
             self._lone.clear()
+            self.consumer = 0
 
     # ---- 键盘 ----
     def _held_mods(self) -> int:
@@ -241,6 +257,11 @@ class SimBackend(FakeBackend):
             if MOD_MIN <= k <= MOD_MAX:
                 bits |= 1 << (k - MOD_MIN)
         return bits
+
+    def _not_lone(self) -> None:
+        """按着的修饰键配上了别的动作（键、鼠标键、滚轮）：松开时不再算单按。"""
+        for m in self._lone:
+            self._lone[m] = False
 
     def _key_down(self, code: int, mod_byte: int) -> None:
         if code in self.keys_held:
@@ -253,8 +274,7 @@ class SimBackend(FakeBackend):
         if is_mod:
             self._lone[code] = True
             return
-        for m in self._lone:
-            self._lone[m] = False
+        self._not_lone()
         shift = bool(mods & _SHIFT_BITS)
         if not mods & ~_SHIFT_BITS:              # 没有 Ctrl / Alt / GUI：可能是打字
             if code == _BACKSPACE:
@@ -281,8 +301,9 @@ class SimBackend(FakeBackend):
             return
         self.buttons |= code
         p = self.pos()
-        self._btn_down[code] = (t, p)
+        self._btn_down[code] = (t, p, self._held_mods())
         self.downs.append(p)
+        self._not_lone()
 
     def _btn_release(self, code: int, t: int) -> None:
         if not self.buttons & code:
@@ -290,19 +311,20 @@ class SimBackend(FakeBackend):
         self.buttons &= ~code
         p = self.pos()
         self.ups.append(p)
-        t0, p0 = self._btn_down.pop(code)
+        t0, p0, mods = self._btn_down.pop(code)
         name = _BUTTON_NAME.get(code, str(code))
+        extra = {"mods": _mods_list(mods)} if mods else {}
         if p != p0:
-            self._drags.append({"button": name, "from": list(p0), "to": list(p)})
+            self._drags.append({"button": name, "from": list(p0), "to": list(p), **extra})
             self._last_up.pop(code, None)
             return
         prev = self._last_up.get(code)
         last = self._clicks[-1] if self._clicks else None
         if prev is not None and t0 - prev < DOUBLE_CLICK_MS and last is not None and \
-                last["button"] == name and last["at"] == list(p):
+                last["button"] == name and last["at"] == list(p) and last.get("mods") == extra.get("mods"):
             last["count"] += 1
         else:
-            self._clicks.append({"at": list(p), "button": name, "count": 1})
+            self._clicks.append({"at": list(p), "button": name, "count": 1, **extra})
         self._last_up[code] = t
 
     # ---- 汇总 ----
@@ -315,7 +337,7 @@ class SimBackend(FakeBackend):
             return {"cursor": list(p), "text": "".join(self._text), "keys": list(self._keys),
                     "clicks": [dict(c, at=list(c["at"])) for c in self._clicks],
                     "drags": [dict(d, **{"from": list(d["from"]), "to": list(d["to"])}) for d in self._drags],
-                    "wheel": list(self._wheel),
+                    "wheel": list(self._wheel), "media": list(self._media),
                     "held": {"keys": [_KEY_NAME.get(k, f"0x{k:02x}") for k in self.keys_held],
                              "buttons": [n for c, n in _BUTTON_NAME.items() if self.buttons & c]},
                     "records": self.records}
@@ -406,10 +428,12 @@ class Sim:
                 self.close()
 
     def summary(self) -> dict:
-        """{"cursor":[x,y], "text", "keys", "clicks":[{"at","button","count"}], "drags":[{"button","from","to"}],
-        "wheel":[dx,dy], "held":{"keys","buttons"}, "records":N}。text 是打出的可见 ASCII（含 \\n \\t，美式布局，
-        退格删前一个字）；keys 是不出字的按键（带 ctrl/alt/gui 修饰、功能键、方向键、esc、单按修饰键等），
-        写法同计划的 key（如 "ctrl+s"）；同一点 500 ms（规划时刻）内的连点合成 count。"""
+        """{"cursor":[x,y], "text", "keys", "clicks":[{"at","button","count","mods"?}],
+        "drags":[{"button","from","to","mods"?}], "wheel":[dx,dy], "media":[名字…], "held":{"keys","buttons"},
+        "records":N}。text 是打出的可见 ASCII（含 \\n \\t，美式布局，退格删前一个字）；keys 是不出字的按键
+        （带 ctrl/alt/gui 修饰、功能键、方向键、esc、单按修饰键等），写法同计划的 key（如 "ctrl+s"）；
+        同一点 500 ms（规划时刻）内的连点合成 count；按鼠标键时按着修饰键才有 mods（如 ["ctrl"]），
+        这样的修饰键不再记进 keys；media 是按过的多媒体键（hidtl.MEDIA 的名字）。"""
         return self.backend.summary()
 
 

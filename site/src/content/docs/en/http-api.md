@@ -104,7 +104,7 @@ The basic flow:
 
 1. `POST /v1/hid/arm` with body `{"seconds": 60}`: arm output and get a lease.
 2. `POST /v1/hid` with body `{"actions": [...]}`: send actions. Response: `{"ok": true, "seq": 8, "queued": 5}`.
-3. `POST /v1/hid/disarm`: emergency stop and disarm.
+3. `POST /v1/hid/lock`: wrap up when done, releasing and disarming (not an emergency stop). To stop at once, use `POST /v1/hid/disarm`: emergency stop and disarm.
 
 ```json
 {"actions": [

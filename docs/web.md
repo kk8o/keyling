@@ -7,17 +7,17 @@
 | 层 | 在哪 | 内容 | 预算（gzip 后） |
 |---|---|---|---|
 | 固件内置 | 内核与恢复固件都编进去（stick_net） | 配网页 `/`（配网期间）；`/fs/www` 不在时的兜底页 | ≤ 8 KB |
-| 网页工具 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt`（英文版 `/llms.en.txt`）、`/openapi.json` | 首屏 ≤ 30 KB，全部 ≤ 180 KB（12-02 为 `/openapi.json` 从 150 KB 提高） |
+| 设备网页 | 存储区 `/fs/www/`，只内核提供 | 首页、宏、接口、设置、说明、`/llms.txt`（英文版 `/llms.en.txt`）、`/openapi.json` | 首屏 ≤ 30 KB，全部 ≤ 180 KB（12-02 为 `/openapi.json` 从 150 KB 提高） |
 
 - 恢复固件分区余量很小（镜像按 64 KB 补齐，实际余量是末尾补齐段，12-01 约 23 KB，算法见 CLAUDE.md），固件内置层只放必须离开存储区也能用的东西。
-- 网页工具单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。主机工具安装包随网页工具一起构建、一起推送（第 3 节），所以它的版本跟的是网页工具，不是固件。
+- 设备网页单独更新（`stick www push`），不跟固件发版；`/v1/info` 报它的版本。主机工具安装包随设备网页一起构建、一起推送（第 3 节），所以它的版本跟的是设备网页，不是固件。
 
 ## 2. 复用
 
 | 一处来源 | 生成 / 用到 |
 |---|---|
-| `components/stick_ui/src/ui_tokens.def` 里标了 `// css` 的令牌 | `web/src/core/tokens.css`（`node web/tools/gen_tokens.mjs`）：设备屏幕、配网页、网页工具同一套颜色 |
-| `web/src/core/`（样式、组件、接口客户端、纯 JS 签名、路由、文案） | 网页工具各页面；配网页构建时内联样式子集；Electron 版 |
+| `components/stick_ui/src/ui_tokens.def` 里标了 `// css` 的令牌 | `web/src/core/tokens.css`（`node web/tools/gen_tokens.mjs`）：设备屏幕、配网页、设备网页同一套颜色 |
+| `web/src/core/`（样式、组件、接口客户端、纯 JS 签名、路由、文案） | 设备网页各页面；配网页构建时内联样式子集；Electron 版 |
 | `web/spec/openapi.json`（OpenAPI 3.1：参数、请求体与回复结构、错误码 `x-errors`、示例；中文在标准键，英文在同一对象的 `x-en`；约定见它的 `info.description`） | 构建时压成一行发成设备上的 `/openapi.json`（gzip、进清单、计入预算），接口页运行时取它（不打进 JS 分块，首屏不受影响），Agent 也直接读（`llms.txt` 指过来）；契约测试 `host/tests/test_api_spec.py` 核对固件注册的全部路由（方法、鉴权、只在内核）、示例、错误码与假设备。**加、改、删接口要同步改它**，否则测试失败 |
 | `web/spec/macro.schema.json` | 积木编辑器校验、设备上的宏播放器、Agent 说明 |
 
@@ -31,14 +31,14 @@
 
 ## 4. 这块硬件的约束
 
-1. **HTTP 服务只有一个任务**：不能长轮询、SSE，否则堵住 HID 续租与急停。只用短轮询，状态合在 `GET /v1/monitor` 一个接口，约 1 秒一次，页面隐藏时停；文件尽量合并，少发请求。
+1. **HTTP 服务只有一个任务**：不能长轮询、SSE，否则堵住 HID 续期与急停。只用短轮询，状态合在 `GET /v1/monitor` 一个接口，约 1 秒一次，页面隐藏时停；文件尽量合并，少发请求。
 2. **`http://局域网 IP` 不是安全上下文**：浏览器不给 WebCrypto，签名用纯 JS 的 SHA-256 / HMAC（`web/src/core/sha256.js`），与 Python `stick.client.sign` 用同一组数据对照测试。
 3. **剪贴板接口同样要安全上下文**：复制按钮用 `textarea` + `execCommand('copy')` 兜底。
 4. **试运行会打进浏览器自己**：网页里运行宏一律先倒数 3 秒；默认上传后按 BOOT 开始。
 
 ## 5. 静态托管（内核）
 
-实现：`components/stick_apps/apps_www.c`，经 stick_net 的 `net_static_set` 挂在 404 处理上（不占路由名额，不受组件注册顺序影响）。细则以 interfaces.md 第 9 节「网页工具」为准。
+实现：`components/stick_apps/apps_www.c`，经 stick_net 的 `net_static_set` 挂在 404 处理上（不占路由名额，不受组件注册顺序影响）。细则以 interfaces.md 第 9 节「设备网页」为准。
 
 - 没有路由接的 `GET`、路径不是 `/v1`、`/v1/*`、`/prov/*`、不在配网期间：到 `/fs/www/` 找 `<路径>.gz`（`/` → `index.html.gz`），带 `Content-Encoding: gzip` 按 4 KB 分块发；没有 `.gz` 就找不压缩的同名文件（`manifest.json` 就是这样提供的）。路径只许 `[A-Za-z0-9._-/]`、≤ 80 字节。类型按扩展名（html、js、css、json、txt、md、svg、whl、png、ico）。
 - 缓存：文件名匹配「`-` + 8 位 `[A-Z0-9]` + `.扩展名`」（esbuild 的哈希，如 `main-35C3UZVT.js`）发 `public, max-age=31536000, immutable`，其它 `no-cache`。`ETag` = 清单里 sha256 的前 16 位；`.gz` 大小与清单的 `gz` 不符时（正在推送）不发 ETag。`If-None-Match` 命中回 304。清单读一次缓存在 PSRAM（每个文件 16 字节），`PUT` / `DELETE /v1/fs` 后重读。
@@ -113,7 +113,7 @@
 - 消息（`POST /v1/apps/msg` 的 `data`）：
   - `{"cmd":"select","name":"..","where":"fs"|"sd"}`（`where` 省略 fs）：设为当前宏（在跑先停），回 `selected` 事件；读不了或宏有错回 `error`，当前宏不变。
   - `{"cmd":"run"}`：跑当前宏；已经在跑回 `started` + `"already":true`。
-  - `{"cmd":"run","name":"每日签到","where":"fs"}`：试跑那个宏，不改当前宏，按 `once` 跑一遍（`loop` 的也只跑一轮）；监视页徽章「试跑」，事件带 `"trial":true`。网页「试运行」用它（网页自己先倒数 3 秒）。
+  - `{"cmd":"run","name":"每日签到","where":"fs"}`：试运行那个宏，不改当前宏，按 `once` 跑一遍（`loop` 的也只跑一轮）；监视页徽章「试跑」，事件带 `"trial":true`。网页「试运行」用它（网页自己先倒数 3 秒）。
   - `{"cmd":"stop"}`：停止并复位；没在跑回 `stopped` + `"idle":true`。
   - `{"cmd":"reload"}`：重新读当前宏（主机或网页改了文件之后；在跑先停），回 `selected` + `"reload":true`。
   - `{"cmd":"plan", "name":"..", "where":"fs"}` 或 `{"cmd":"plan", "doc":{..}}`：演练，不发 HID、不改当前宏、不停正在跑的。载入、检查，再用假的 hid 走前 `trace` 步（0–200，默认 20），回 `plan` 事件：`ok` `name` `where` `mode` `objects`（步骤对象数）`total`（展开后一轮步数）`est_ms`（一轮估计用时）`trace`（每步「说明 → hid.* 调用」）；`"json":true` 另带规范化后的宏 JSON。出错回 `ok:false` + `message`。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
@@ -123,9 +123,9 @@
 | `ev` | 字段 |
 |---|---|
 | `selected` | `name` `where` `mode` `total`（展开后一轮的步数）`by`（`host` / `boot`）；双击时另有 `index` `count`；reload 时 `reload:true` |
-| `started` | `name` `where` `mode`（试跑是 once）`total` `by`（`host` / `boot`）`trial`；已在跑时 `already:true` |
+| `started` | `name` `where` `mode`（试运行是 once）`total` `by`（`host` / `boot`）`trial`；已在跑时 `already:true` |
 | `step` | 只在步骤带 `label` 时发：`name` `i`（本轮第几步，从 1 起）`total` `round` `label` |
-| `done` | `name` `where` `steps` `ms`（用时）`trial`；只有 once / 试跑会有 |
+| `done` | `name` `where` `steps` `ms`（用时）`trial`；只有 once / 试运行会有 |
 | `stopped` | `name` `where` `why`（`boot` 单击、`estop` 急停、`host` 消息、`reload`）`round` `step` `total` `trial`；没在跑时只有 `why:"host"`、`idle:true` |
 | `error` | `message`，可能有 `name` `where` `step`；读不了 / 宏有错 / HID 没就绪 / 执行出错（`locked` 急停后没恢复、`bad_action` 写法不对、不认识的步骤） |
 | `plan` | 见上面的 `plan` 消息 |
@@ -177,7 +177,7 @@ web/
 | `stick macro put <文件> [--sd] [--name 名] [--force]` | `stick_macro_put`（另可直接给 `doc`） | 宏名 = `--name` > 文档 `name` > 文件名。先 `macro.validate`（不合法 `bad_macro`，`errors` 列全部；宏名以 `.`、`_` 开头或叫 `kv` 是 `bad_name`），再读设备上同名的：已有且 `rev` 与本地不同就 `conflict`（`remote_rev` `local_rev`），`--force` 覆盖（新 rev 取两者大的加 1）；上传紧凑 JSON，`rev` = 本地 rev + 1，并把新 rev 写回本地文件（只改 `"rev"` 那一处，没有就整体重写；MCP 给 `doc` 时不写回）。更新的是当前宏且播放器在跑、空闲时发 `reload`；正在跑就只提示 |
 | `stick macro rm <名> [--sd]` | `stick_macro_rm`（危险） | 删文件；删的是当前宏时提示 |
 | `stick macro select <名> [--sd]` | `stick_macro_select` | 发 `{"cmd":"select",..}` 并等 3 秒内的 `selected` / `error` 事件 |
-| `stick macro run [名] [--sd]` | `stick_macro_run`（危险） | 不给名字跑当前宏；给名字 = 试跑（不改当前宏，按 once 跑一遍）。等 `started` 事件就返回，不等跑完。会真的按键：先确认前台窗口 |
+| `stick macro run [名] [--sd]` | `stick_macro_run`（危险） | 不给名字跑当前宏；给名字 = 试运行（不改当前宏，按 once 跑一遍）。等 `started` 事件就返回，不等跑完。会真的按键：先确认前台窗口 |
 | `stick macro stop` | `stick_macro_stop` | 发 `stop` 等 `stopped`；播放器没在跑就什么都不做 |
 
 - select / run 时宏播放器没在跑：装了就先启动它（`POST /v1/apps/start`，会停掉正在跑的别的应用，结果带 `player_started`、`stopped_app`）；没装 `no_player`（先 `stick push apps/macro`）。

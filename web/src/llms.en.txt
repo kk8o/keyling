@@ -7,7 +7,7 @@
 ## Rules (read first)
 
 - Keys go to the **foreground window** on the user's computer. Before sending any keys, ask the user and confirm the right window is in front.
-- The BOOT button on the device: pressing it during output = emergency stop (releases all keys at once). Tell the user this.
+- The BOOT button on the device: pressing it while armed or during output = emergency stop (releases all keys at once). Tell the user this.
 - Use only the standard 87-key set (up to F12). The device types like a physical keyboard, so it can't type Chinese or other non-ASCII text directly; that has to go through the computer's input method. If a Chinese input method (e.g. Pinyin) is in Chinese mode, it captures English typing too: ask the user to switch to English input before you type.
 - Don't clear Wi-Fi (`wifi-forget` without a name takes the device offline, and you can't bring it back yourself).
 
@@ -28,7 +28,7 @@ The device serves its own host tools package: the `stick` CLI and the `stick-mcp
 
        claude mcp add stick -e STICK_URL=http://<device-address> -- uvx --from http://<device-address>/{{wheel}} stick-mcp
 
-   Then call `stick_info` first to confirm the connection. Common tools: `stick_hid_arm` / `stick_hid_send` (send keyboard and mouse actions), `stick_monitor` (tell the user on the device screen what you are doing), `stick_macro_ls` / `stick_macro_put` / `stick_macro_select` (macros), `stick_button` (wait for the user to press BOOT to confirm), `stick_snap` (capture the device screen).
+   Then call `stick_info` first to confirm the connection. Common tools: `stick_hid_arm` / `stick_hid_send` (send keyboard and mouse actions) / `stick_hid_lock` (wrap up when done: release and disarm without touching the macro player on the device; `stick_hid_disarm` is the emergency stop), `stick_monitor` (tell the user on the device screen what you are doing), `stick_macro_ls` / `stick_macro_put` / `stick_macro_select` (macros), `stick_button` (wait for the user to press BOOT to confirm), `stick_snap` (capture the device screen).
 
 CLI help: `stick --help`; for each command, `stick <command> --help`.
 
@@ -43,7 +43,7 @@ A macro is a JSON file stored on the device. Clicking BOOT runs the current macr
       {"moveto": [10, 10]}, {"press": "left"}, {"moveto": [30, 20]}, {"release": "left"}]}
 
 - `mode`: `once` runs once per click; `loop` starts on a click and stops on the next click.
-- Steps: `tap` (press and release one key; upper-case names from the standard 87-key set, such as `A` `F5` `ENTER` `SLASH`; `mods` are ctrl / shift / alt / gui, right-hand ones prefixed with r), `down` / `up` (hold / release, such as `LSHIFT`; `{"up":"all"}` releases everything), `text` (English letters and symbols only), `media` (media key, lower case: volume_up, play_pause, …), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `wheel` / `hwheel` (vertical / horizontal wheel steps; up / right is positive), `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
+- Steps: `tap` (press and release one key; upper-case names from the standard 87-key set, such as `A` `F5` `ENTER` `SLASH`; `mods` are ctrl / shift / alt / gui, right-hand ones prefixed with r), `down` / `up` (hold / release, such as `LSHIFT`; `{"up":"all"}` releases everything), `text` (English letters and symbols only), `media` (media key, lower case: volume_up, play_pause, …), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `wheel` / `hwheel` (vertical / horizontal wheel notches; up / right is positive), `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
 - Upload: `stick macro put file.json` (validates first), then `stick macro select <name>` to make it current. The user can also edit macros on the **Macros** page of the web app at http://<device-address>/.
 - Clicking BOOT only works while the macro player is running: check with `stick apps`. It can be set to start at boot under **Settings** in the web app.
 
@@ -84,7 +84,8 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/info` | Device info (open) |
 | `POST /v1/hid/arm` `{"seconds":60}` | Arm HID output (a lease; when it expires, the device disarms and releases all keys) |
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | Send keyboard and mouse actions |
-| `POST /v1/hid/disarm` | Emergency stop and disarm |
+| `POST /v1/hid/lock` | Wrap up when done: release all keys and disarm (not an emergency stop; the macro player is unaffected) |
+| `POST /v1/hid/disarm` | Emergency stop and disarm (pauses the macro player's keys until the user presses BOOT) |
 | `GET /v1/monitor` / `POST /v1/monitor` | State of the monitor screen on the device |
 | `GET /v1/fs/list?path=/data/macro`, `GET` / `PUT` / `DELETE /v1/fs?path=..` | Files in storage; macros are `/data/macro/<macro-name>.json` |
 | `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | Macro player: select / run / stop / reload |

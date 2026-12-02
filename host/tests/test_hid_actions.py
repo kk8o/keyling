@@ -64,8 +64,8 @@ def test_media_table_matches_firmware():
 # ---- from_actions ----
 def test_tap_with_mods():
     f13 = hidtl.KEYS["F13"]
-    assert hidtl.from_actions([{"tap": "F13", "mods": ["ctrl", "shift"]}]) == [Rec(0, KD, f13, 0x03), Rec(8, KU, f13)]
-    assert hidtl.from_actions([{"tap": "f13", "mods": ["RGUI", "ralt"]}])[0].b == 0xC0
+    assert hidtl.from_actions([{"tap": "F13", "mods": ["ctrl", "shift"]}], keyset="full") == [Rec(0, KD, f13, 0x03), Rec(8, KU, f13)]
+    assert hidtl.from_actions([{"tap": "f13", "mods": ["RGUI", "ralt"]}], keyset="full")[0].b == 0xC0
 
 
 def test_down_up_all():
@@ -109,7 +109,7 @@ def test_wait():
 
 
 def test_records_are_valid_and_timed_like_json():
-    recs = hidtl.from_actions(rawinput.test_actions())
+    recs = hidtl.from_actions(rawinput.test_actions(), keyset="full")
     hidtl.encode(recs)   # 全部合法
     ts = hidtl.schedule_ms(recs)
     assert all(b - a >= hidtl.JSON_FRAME_MS for a, b in zip(ts, ts[1:]))
@@ -141,7 +141,7 @@ def test_records_are_valid_and_timed_like_json():
 ])
 def test_bad_actions(action, hint):
     with pytest.raises(ValueError) as e:
-        hidtl.from_actions([{"tap": "F13"}, action])
+        hidtl.from_actions([{"tap": "F13"}, action], keyset="full")
     assert str(e.value).startswith("第 2 个动作：") and hint in str(e.value)
 
 

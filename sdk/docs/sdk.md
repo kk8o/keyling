@@ -14,15 +14,15 @@
 | 现象 | 本层的对策 |
 |---|---|
 | 相对移动画鹈鹕：189 次 MCP 调用、54 秒；绝对指针一条时间线：3 次调用、9 秒 | 计划先编译成时间线，尽量一批下发 |
-| 绝对指针只映射到主显示器；相对移动受 Windows 加速影响，要读光标闭环 | 指向策略自动选择，调用方只给屏幕坐标 |
+| 绝对指针只映射到主屏（主显示器）；相对移动受 Windows 加速影响，要读光标闭环 | 指向策略自动选择，调用方只给屏幕坐标 |
 | 每个脚本手写解锁、续期、`finally` 上锁、松开 | 会话负责 |
-| 每个脚本手写前台检查、点在画布内检查、像素换算、路径加密 | 前置检查、区域换算、路径工具内置 |
+| 每个脚本手写前台检查、点在画布内检查、像素换算、路径加密 | 前提检查、区域换算、路径工具内置 |
 
 ## 2. 分层
 
 ```
 应用 / Agent（MCP）
-  └ 意图层 stick_sdk     会话 · 计划 · 编译（指向策略、风格）· 执行（分段、校验点、流水线）· 屏幕与区域
+  └ 意图层 stick_sdk     会话 · 计划 · 编译（指向策略、风格）· 执行（分段、同步点、巡检、流水线）· 屏幕与区域
       └ 硬件层 stick     client · ops.hid_play / hid_wait · hidtl（时间线、租约、held、batch）
           └ 固件          按时间线准时执行、松开、急停
 ```
@@ -41,9 +41,11 @@
     {"do": "move_to", "at": [95, 225]},
     {"do": "drag", "path": [[95, 225], [185, 225], [160, 150]], "speed": 750},
     {"do": "click", "at": [200, 120], "button": "left", "count": 2},
+    {"do": "click", "at": [240, 120], "mods": ["ctrl"]},
     {"do": "type", "text": "hello", "style": {"kind": "human", "wpm": 60, "seed": 1}},
     {"do": "key", "keys": "ctrl+s"},
     {"do": "scroll", "dy": -3, "at": [300, 200]},
+    {"do": "media", "name": "volume_up"},
     {"do": "wait", "ms": 200},
     {"do": "timeline", "file": "x.bin"}
   ]
@@ -56,7 +58,7 @@
 | `dry_run` | 可选，`true` 只编译不执行，返回段、规划时长与统计（5a） |
 | `verify` | 可选，`true` 时用 Raw Input 核对设备实际发出的输入（第 8 节），结果多一个 `verify` 段；只在 Windows、设备插在本机时有效 |
 | `style` | `{"kind":"robot"}`（默认）或 `{"kind":"human","wpm":55,"typos":0,"think":[150,600],"seed":N}`；步骤可以覆盖（见 5a） |
-| `guard` | 前置条件，执行前与每个校验点检查；不满足就急停并报 `guard_failed`。`foreground`：前台窗口按 `class` / `process` / `title`（+`match`: `exact` `contains`）匹配；`within`：所有坐标必须落在给定窗口（或其客户区）里 |
+| `guard` | 前提，执行前查一次、执行期间按巡检间隔再查；不满足就急停并报 `guard_failed`。`foreground`：前台窗口按 `class` / `process` / `title`（+`match`: `exact` `contains`）匹配；`within`：所有坐标必须落在给定窗口（或其客户区）里 |
 | `frame` | 坐标系。省略时 `at` / `path` 是屏幕物理像素；给了就是这个窗口区域里的单位坐标，`fit`：`contain`（等比居中）或 `stretch`，`margin` 像素边距 |
 | `checkpoint_ms` | 可选，巡检间隔（毫秒，默认 200，`0` = 只在开始前查） |
 | `keyset` | 可选，`key` 步骤认哪些键：`"87"`（默认）= 标准 87 键（26 字母、10 数字、F1–F12、ESC BACKSPACE TAB SPACE ENTER、11 个标点键、CAPSLOCK、PRINTSCREEN SCROLLLOCK PAUSE、INSERT HOME PGUP DELETE END PGDN、4 个方向键、8 个修饰键、MENU）；`"full"` 放开 F13–F24、NUMLOCK，只给体检与演练用。`type` 只用美式布局 ASCII，本来就都在 87 键里；`timeline` 原样下发，不受限 |
@@ -67,13 +69,17 @@
 | `do` | 字段 | 说明 |
 |---|---|---|
 | `move_to` | `at` | 移到该点，不按键 |
-| `click` | `at?` `button` `count` | 省略 `at` 就在当前位置点 |
-| `drag` | `path`（≥ 2 点）`button` `speed`（像素/秒，默认 750） | 移到起点、按下、沿路径走、松开 |
+| `click` | `at?` `button` `count` `mods?` | 省略 `at` 就在当前位置点；`count` 1–3（2 双击，3 三击选中整行） |
+| `drag` | `path`（≥ 2 点）`button` `speed`（像素/秒，默认 750）`mods?` | 移到起点、按下、沿路径走、松开 |
 | `type` | `text` `style?` | 美式布局 ASCII；非 ASCII 报 `bad_text`（剪贴板通道属于 L2） |
 | `key` | `keys` | 一个组合（`"ctrl+shift+s"`）或数组依次按；键名按计划的 `keyset` 检查 |
-| `scroll` | `dy` `dx` `at?` | 格数，向上 / 向右为正 |
+| `scroll` | `dy` `dx` `at?` `mods?` | 格数，向上 / 向右为正 |
+| `media` | `name` `style?` | 多媒体键：`volume_up` `volume_down` `mute` `play_pause` `next` `prev` `stop` `brightness_up` `brightness_down`（`stick.hidtl.MEDIA`，不分大小写）；按下再松开 |
 | `wait` | `ms` | 0–600000 |
 | `timeline` | `file` 或 `records` | 原样插入硬件层时间线 |
+
+- **修饰键 + 鼠标**：`click` `drag` `scroll` 可带 `mods`：修饰名数组，与硬件层 HID 动作的 `mods` 同名同义（`ctrl` `shift` `alt` `gui` `rctrl` `rshift` `ralt` `rgui`，不分大小写；也认 `win` / `cmd` = `gui` 等别名），重复的去掉，空数组等于不写；写错报 `bad_plan` 并列出可用的名字。顺序：先指向（移到 `at` 或拖动起点），再按下修饰键，再做鼠标动作（点击 / 按下到松开 / 滚动），最后松开修饰键。`Robot` 修饰键按下到鼠标动作、鼠标动作到松开各隔 1 帧（8 ms）；`Human` 分别按 `humanize.MOD_LEAD`（40–90 ms）与 `MOD_LAG`（30–80 ms）取值，几个修饰键之间同 Shift 的先按后放。例：`{"do":"click","at":[x,y],"mods":["ctrl"]}`（Ctrl+点击多选）、`{"do":"drag","path":[...],"mods":["shift"]}`、`{"do":"scroll","dy":3,"mods":["ctrl"]}`（缩放）。
+- **多媒体**：`media` 编译成 Consumer 记录（按下用途码，`Robot` 按住 30 ms、`Human` 按住时长同普通键，再发 0 松开）。核对（第 8 节）不比对多媒体键。
 
 JSON Schema 放 `docs/plan-schema.json`，与本文同步修订。它是 platform.md IR 的子集：IR 的动作步骤把定位器解析成坐标后，就是这里的步骤。
 
@@ -105,7 +111,7 @@ dev.stop()                                               # 任何时候：立即
 
 1. **坐标**：`frame` 单位 → 屏幕像素；所有点先查是否落在某个显示器内，不在报 `unreachable_point`（带步骤下标）。
 2. **指向策略**（逐个移动目标选）：
-   - 点在绝对指针覆盖范围（设备能力 `mouse_abs`，Windows 上是主显示器）：绝对移动，无需反馈。
+   - 点在绝对指针覆盖范围（设备能力 `mouse_abs`，Windows 上是主屏）：绝对移动，无需反馈。
    - 在别的显示器、设备在本机（能读光标）：先绝对移到主屏上离目标最近的边缘点，再相对移动 + 同步点闭环逼近（每步读光标、按实测增益修正；增益按每帧计数分档记忆，会话内越用越准，`stick_sdk/pointing.py`）。
    - 没有绝对指针：全程相对移动 + 闭环。
    - 都不行（不在本机、没有绝对指针）：报 `no_pointing`。
@@ -115,14 +121,15 @@ dev.stop()                                               # 任何时候：立即
 
 ## 5a. 拟人：是风格，不是另一个工具
 
-拟人回答的是「同一件事怎么做」，不是「做什么」。所以它不单独成为工具或 API，而是编译时的一个参数：同一个计划，换一种风格就编出不同的时间线，执行、校验点、结果、MCP 工具全部不变。
+拟人回答的是「同一件事怎么做」，不是「做什么」。所以它不单独成为工具或 API，而是编译时的一个参数：同一个计划，换一种风格就编出不同的时间线，执行、巡检、结果、MCP 工具全部不变。
 
 | 层面 | `Robot`（默认） | `Human` |
 |---|---|---|
 | 打字 | 每键按住 30 ms，等间隔 | 按住时长与键间隔按分布取值、词间停顿、Shift 先按后放、快打重叠；`typos` > 0 偶尔打错再改 |
 | 移动 | 直线等速（`speed`） | 按距离定时长（Fitts）、先快后慢、略带弧度与微抖；远距离先过冲再修正 |
-| 闭环指向 | 每段尽量走到位 | 一次大幅移动再一两次小修正，正好落在校验点上（人本来就是这样指的） |
-| 点击 | 按住 30 ms | 按住 60–130 ms；双击间隔 70–180 ms |
+| 闭环指向 | 每段尽量走到位 | 一次大幅移动再一两次小修正，正好落在同步点上（人本来就是这样指的） |
+| 点击 | 按住 30 ms，连击间隔 30 ms | 按住 60–130 ms；双击、三击的连击间隔 70–180 ms |
+| 修饰键 + 鼠标 | 修饰键按下到鼠标动作、鼠标动作到松开各 1 帧 | 按下到鼠标动作 40–90 ms，鼠标动作到松开 30–80 ms |
 | 步骤之间 | 不停顿 | 「反应时间」：步骤之间加 150–600 ms 的停顿（可设 `think`） |
 | 拖动 | 等速沿路径 | 按下后略停、较慢、松开前略停 |
 
@@ -135,9 +142,9 @@ dev.stop()                                               # 任何时候：立即
 
 ## 6. 执行
 
-- **会话**：开始时解锁（时长 = 规划时长 + 15 秒，≤ 600），执行中由 `ops.hid_play` 续期；退出时 RELEASE_ALL + disarm。
+- **会话**：开始时解锁（时长 = 规划时长 + 15 秒，≤ 600），执行中按硬件层 `ops.Lease` 的规则续期；退出时正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm）。执行中出错或巡检不满足才急停（disarm）。
 - **同步点**：等已下发的段执行完、读本机光标、交回编译器算下一步（闭环指向）。只有这里会停下等设备。
-- **前置条件巡检**：开始前查一次 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到哪一段。巡检只读本机窗口信息，不打断设备。
+- **巡检**：开始前查一次前提 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到哪一段。巡检只读本机窗口信息，不打断设备。
 - **流水线**：同步点之外，段一产出就下发（队列满了才等），设备连续执行，段与段之间没有往返空档。
 - **标签**：每段带 `tag = <run_id>.<段号>`，结果与轨迹能对上设备的 `batch`。
 - **结果**：
@@ -153,7 +160,7 @@ dev.stop()                                               # 任何时候：立即
 
 | 码 | 含义 |
 |---|---|
-| `guard_failed` | 前置条件不满足（带哪一项、在哪个校验点） |
+| `guard_failed` | 前提不满足（带哪一项、第几次巡检） |
 | `unreachable_point` | 坐标不在任何显示器内 |
 | `no_pointing` | 无法按坐标操作 |
 | `bad_plan` `bad_text` | 计划格式或文字不合法 |
@@ -186,7 +193,8 @@ dev.stop()                                               # 任何时候：立即
   "note": null}
 ```
 
-  - 键：用途码换成 Windows 虚拟键（美式布局），比按下 / 松开序列；按住期间系统的自动连发（重复的按下）先合并。
+  - 键：用途码换成 Windows 虚拟键（美式布局），比按下 / 松开序列；按住期间系统的自动连发（重复的按下）先合并。鼠标步骤的 `mods` 就是修饰键的按下 / 松开，照样进键序列比对。
+  - 多媒体（Consumer）：Raw Input 只收键盘与鼠标，不比对；计划里有多媒体键时 `note` 写一句，Windows 把多媒体键转成的虚拟键（音量、播放等）也从键序列里去掉，不因此判不一致。
   - 鼠标键：按下 / 松开序列。指针：绝对坐标（Raw Input 归一到 0–65535，等于设备坐标 × 2，误差按设备单位）；相对位移总和。
   - 时序：有对应帧的相邻间隔与计划之差。`ok` = 键、鼠标键、指针都对上（时序只报不判）。
   - 不可用（非 Windows、读不到本设备输入）：`{"ok": null, "skipped": "原因"}`，不影响执行结果。
@@ -199,7 +207,7 @@ stick_sdk/
   screen.py      显示器、窗口、Region、DPI
   plan.py        编排器、步骤、JSON 双向、校验（docs/plan-schema.json）
   compile.py     坐标换算、指向策略、风格、收尾、分段
-  run.py         会话 connect()、执行、校验点、流水线、结果
+  run.py         会话 connect()、执行、巡检、流水线、结果
   humanize.py    现有：拟人模型
   pointing.py    相对闭环指向：增益模型、边缘点（原 intents.py 已删除）
   mcp_server.py  第 7 节的工具
@@ -212,12 +220,12 @@ examples/        pelican.py 等
 |---|---|---|---|
 | A 屏幕 | screen.py | 显示器与窗口枚举、Region 与 frame 换算、DPI | 本机单测（只读系统信息） |
 | B 计划 | plan.py、docs/plan-schema.json | 编排器、JSON 双向、静态校验 | 往返无损、坏计划报错 |
-| C 编译与执行 | compile.py、run.py | 指向策略、风格、分段、会话、校验点、流水线 | 假设备 + 替身屏幕；本机 verify |
+| C 编译与执行 | compile.py、run.py | 指向策略、风格、分段、会话、巡检、流水线 | 假设备 + 替身屏幕；本机 verify |
 | D 接入 | mcp_server.py、examples/、README | MCP 工具、示例、删 intents | MCP 冒烟、示例在本机跑通 |
 
 集成、实机验证（画鹈鹕、记事本打字、副屏点击）由主会话做。
 
-**里程碑**：S1 绝对指针 + Robot + 单段（重写画鹈鹕应从约 150 行降到 30 行内）——2026-11-30 完成（07ee067）：`examples/pelican.py` 几何外约 20 行，实机 23 笔一段下发，规划 9.7 秒、实际 9.9 秒，结束后设备已上锁、无按住的键；S2 副屏与相对闭环、校验点、流水线——2026-11-30 完成（0683149）：副屏中心与四角误差 0–1.4 像素、每点 2–4 次同步、1.2–2.5 秒，增益边用边收敛（大幅档 0.88→0.98）；执行中巡检：测试窗口挪开后 86–220 ms 急停，设备上锁、光标不再动；S3 Human 风格、verify、MCP 全套——2026-11-30 完成（2c87cf0）：经 MCP（windows → run_plan）实机核对一份含组合键、拟人按键、主屏绝对移动、副屏闭环的计划：键 14/14、绝对点 78/78 误差 0、相对总和 (652,0) 一致、帧 223/223，帧间隔误差中位 0.1 ms、p95 2.0 ms。
+**里程碑**：S1 绝对指针 + Robot + 单段（重写画鹈鹕应从约 150 行降到 30 行内）——2026-11-30 完成（07ee067）：`examples/pelican.py` 几何外约 20 行，实机 23 笔一段下发，规划 9.7 秒、实际 9.9 秒，结束后设备已上锁、无按住的键；S2 副屏与相对闭环、巡检、流水线——2026-11-30 完成（0683149）：副屏中心与四角误差 0–1.4 像素、每点 2–4 次同步、1.2–2.5 秒，增益边用边收敛（大幅档 0.88→0.98）；执行中巡检：测试窗口挪开后 86–220 ms 急停，设备上锁、光标不再动；S3 Human 风格、verify、MCP 全套——2026-11-30 完成（2c87cf0）：经 MCP（windows → run_plan）实机核对一份含组合键、拟人按键、主屏绝对移动、副屏闭环的计划：键 14/14、绝对点 78/78 误差 0、相对总和 (652,0) 一致、帧 223/223，帧间隔误差中位 0.1 ms、p95 2.0 ms。
 
 ## 10. 开发体验（2026-11-30 实现）
 
@@ -249,11 +257,11 @@ r = Sim.from_screen(Screen()).run_plan(d)      # 照本机布局（显示器、�
 | `sim.screen` / `sim.backend` / `sim.device` | 替身 `Screen`、`SimBackend`、`FakeDevice` |
 | `sim.connect()` | `Session`：client 连假设备，`caps = Caps(主屏, cursor=True)`（能闭环），不存增益（10.3） |
 | `sim.run_plan(d)` | 同 `run.run_plan`（坏计划也返回 `ok:false`），结果多一个 `"sim": sim.summary()` |
-| `sim.summary()` | `{"cursor":[x,y], "text":"…", "keys":["ctrl+s",…], "clicks":[{"at":[x,y],"button":"left","count":1}], "drags":[{"button","from":[x,y],"to":[x,y]}], "wheel":[dx,dy], "held":{"keys":[],"buttons":[]}, "records":N}`。`text` 是打出的可见 ASCII（含 `\n` `\t`，美式布局，退格删前一个字）；`keys` 是非打字的组合键（带修饰键或功能键）；同一点 500 ms 内的连点合成 `count` |
+| `sim.summary()` | `{"cursor":[x,y], "text":"…", "keys":["ctrl+s",…], "clicks":[{"at":[x,y],"button":"left","count":1}], "drags":[{"button","from":[x,y],"to":[x,y]}], "wheel":[dx,dy], "media":["volume_up",…], "held":{"keys":[],"buttons":[]}, "records":N}`。`text` 是打出的可见 ASCII（含 `\n` `\t`，美式布局，退格删前一个字）；`keys` 是非打字的组合键（带修饰键或功能键）；同一点 500 ms 内的连点合成 `count` |
 
 命令行：`stick-sdk run PLAN.json --sim`（照本机布局建替身执行，输出多一段「替身」：终点光标、打出的文字、点击）。
 
-补充：`connect()` / `run_plan()` 在没起服务时自动起，`run_plan` 自己起的跑完即关；`accel` 也可以是函数 `n -> 倍率`；`keys` 还收带 shift 但不出字的组合（`shift+tab`）与单按的修饰键；连点按规划时刻合并，跨两次执行不合并；`wheel` 是 `[横, 竖]`，与 `humanize.simulate` 的 `[竖, 横]` 顺序相反。
+补充：按鼠标键时按着修饰键，`clicks` / `drags` 的条目多一个 `mods`（如 `["ctrl"]`），这样的修饰键不再记进 `keys`；`media` 是按过的多媒体键名。`connect()` / `run_plan()` 在没起服务时自动起，`run_plan` 自己起的跑完即关；`accel` 也可以是函数 `n -> 倍率`；`keys` 还收带 shift 但不出字的组合（`shift+tab`）与单按的修饰键；连点按规划时刻合并，跨两次执行不合并；`wheel` 是 `[横, 竖]`，与 `humanize.simulate` 的 `[竖, 横]` 顺序相反。
 
 ### 10.2 计划可视化 `stick_sdk/viz.py`
 
@@ -273,7 +281,7 @@ r = Sim.from_screen(Screen()).run_plan(d)      # 照本机布局（显示器、�
 
 命令行：`stick-sdk show PLAN.json [-o 文件] [--open]`（默认写到计划旁边的 `<名>.html`；`--open` 用默认浏览器打开）。
 
-补充：`trace` 给了 `plan` 才填 `steps[].do`（`render_html` 自己会传）；位置未知时 `at` 为 `null`。路径的线型：按住鼠标键粗线、悬空细线、估计虚线、绝对指针跳转点线。
+补充：多媒体键画在键泳道，`trace` 的 `keys` 里写作 `media:volume_up`；鼠标步骤的 `mods` 就是键泳道里包住鼠标键的修饰键条，步骤表里写成「ctrl+左键」「按住 shift」。`trace` 给了 `plan` 才填 `steps[].do`（`render_html` 自己会传）；位置未知时 `at` 为 `null`。路径的线型：按住鼠标键粗线、悬空细线、估计虚线、绝对指针跳转点线。
 
 ### 10.3 增益持久化 `stick_sdk/gainstore.py`
 

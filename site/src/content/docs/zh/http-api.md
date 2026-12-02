@@ -104,7 +104,7 @@ call("http://192.168.1.50", KEY, "POST", "/v1/hid/arm", {"seconds": 60})
 
 1. `POST /v1/hid/arm`，体 `{"seconds": 60}`：解锁，取得一份租约。
 2. `POST /v1/hid`，体 `{"actions": [...]}`：发动作。回复 `{"ok": true, "seq": 8, "queued": 5}`。
-3. `POST /v1/hid/disarm`：急停并上锁。
+3. `POST /v1/hid/lock`：用完收尾，松开并上锁（不急停）。要立即停下用 `POST /v1/hid/disarm`：急停并上锁。
 
 ```json
 {"actions": [

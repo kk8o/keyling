@@ -1,6 +1,6 @@
-# 键灵 SDK（esp-stick-sdk）
+# 键灵软件层 SDK（stick-sdk）
 
-键灵 Keyling 的软件层；代号 esp-stick 保留在仓库、包名与命令行里。
+键灵 Keyling 的软件层 SDK：包名 `stick-sdk`、Python 包 `stick_sdk`、命令行 `stick-sdk`、MCP 服务 `stick-sdk`（代号 esp-stick-sdk）。
 
 esp-stick 之上的软件层。esp-stick 只做最纯粹的硬件层：设备按时间线准时执行键鼠输入，优化目标是效率和速度。怎样才像人，全在这里。
 
@@ -32,7 +32,7 @@ uv run pytest -q
 | `stick-sdk selftest [--no-pointer] [--json]` | 体检（见下） | 设备在本机时按 F13–F17、移动光标后放回 |
 | `stick-sdk run PLAN.json [--dry-run] [--verify] [--json]` | 执行计划文件；`--verify` 用 Raw Input 核对，核对不一致也算失败（退出码 1），跳过不算 | 是（`--dry-run` 否） |
 | `stick-sdk preview PLAN.json [--json]` | 只编译：段、记录数、规划时长、同步点估计、按住 / 键间隔 / 峰值速度统计、编译耗时 | 否 |
-| `stick-sdk windows [--class C] [--process P] [--title T] [--match exact\|contains] [--limit N]` | 可见顶层窗口（Z 序从上到下，`*` 是前台；`--title` 默认 contains） | 否 |
+| `stick-sdk windows [--class C] [--process P] [--title T] [--match exact\|contains] [--limit N]` | 可见顶层窗口（Z 序从上到下，`*` 是前台；`--title` 默认 exact，同计划与 MCP） | 否 |
 | `stick-sdk screen` | 显示器、绝对指针覆盖范围、前台窗口、光标 | 否 |
 | `stick-sdk run PLAN.json --sim` | 在替身上执行：照本机显示器与窗口布局，输出终点光标、打出的文字、按键、点击 | 否 |
 | `stick-sdk show PLAN.json [-o FILE] [--open]` | 计划可视化：桌面上的指针路径与标记、按键 / 鼠标键时间轴，写成自包含 HTML | 否 |
@@ -59,14 +59,18 @@ uv run stick-sdk selftest                  # 设备插在本机；--no-pointer �
 
 F13–F17 一般没有程序响应，但前台程序若绑了这些键会被触发；体检时别让光标停在要紧的地方（移动后会放回原处，不点击）。
 
-## 意图层
+## 意图层（软件层 SDK 的主体）
 
 设计见 [`docs/sdk.md`](docs/sdk.md)。只按屏幕坐标操作：Python 脚本与 Agent 共用同一份「计划」，SDK 编译成时间线一批下发；
 会话自动解锁、执行中续期，结束（正常、出错、Ctrl+C）一定松开全部并上锁。坐标是屏幕物理像素，或 `frame` 里的单位坐标。
 
-- **指向**：主显示器上用绝对指针一次到位。副屏也能指（含拖到副屏）：设备插在本机（能读光标）时先绝对移到主屏上离目标最近的边缘，
+- **指向**：主屏上用绝对指针一次到位。副屏也能指（含拖到副屏）：设备插在本机（能读光标）时先绝对移到主屏上离目标最近的边缘，
   再相对移动、读光标闭环逼近（增益按每帧计数分档记忆，会话内越用越准，`stick_sdk/pointing.py`），每步一次往返，比主屏慢一些。
   设备不在本机且目标不在主屏才报 `no_pointing`；闭环在上限步数内没到报 `not_reached`。
+  「设备在不在本机」由 `connect()` 自动判断（Windows 上查 Raw Input 设备列表里的 `VID_303A&PID_82F0`，`stick_sdk.device_local`），
+  不在本机时只指主屏、`verify` 跳过；MCP 的 `screen` 结果里的 `device_local` 也是它。
+- **鼠标 + 修饰键**：`click` / `drag` / `scroll` 可带 `mods`（如 `["ctrl"]`）：先按下修饰键再做鼠标动作、最后松开（ctrl+点击多选、
+  shift+点击连选、ctrl+滚轮缩放）；`click` 的 `count` 1–3（3 = 三击选中整行）；`media` 步骤发多媒体键（`volume_up`、`mute` 等）。
 - **键**：默认只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU），与常见无小键盘键盘一致；
   F13–F24、NUMLOCK 要计划带 `"keyset": "full"`（Python：`Plan(keyset="full")` / `dev.plan(keyset="full")`），只给体检与演练用。
 - **巡检**：`guard` 开始前查一次，执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次；
@@ -88,7 +92,7 @@ with connect() as dev:                                    # 只配对了一台�
         p.drag([(95, 225), (185, 225), (160, 150)])
         p.click((200, 120), count=2)
         p.type("done", style=Human(wpm=60))              # 只这一步像人，其余精确快速
-    r = p.result                                          # with 结束时已执行
+    r = p.result                                          # with 结束时已执行；失败抛 PlanFailed（check=False 时只看 r["ok"]）
     print(r["planned_ms"], r["elapsed_ms"], len(r["segments"]))
 ```
 
@@ -123,18 +127,23 @@ MCP（`stick-sdk-mcp`，`.mcp.json` 已注册硬件层 `stick` 与本包 `stick-
 | `screen` | 只读：显示器、绝对指针覆盖范围、前台窗口、光标；按 `cls` / `process` / `title` 找窗口，返回 `rect` 与 `client` |
 | `windows` | 只读：可见顶层窗口，Z 序从上到下，最多 `limit` 个（默认 30）；每项 `hwnd` `title` `class` `process` `rect` `client` `foreground` `display`（`primary` / `secondary` / `null`）；可按 `cls` / `process` / `title`（+`match`）过滤，返回 `total`、`truncated` |
 | `run_plan` | 交一份计划（上面的 JSON），一次执行完；`checkpoint_ms` 是巡检间隔；`dry_run: true` 只编译；`verify: true` 结果带 `verify` 段。多步操作首选 |
-| `move_to` `click_at` `drag_path` `type_text` `press_keys` `scroll` | 一步的计划，参数与步骤相同，可带 `style`、`verify` |
-| `stop` | 立即急停（清队列、松开、上锁） |
+| `move_to` `click_at` `drag_path` `type_text` `press_keys` `scroll` | 一步的计划，参数与步骤相同，可带 `style`、`verify`；`click_at` / `drag_path` / `scroll` 可带 `mods` |
+| `stop` | 立即急停（清队列、松开、上锁；会暂停设备上应用的 HID）。与硬件层 stick-mcp 的 `stick_stop`（停 Lua 应用）不同 |
+
+`run_plan` 的 `plan` 参数带计划的 JSON Schema（`docs/plan-schema.json`，展开引用后嵌进工具定义），Agent 写计划时有结构可查。
+执行结束正常上锁（硬件层 `POST /v1/hid/lock`：不急停，不暂停设备上应用的 HID，宏播放器照常响应 BOOT）；执行中急停过
+（`guard_failed`、`stop`）结果才带 `app_paused` 与 `resume`。
 
 Agent 推荐流程（也写在 MCP 的 instructions 里）：
 
-1. `screen` / `windows` 看清目标窗口（class、process、客户区、在哪块屏）。
+1. `screen` / `windows` 看清目标窗口（class、process、客户区、在哪块屏），以及设备是否在本机（`device_local`）。
 2. 组一份计划：`guard` 写上 `foreground` 或 `within`，坐标用 `frame` 绑到目标窗口客户区的单位坐标。
 3. 可先 `run_plan` 带 `"dry_run": true` 看规划时长 `planned_ms`，坏计划先报出来。
 4. `run_plan` 执行，需要确认设备真的发出了这些输入时加 `"verify": true`。
 5. 看结果里的 `cursor`（结束时光标）、`pointing`（副屏闭环明细）、`verify`（核对结论）。
 
 失败时 `ok: false`，`error` 为 `bad_plan` `bad_text` `guard_failed` `unreachable_point` `no_pointing` `not_reached` 或硬件层的码（`hid_stopped` 等）。
+打字前确认目标电脑的输入法是英文：中文输入法在中文模式时会把英文字母吞进候选框。
 
 原来的意图级接口 `stick_sdk.intents`（`hid_type` / `hid_point` 等）与 MCP 旧工具 `stick_sdk_type` / `_move` / `_point` / `_click` / `_drag`
 已删除：打字用计划的 `type` 步骤（要像人就 `style=Human(...)`），按像素指向用 `move_to` / `click`（副屏自动闭环）。

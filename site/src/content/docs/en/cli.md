@@ -75,7 +75,7 @@ Global options go before the command.
 | `--key <64-hex-digits>` | Give the key directly |
 | `--json` | Print a single line of JSON, for scripts and agents |
 
-If you have paired only one device, you can omit all of these. The MCP server `stick-mcp` also reads the environment variables `STICK_DEVICE`, `STICK_URL` and `STICK_KEY` as defaults; the `stick` CLI does not read them.
+If you have paired only one device, you can omit all of these. The CLI, the MCP servers, and the software-layer SDK all read the environment variables `STICK_DEVICE`, `STICK_URL` and `STICK_KEY` as defaults.
 
 - `stick ls` lists the devices found on the local network and the devices you have paired.
 - On failure, the exit code is 1. With `--json`, check `ok`, and on failure read `error`.
@@ -113,8 +113,9 @@ If you have paired only one device, you can omit all of these. The MCP server `s
 | `stick hid-arm [seconds]` | Arm for 1–600 seconds, 60 by default; calling it again renews the lease |
 | `stick hid-send <actions>` | Send actions; requires arming first. `--wait` waits until they finish |
 | `stick hid-release` | Release all keys and mouse buttons without disarming |
-| `stick hid-disarm` | Emergency stop: clear the queue, release everything, disarm |
-| `stick hid-play <file>` | Send a binary timeline file; requires arming first |
+| `stick hid-lock` | Wrap up when done: clear the queue, release everything, disarm; not an emergency stop, so the macro player on the device is unaffected |
+| `stick hid-disarm` | Emergency stop: clear the queue, release everything, disarm, and pause the output of apps on the device (a press of BOOT resumes it) |
+| `stick hid-play <file>` | Send a binary timeline file; requires arming first. Also accepts only the standard 87-key set by default |
 | `stick monitor [JSON]` | Set the name, status and progress shown on the monitor screen, cleared automatically after `--ttl` seconds; without an argument, only shows it; `--clear` clears it |
 
 Example: arm for 60 seconds and press A once. Open Notepad and bring it to the foreground first.
@@ -122,12 +123,12 @@ Example: arm for 60 seconds and press A once. Open Notepad and bring it to the f
 ```powershell
 stick hid-arm 60
 '[{"tap":"A"}]' | stick hid-send -
-stick hid-disarm
+stick hid-lock
 ```
 
 The action JSON is passed on standard input because Windows PowerShell 5.1 strips double quotes from arguments passed to external programs. You can also put it in a file: `stick hid-send "@动作.json"` (动作 means "actions").
 
-For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); for the macro-only extensions, see [Macro JSON](/en/docs/macros#macro-json). Only the standard 87-key set is accepted by default; `--extended` enables F13–F24 and NumLock, for self-tests only.
+For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); for the macro-only extensions, see [Macro JSON](/en/docs/macros#macro-json). `hid-send` and `hid-play` accept only the standard 87-key set by default; `--extended` enables F13–F24 and NumLock, for self-tests only.
 
 ## Macros
 

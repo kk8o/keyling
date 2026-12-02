@@ -26,17 +26,19 @@ from stick.hidtl import (OP_ABS_X, OP_BTN_DOWN, OP_BTN_UP, OP_CONSUMER, OP_KEY_D
                          OP_NOP, OP_RELEASE_ALL, OP_WHEEL)
 
 from .compile import Caps, Compiled, device_to_screen
-from .plan import STEP_NAMES, Click, Drag, Human, Key, MoveTo, Plan, Scroll, Timeline, Type, Wait
+from .plan import STEP_NAMES, Click, Drag, Human, Key, Media, MoveTo, Plan, Scroll, Timeline, Type, Wait, parse_mods
 from .screen import Frame, Screen, WindowQuery
 
 __all__ = ["trace", "render_html", "show"]
 
 KEY_NAME = {v: k for k, v in hidtl.KEYS.items()}
 BUTTON_NAME = {v: k for k, v in hidtl.BUTTONS.items()}
+MEDIA_NAME = {v: k for k, v in hidtl.MEDIA.items()}
 MOD_BITS = list(hidtl.MODS)             # 修饰位 bit i 的名字：ctrl shift alt gui rctrl rshift ralt rgui
 DO_OF = {cls: name for name, cls in STEP_NAMES.items()}
 DO_LABEL = {"move_to": "移动", "click": "点击", "drag": "拖动", "type": "打字", "key": "按键",
-            "scroll": "滚轮", "wait": "等待", "timeline": "时间线"}
+            "scroll": "滚轮", "media": "多媒体", "wait": "等待", "timeline": "时间线"}
+COUNT_LABEL = {2: "双击", 3: "三击"}
 BUTTON_LABEL = {"left": "左键", "right": "右键", "middle": "中键", "back": "后退键", "forward": "前进键"}
 PALETTE_N = 8                           # 步骤配色循环数（CSS 变量 --s0 … --s7）
 DRAG_MIN_PX = 3                         # 按下到松开移动超过这么多像素算拖动
@@ -235,7 +237,7 @@ def trace(compiled: Compiled, screen: Screen, caps: Caps, start_cursor: Optional
                     e["up"] = t
                 held_cons.clear()
                 if code:
-                    e = {"key": f"consumer:0x{code:X}", "down": t, "up": None, "step": st + 1}
+                    e = {"key": "media:" + MEDIA_NAME.get(code, f"0x{code:X}"), "down": t, "up": None, "step": st + 1}
                     held_cons.append(e)
                     keys.append(e)
             elif op == OP_BTN_DOWN:
@@ -384,16 +386,29 @@ def _pt(p) -> str:
     return f"({_n(p[0])}, {_n(p[1])})"
 
 
+def _mods_label(mods) -> str:
+    """mods → 「ctrl+shift+」前缀（按修饰位顺序，别名换成正名）；没有或写错为空。"""
+    try:
+        bits = parse_mods(mods)
+    except ValueError:
+        return ""
+    return "".join(f"{MOD_BITS[i]}+" for i in range(8) if bits >> i & 1)
+
+
 def _step_desc(s) -> str:
     """步骤内容的一句话（坐标按计划写的原值：带 frame 时是单位坐标）。"""
     if isinstance(s, MoveTo):
         return _pt(s.at)
     if isinstance(s, Click):
-        b = BUTTON_LABEL.get(s.button, s.button)
+        b = _mods_label(s.mods) + BUTTON_LABEL.get(s.button, s.button)
         where = _pt(s.at) if s.at is not None else "当前位置"
-        return f"{where} · {b}" + (" · 双击" if s.count == 2 else "")
+        return f"{where} · {b}" + (f" · {COUNT_LABEL[s.count]}" if s.count in COUNT_LABEL else "")
     if isinstance(s, Drag):
-        return f"{len(s.path)} 点 · {_pt(s.path[0])} → {_pt(s.path[-1])} · {_n(s.speed)} px/s"
+        m = _mods_label(s.mods)
+        return (f"{len(s.path)} 点 · {_pt(s.path[0])} → {_pt(s.path[-1])} · {_n(s.speed)} px/s"
+                + (f" · 按住 {m[:-1]}" if m else ""))
+    if isinstance(s, Media):
+        return str(s.name).lower()
     if isinstance(s, Type):
         t = s.text.replace("\n", "⏎").replace("\t", "⇥")
         return f"“{t if len(t) <= 60 else t[:57] + '…'}” · {len(s.text)} 字符"
@@ -405,7 +420,8 @@ def _step_desc(s) -> str:
             parts.append(f"{'上' if s.dy > 0 else '下'} {abs(s.dy)} 格")
         if s.dx:
             parts.append(f"{'右' if s.dx > 0 else '左'} {abs(s.dx)} 格")
-        return " · ".join(parts + ([_pt(s.at)] if s.at is not None else []))
+        m = _mods_label(s.mods)
+        return " · ".join(parts + ([_pt(s.at)] if s.at is not None else []) + ([f"按住 {m[:-1]}"] if m else []))
     if isinstance(s, Wait):
         return f"{s.ms} ms"
     if isinstance(s, Timeline):
@@ -850,7 +866,7 @@ def render_html(plan: Union[Plan, dict], compiled: Compiled, screen: Screen, cap
     if compiled.end_cursor is not None:
         sub.append(f"终点光标 {_pt(compiled.end_cursor)}")
     if p.guard:
-        sub.append("前置条件 " + "、".join({"foreground": "前台", "within": "范围"}.get(k, k) for k in p.guard))
+        sub.append("前提 " + "、".join({"foreground": "前台", "within": "范围"}.get(k, k) for k in p.guard))
     parts = [
         "<!doctype html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',

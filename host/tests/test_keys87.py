@@ -17,7 +17,8 @@ def test_keys87_set():
 
 def test_from_actions_keyset():
     acts = [{"tap": "F13"}]
-    assert hidtl.from_actions(acts)                       # 默认 full：时间线格式本身不限
+    with pytest.raises(ValueError, match="87"):
+        hidtl.from_actions(acts)                          # 默认 87：同主机与 SDK 的日常输入
     assert hidtl.from_actions(acts, keyset="full")
     with pytest.raises(ValueError, match="87"):
         hidtl.from_actions(acts, keyset="87")
@@ -44,3 +45,37 @@ def test_cli_extended(fake, key, capsys):
     assert main(base + ["hid-arm", "30"]) == 0
     assert main(base + ["hid-send", '[{"tap":"F14"}]']) != 0
     assert main(base + ["hid-send", '[{"tap":"F14"}]', "--extended"]) == 0
+
+
+def test_hid_play_keys87(client, fake):
+    """时间线下发默认也只认 87 键：有 F13 报 bad_action、什么也不发；extended 放开。"""
+    from stick import ops
+    from stick.client import StickError
+
+    recs = hidtl.from_actions([{"tap": "F13"}], keyset="full")
+    ops.hid_arm(client, 30)
+    with pytest.raises(StickError) as e:
+        ops.hid_play(client, recs)
+    assert e.value.code == "bad_action" and "F13" in e.value.message
+    assert ops.hid_play(client, recs, extended=True)["ok"]
+
+
+def test_hid_play_json(client, fake):
+    from stick import ops
+    from stick.client import StickError
+
+    ops.hid_arm(client, 30)
+    r = ops.hid_play_json(client, records=[{"dt": 0, "op": "key_down", "a": 4}, {"dt": 8, "op": "key_up", "a": 4}])
+    assert r["ok"] and r["records"] == 2
+    r = ops.hid_play_json(client, actions=[{"tap": "A"}, {"wait": 20}, {"tap": "B"}])
+    assert r["ok"] and r["records"] == 5           # 按下、松开、等待（NOP）、按下、松开
+    for kw in ({}, {"records": [{"dt": 0, "op": "key_down", "a": 4}], "actions": [{"tap": "A"}]}):
+        with pytest.raises(StickError) as e:
+            ops.hid_play_json(client, **kw)
+        assert e.value.code == "bad_args"
+    with pytest.raises(StickError) as e:
+        ops.hid_play_json(client, records=[{"dt": 0, "op": "jump"}])
+    assert e.value.code == "bad_action" and "jump" in e.value.message
+    with pytest.raises(StickError) as e:
+        ops.hid_play_json(client, actions=[{"tap": "F13"}])
+    assert e.value.code == "bad_action"

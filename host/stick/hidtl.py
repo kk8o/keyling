@@ -1,4 +1,4 @@
-"""HID 时间线记录（docs/interfaces.md 第 8 节「时间线」）与键码表。纯数据与纯函数，ops、假设备与上层（esp-stick-sdk）共用。
+"""HID 时间线记录（docs/interfaces.md 第 8 节「时间线」）与键码表。纯数据与纯函数，ops、假设备与上层（软件层 SDK stick-sdk）共用。
 
 一条记录 6 字节，小端：u16 dt、u8 op、u8 a、i8 b、i8 c。键码表照抄 components/stick_hid/hid_tables.c。
 from_actions 把 JSON 动作（第 8 节「动作」）按设备的执行语义转成记录。
@@ -154,6 +154,46 @@ def check(r: Rec) -> Optional[str]:
     if not 1 <= r.a <= 0x1F:
         return f"鼠标键位 0x{r.a:02X} 超出 1–0x1F"
     return None if r.b == r.c == 0 else f"{OP_NAMES[r.op]} 的 b c 必须为 0"
+
+
+_OP_OF = {n: op for op, n in OP_NAMES.items()}
+
+
+def rec_from_dict(d, i: int = 0) -> Rec:
+    """{"dt","op","a"?,"b"?,"c"?} → Rec（Rec.to_dict 的反向；op 写名字如 key_down，也认整数），按 check 校验。
+    坏了抛 ValueError（「第 i+1 条记录：原因」）。"""
+    where = f"第 {i + 1} 条记录"
+    if not isinstance(d, dict):
+        raise ValueError(f"{where}要是对象")
+    extra = set(d) - {"dt", "op", "a", "b", "c"}
+    if extra:
+        raise ValueError(f"{where}没有字段 {sorted(extra)}")
+    if "dt" not in d or "op" not in d:
+        raise ValueError(f"{where}缺 dt 或 op")
+    op = d["op"]
+    if isinstance(op, str):
+        if op.lower() not in _OP_OF:
+            raise ValueError(f"{where}：op {op!r} 认不出（可用 {' '.join(_OP_OF)}）")
+        op = _OP_OF[op.lower()]
+    vals = [d["dt"], op, d.get("a", 0), d.get("b", 0), d.get("c", 0)]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        raise ValueError(f"{where}：dt op a b c 要是整数")
+    r = Rec(*vals)
+    why = check(r)
+    if why:
+        raise ValueError(f"{where}：{why}")
+    return r
+
+
+def keys87_error(recs: Iterable[Rec]) -> Optional[str]:
+    """时间线里有标准 87 键以外的键（F13–F24、NUMLOCK）就返回原因，否则 None。只看 key_down / key_up 的用途码
+    （key_up 0 = 全部松开，不算）。主机下发时间线默认按这个查，extended 才放开。"""
+    for i, r in enumerate(recs):
+        if r.op in (OP_KEY_DOWN, OP_KEY_UP) and r.a and r.a not in KEYS_87:
+            name = next((n for n, c in KEYS.items() if c == r.a), f"0x{r.a:02X}")
+            return (f"第 {i + 1} 条记录：{name} 不在标准 87 键里（F13–F24、NUMLOCK 只给自检与演练用，"
+                    f"确需使用传 extended）")
+    return None
 
 
 def encode(recs: Iterable[Rec]) -> bytes:
@@ -320,11 +360,12 @@ def _action(a) -> tuple[str, object, int]:
     return k, n, 0
 
 
-def from_actions(actions, keyset: str = "full") -> list[Rec]:
+def from_actions(actions, keyset: str = "87") -> list[Rec]:
     """JSON 动作列表 → 时间线记录，照设备执行 JSON 动作的语义：帧间隔 JSON_FRAME_MS（8 ms），第一帧 dt 0；
     tap = KEY_DOWN（带修饰位）再 KEY_UP；text 逐字符同 tap（要 Shift 的修饰位 0x02）；move 按 ±127 拆帧；
     click = BTN_DOWN 再 BTN_UP；media = CONSUMER 码再 CONSUMER 0；wait = NOP（超过 5000 拆多条）；up all = KEY_UP 0。
-    keyset="87" 时键名只认标准 87 键（KEYS_87），F13–F24、NUMLOCK 报错。
+    keyset="87"（默认，同主机与 SDK 的日常输入）只认标准 87 键（KEYS_87），F13–F24、NUMLOCK 报错；
+    keyset="full" 放开全键表（自检、演练与假设备用）。
     写法不对抛 ValueError（「第 N 个动作：原因」）。"""
     if keyset not in KEYSETS:
         raise ValueError(f"keyset 只认 {'、'.join(KEYSETS)}")

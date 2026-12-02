@@ -1,22 +1,22 @@
-"""esp-stick SDK：硬件层（esp-stick）之上的意图层。设计见 docs/sdk.md，Python 接口参考见 docs/api.md。
+"""键灵软件层 SDK（stick-sdk）：硬件层（host 包 stick）之上的意图层。设计见 docs/sdk.md，Python 接口参考见 docs/api.md。
 
 - connect / Session / run_plan：会话与执行；Plan / Robot / Human：计划编排器与风格，同一个计划也能写成 JSON 交给 MCP 的 run_plan
 - Screen / Window / WindowQuery / Frame / Rect / Display：显示器、窗口、区域与坐标系（screen）
-- Caps / Compiled / Segment：编译（compile）；GainModel：副屏相对闭环指向的增益（pointing，存档见 gainstore）
+- compile_plan / Caps / Compiled / Segment：编译（compile；compile_plan 只编译不执行）；GainModel：副屏相对闭环指向的增益（pointing，存档见 gainstore）
 - Sim：离线测试替身（sim，首次访问时才导入）；viz：计划可视化；humanize：拟人模型（纯函数，同一种子同一结果）
 - mcp_server：给 Agent 的 MCP 工具（screen、run_plan、单步工具、stop）
 
 硬件层只负责按时间线准时执行；本包不改固件、不碰设备协议。
 """
-from .compile import Caps, Compiled, Segment
+from .compile import Caps, Compiled, Segment, compile_plan
 from .plan import Human, Plan, Robot
 from .pointing import GainModel
-from .run import Session, connect, run_plan
+from .run import PlanFailed, Session, connect, device_local, run_plan
 from .screen import Display, Frame, Rect, Screen, Window, WindowQuery
 
-__all__ = ["connect", "run_plan", "Session", "Plan", "Robot", "Human",
+__all__ = ["connect", "run_plan", "device_local", "PlanFailed", "Session", "Plan", "Robot", "Human",
            "Screen", "Window", "WindowQuery", "Frame", "Rect", "Display",
-           "Caps", "Compiled", "Segment", "GainModel", "Sim"]
+           "compile_plan", "Caps", "Compiled", "Segment", "GainModel", "Sim"]
 
 
 def __getattr__(name: str):

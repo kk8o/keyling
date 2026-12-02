@@ -16,7 +16,7 @@
     "verify": {"type": "boolean", "default": false,
                "description": "true 时执行期间用 Raw Input 核对设备实际发出的输入，结果多一个 verify 段（docs/sdk.md 第 8 节）；只在 Windows、设备插在本机时有效，否则 verify 为 {\"ok\": null, \"skipped\": 原因}，不影响执行结果"},
     "checkpoint_ms": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 200,
-                      "description": "前置条件巡检间隔（毫秒）：执行期间每隔这么久在本机检查一次 guard，不满足就急停；0 = 只在开始前查"},
+                      "description": "巡检间隔（毫秒）：执行期间每隔这么久在本机检查一次前提 guard，不满足就急停；0 = 只在开始前查"},
     "keyset": {"enum": ["87", "full"], "default": "87",
                "description": "key 步骤认哪些键：87 = 标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）；full 放开 F13–F24、NUMLOCK（自检与演练用）"},
     "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}
@@ -29,6 +29,11 @@
       "minItems": 2, "maxItems": 2
     },
     "button": {"enum": ["left", "right", "middle", "back", "forward"]},
+    "mods": {
+      "description": "鼠标步骤按住的修饰键：与硬件层 HID 动作的 mods 同名同义，不分大小写（也认 win / cmd 等别名，见 plan.MOD_ALIASES）；重复的去掉，空数组等于不写。先指向，再按下修饰键，做鼠标动作，最后松开",
+      "type": "array", "items": {"type": "string", "minLength": 1}
+    },
+    "media_name": {"enum": ["volume_up", "volume_down", "mute", "play_pause", "next", "prev", "stop", "brightness_up", "brightness_down"]},
 
     "style": {"oneOf": [{"$ref": "#/$defs/robot"}, {"$ref": "#/$defs/human"}]},
     "robot": {
@@ -62,7 +67,7 @@
       }
     },
     "guard": {
-      "description": "前置条件，执行前与每个校验点检查；foreground 与 within 可同时有",
+      "description": "前提，执行前查一次、执行期间每隔巡检间隔再查；foreground 与 within 可同时有",
       "type": "object", "additionalProperties": false, "minProperties": 1,
       "properties": {
         "foreground": {"$ref": "#/$defs/window_query"},
@@ -121,10 +126,11 @@
 
     "step": {
       "type": "object", "required": ["do"],
-      "properties": {"do": {"enum": ["move_to", "click", "drag", "type", "key", "scroll", "wait", "timeline"]}},
+      "properties": {"do": {"enum": ["move_to", "click", "drag", "type", "key", "scroll", "media", "wait", "timeline"]}},
       "oneOf": [
         {"$ref": "#/$defs/move_to"}, {"$ref": "#/$defs/click"}, {"$ref": "#/$defs/drag"}, {"$ref": "#/$defs/type"},
-        {"$ref": "#/$defs/key"}, {"$ref": "#/$defs/scroll"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/timeline"}
+        {"$ref": "#/$defs/key"}, {"$ref": "#/$defs/scroll"}, {"$ref": "#/$defs/media"}, {"$ref": "#/$defs/wait"},
+        {"$ref": "#/$defs/timeline"}
       ]
     },
     "move_to": {
@@ -133,14 +139,15 @@
       "properties": {"do": {"const": "move_to"}, "at": {"$ref": "#/$defs/point"}, "style": {"$ref": "#/$defs/style"}}
     },
     "click": {
-      "description": "省略 at 就在当前位置点",
+      "description": "省略 at 就在当前位置点；count 2 双击、3 三击（选中整行）",
       "type": "object", "required": ["do"], "additionalProperties": false,
       "properties": {
         "do": {"const": "click"},
         "at": {"$ref": "#/$defs/point"},
         "button": {"$ref": "#/$defs/button", "default": "left"},
-        "count": {"enum": [1, 2], "default": 1},
-        "style": {"$ref": "#/$defs/style"}
+        "count": {"enum": [1, 2, 3], "default": 1},
+        "style": {"$ref": "#/$defs/style"},
+        "mods": {"$ref": "#/$defs/mods"}
       }
     },
     "drag": {
@@ -151,7 +158,8 @@
         "path": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2},
         "button": {"$ref": "#/$defs/button", "default": "left"},
         "speed": {"type": "number", "exclusiveMinimum": 0, "default": 750, "description": "像素/秒（Robot 用；Human 按距离定时）"},
-        "style": {"$ref": "#/$defs/style"}
+        "style": {"$ref": "#/$defs/style"},
+        "mods": {"$ref": "#/$defs/mods"}
       }
     },
     "type": {
@@ -184,6 +192,16 @@
         "dy": {"type": "integer", "default": 0},
         "dx": {"type": "integer", "default": 0},
         "at": {"$ref": "#/$defs/point"},
+        "style": {"$ref": "#/$defs/style"},
+        "mods": {"$ref": "#/$defs/mods"}
+      }
+    },
+    "media": {
+      "description": "多媒体键（Consumer）：按下再松开；名字取 stick.hidtl.MEDIA（代码不分大小写，存小写；本文件只列小写正名）",
+      "type": "object", "required": ["do", "name"], "additionalProperties": false,
+      "properties": {
+        "do": {"const": "media"},
+        "name": {"$ref": "#/$defs/media_name"},
         "style": {"$ref": "#/$defs/style"}
       }
     },

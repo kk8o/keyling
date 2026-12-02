@@ -7,7 +7,7 @@ English: /llms.en.txt
 ## 先读这些规矩
 
 - 按键会打进用户电脑**当前在前台的窗口**。发任何按键前，先问用户、确认前台窗口是对的。
-- 设备上的 BOOT 键：输出中按下 = 急停（立即松开所有键）。告诉用户这一点。
+- 设备上的 BOOT 键：已解锁或输出中按下 = 急停（立即松开所有键）。告诉用户这一点。
 - 只用标准 87 键（到 F12）；中文要经输入法，键盘设备不能直接打中文。用户电脑的拼音输入法在中文模式时，英文也会被吞，打字前请用户切到英文。
 - 不要清 Wi-Fi（不带名字的 wifi-forget 会让设备离线，你自己恢复不了）。
 
@@ -28,7 +28,7 @@ English: /llms.en.txt
 
        claude mcp add stick -e STICK_URL=http://<设备地址> -- uvx --from http://<设备地址>/{{wheel}} stick-mcp
 
-   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
+   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）/ `stick_hid_lock`（用完收尾：松开并上锁，不影响设备上的宏播放器；`stick_hid_disarm` 是急停）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
 
 命令行帮助：`stick --help`；每个命令 `stick <命令> --help`。
 
@@ -84,7 +84,8 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/info` | 设备信息（开放） |
 | `POST /v1/hid/arm` `{"seconds":60}` | 解锁 HID 输出（租约，到期自动上锁并松开所有键） |
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | 发键盘鼠标动作 |
-| `POST /v1/hid/disarm` | 急停并上锁 |
+| `POST /v1/hid/lock` | 用完收尾：松开所有键并上锁（不急停，不影响宏播放器） |
+| `POST /v1/hid/disarm` | 急停并上锁（会暂停宏播放器的按键，用户按一下 BOOT 恢复） |
 | `GET /v1/monitor` / `POST /v1/monitor` | 设备屏幕监视页的状态 |
 | `GET /v1/fs/list?path=/data/macro`、`GET` / `PUT` / `DELETE /v1/fs?path=..` | 存储区文件；宏是 `/data/macro/<宏名>.json` |
 | `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload |

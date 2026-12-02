@@ -7,11 +7,11 @@
 ## 目录
 
 1. [约定](#1-约定)
-2. [会话与执行](#2-会话与执行)：`connect` `run_plan` `Session` `PlanContext` `new_run_id`
-3. [计划](#3-计划)：`Plan`、步骤类、`parse_key` `parse_keys` `style_from_json`
+2. [会话与执行](#2-会话与执行)：`connect` `device_local` `run_plan` `Session` `PlanContext` `PlanFailed` `new_run_id`
+3. [计划](#3-计划)：`Plan`、步骤类、`parse_key` `parse_keys` `parse_mods` `style_from_json`
 4. [风格](#4-风格)：`Robot` `Human`
 5. [屏幕](#5-屏幕)：`Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `WinInfo`、屏幕后端
-6. [编译](#6-编译)：`compile_plan` `compile_plan_s2` `iter_compile` `Compiled` `Segment` `Sync` `Caps`、坐标换算
+6. [编译](#6-编译)：`compile_plan` `iter_compile` `Compiled` `Segment` `Sync` `Caps`、坐标换算
 7. [增益模型](#7-增益模型)：`GainModel`
 8. [拟人模型 humanize](#8-拟人模型-humanize)
 9. [测试替身 sim](#9-测试替身-sim)：`Sim` `SimBackend` `ACCEL`
@@ -22,10 +22,10 @@
 
 ## 1. 约定
 
-- **导入**：常用名字从包顶层导入：`from stick_sdk import connect, Session, Plan, Robot, Human, Screen, Sim`。包顶层的 `__all__` 是 `connect` `run_plan` `Session` `Plan` `Robot` `Human` `Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `Caps` `Compiled` `Segment` `GainModel` `Sim`（`Sim` 首次访问时才导入）。其余名字从各自的模块导入。
-- **坐标**：屏幕坐标是虚拟桌面的物理像素（主屏左上为 `(0, 0)`，导入 `stick_sdk.screen` 时设为每显示器 DPI 感知 v2）；计划带 `frame` 时，`at` / `path` 是该区域里的单位坐标。点写作 `(x, y)` 元组，JSON 里是 `[x, y]`。
+- **导入**：常用名字从包顶层导入：`from stick_sdk import connect, Session, Plan, Robot, Human, Screen, Sim`。包顶层的 `__all__` 是 `connect` `run_plan` `device_local` `PlanFailed` `Session` `Plan` `Robot` `Human` `Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `compile_plan` `Caps` `Compiled` `Segment` `GainModel` `Sim`（`Sim` 首次访问时才导入）。其余名字从各自的模块导入。
+- **坐标**：屏幕坐标是虚拟桌面的物理像素（主屏（主显示器）左上为 `(0, 0)`，导入 `stick_sdk.screen` 时设为每显示器 DPI 感知 v2）；计划带 `frame` 时，`at` / `path` 是该区域里的单位坐标。点写作 `(x, y)` 元组，JSON 里是 `[x, y]`。
 - **时间**：毫秒；时间线记录是硬件层的 `stick.hidtl.Rec`。
-- **错误**：构造、校验、编译类接口抛 `stick.client.StickError`（`code`、`message`、`data`）；执行类接口（`Session.run`、`run_plan`、`Sim.run_plan`）不抛，返回 `{"ok": false, "error": 码, ...}`。码表见[第 13 节](#13-错误码)。
+- **错误**：构造、校验、编译类接口抛 `stick.client.StickError`（`code`、`message`、`data`）；执行类接口（`Session.run`、`run_plan`、`Sim.run_plan`）不抛，返回 `{"ok": false, "error": 码, ...}`；`with dev.plan() as p:` 的写法默认（`check=True`）执行失败抛 `PlanFailed`（`StickError` 的子类，完整结果在 `.result`）。码表见[第 13 节](#13-错误码)。
 - **步骤序号**：返回结果与 `compile_plan` 抛出的错误里，`step` 从 1 起；`Plan.validate` / `Plan.from_json` 直接抛出的错误里，`data["step"]` 是下标，从 0 起。
 
 ## 2. 会话与执行
@@ -33,10 +33,10 @@
 ### `connect`
 
 ```python
-connect(device=None, url=None, key=None, screen=None, client=None) -> Session
+connect(device=None, url=None, key=None, screen=None, client=None, local=None) -> Session
 ```
 
-建会话。不解锁、不连设备，第一次用到设备时才连，执行时按需解锁。
+建会话。不解锁、不连设备，第一次用到设备时才连，执行时按需解锁。没给的 `device` / `url` / `key` 取环境变量 `STICK_DEVICE` / `STICK_URL` / `STICK_KEY`（同命令行与 MCP）。
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -45,8 +45,9 @@ connect(device=None, url=None, key=None, screen=None, client=None) -> Session
 | `key` | `str` | 十六进制密钥；省略时取配对记录 |
 | `screen` | `Screen` | 替身屏幕；给了就不读本机光标 |
 | `client` | `stick.client.Client` | 现成的客户端（测试用）；给了就不按 `device` 解析 |
+| `local` | `bool` | 设备是否插在本机；省略 = 自动判断（`device_local`） |
 
-返回：`Session`。`caps.abs_area` = 主显示器；`caps.cursor` = Windows 且没传 `screen`；能读本机光标时打开 `persist_gain`（第 11 节）。
+返回：`Session`。`caps.abs_area` = 主屏；`caps.cursor` = Windows、没传 `screen`、且设备不是确定不在本机（`local` 不为 `False`）；`device_local` 属性记下判断结果。设备不在本机时只能指主屏（副屏报 `no_pointing`），`verify` 跳过。能读本机光标时打开 `persist_gain`（第 11 节）。
 
 错误：连接在第一次用到设备时发生，`no_device` `unknown_device` `ambiguous_device` `unreachable` 由 `Session.run` 以 `ok:false` 返回。
 
@@ -60,6 +61,22 @@ with connect() as dev:                                    # 退出时松开全�
         p.drag([(95, 225), (185, 225), (160, 150)])
         p.type("done", style=Human(wpm=60))
     print(p.result["planned_ms"], p.result["elapsed_ms"])
+```
+
+### `device_local`
+
+```python
+device_local(screen=None) -> bool | None
+```
+
+设备是否插在跑本程序的这台电脑上：Windows 上查 Raw Input 设备列表里有没有 `VID_303A&PID_82F0`（硬件层 `stick.rawinput.device_present`）。传了替身 `screen` 或不是 Windows 时返回 `None`（不知道）。只看 VID / PID，同时插两台分不出是哪一台。
+
+```python run
+from stick_sdk import device_local
+from stick_sdk.sim import Sim
+
+with Sim() as sim:
+    assert device_local(sim.screen) is None               # 替身屏幕：不判断
 ```
 
 ### `run_plan`
@@ -117,16 +134,17 @@ Session(client=None, screen=None, caps=None, connect=None, persist_gain=False)
 | `gain_sig` | 持久化用的签名（`gainstore.signature`）；不持久为 `None` |
 | `client` | `Client`；第一次访问时连接，没有设备抛 `no_device` |
 | `recorder` | 类属性：`verify` 用的记录器工厂，`None` = `verify.Recorder`（测试注入假事件源） |
+| `device_local` | 设备是否插在本机（`connect` 填）；`None` = 不知道 |
 
 方法：
 
 | 方法 | 返回 | 说明 |
 |---|---|---|
-| `plan(style=None, guard=None, frame=None, checkpoint_ms=200, verify=False, keyset="87")` | `PlanContext` | 新建编排器；参数同 `Plan` 的字段 |
-| `compile(plan, cursor=None)` | `Compiled` | 只编译：`compile_plan_s2(plan, screen, caps, 光标, gain)`；同步点假设到达目标，不改增益 |
+| `plan(style=None, guard=None, frame=None, checkpoint_ms=200, verify=False, keyset="87", check=True)` | `PlanContext` | 新建编排器；参数同 `Plan` 的字段；`check=True` 时执行失败抛 `PlanFailed` |
+| `compile(plan, cursor=None)` | `Compiled` | 只编译：`compile_plan(plan, screen, caps, 光标, gain)`；同步点假设到达目标，不改增益 |
 | `run(plan)` | `dict` | 预编译 → 查 `guard` → 按需解锁 → 边编译边下发（同步点处读光标闭环），失败返回 `ok:false` |
 | `stop()` | `dict` | 立即急停（清队列、松开、上锁），即 `stick.ops.hid_disarm`；出错抛 `StickError` |
-| `close()` | `None` | 尽力 RELEASE_ALL + 上锁；没连过设备就什么都不做；异常只记日志 |
+| `close()` | `None` | 尽力松开全部并上锁（一次请求）；没连过设备就什么都不做；异常只记日志 |
 
 上下文管理器：`with` 退出时调用 `close()`，不吞异常。
 
@@ -177,7 +195,8 @@ class PlanContext(Plan)
 |---|---|
 | `session` | 所属 `Session` |
 | `result` | `run()` 的结果；执行前为 `None` |
-| `run()` | `session.run(self)`，结果同时存进 `result` |
+| `check` | `True`（默认）时执行失败（`ok` 为 `false`）抛 `PlanFailed`；`False` 时只看 `result["ok"]` |
+| `run()` | `session.run(self)`，结果同时存进 `result`；`check` 时失败抛 `PlanFailed` |
 | `compile()` | `session.compile(self)`，只编译 |
 
 ```python run
@@ -189,6 +208,29 @@ with Sim() as sim, sim.connect() as dev:
     c = p.compile()
     assert c.syncs == 0 and c.planned_ms > 0
     assert p.result is None and sim.summary()["records"] == 0   # 没有下发
+```
+
+### `PlanFailed`
+
+```python
+class PlanFailed(StickError)
+```
+
+`dev.plan()`（`check=True`）执行失败时抛出：`code`、`message` 同结果里的 `error`、`message`，完整结果在 `.result`（`segment`、`stopped` 等都在）。抛出时设备已停下并松开（与 `ok:false` 的收尾相同），`with connect()` 退出时照常上锁。
+
+```python run
+from stick_sdk import PlanFailed
+from stick_sdk.sim import Sim
+
+with Sim() as sim, sim.connect() as dev:
+    try:
+        with dev.plan(guard={"foreground": {"class": "NoSuchWindow"}}) as p:
+            p.type("x")
+    except PlanFailed as e:
+        assert e.code == "guard_failed" and e.result["ok"] is False
+    with dev.plan(guard={"foreground": {"class": "NoSuchWindow"}}, check=False) as q:
+        q.type("x")
+    assert q.result["error"] == "guard_failed"
 ```
 
 ### `new_run_id`
@@ -215,7 +257,7 @@ Plan(style=Robot(), guard=None, frame=None, steps=[], dry_run=False,
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `style` | `Robot \| Human` | 默认风格；步骤可单独覆盖 |
-| `guard` | `dict` | 前置条件 `{"foreground": 窗口条件}` / `{"within": {"window", "area"}}`，可同时有；用 `Window.foreground()` / `Window.within()` 生成 |
+| `guard` | `dict` | 前提 `{"foreground": 窗口条件}` / `{"within": {"window", "area"}}`，可同时有；用 `Window.foreground()` / `Window.within()` 生成 |
 | `frame` | `Frame \| dict` | 坐标系；省略时坐标是屏幕像素 |
 | `steps` | `list` | 步骤对象 |
 | `dry_run` | `bool` | 只编译不执行 |
@@ -228,11 +270,14 @@ Plan(style=Robot(), guard=None, frame=None, steps=[], dry_run=False,
 | 方法 | 对应步骤 |
 |---|---|
 | `move_to(at, style=None)` | `MoveTo` |
-| `click(at=None, button="left", count=1, style=None)` | `Click` |
-| `drag(path, button="left", speed=750, style=None)` | `Drag` |
+| `click(at=None, button="left", count=1, style=None, mods=None)` | `Click` |
+| `drag(path, button="left", speed=750, style=None, mods=None)` | `Drag` |
 | `type(text, style=None)` | `Type` |
 | `key(keys, style=None)` | `Key` |
-| `scroll(dy=0, dx=0, at=None, style=None)` | `Scroll` |
+| `scroll(dy=0, dx=0, at=None, style=None, mods=None)` | `Scroll` |
+| `media(name, style=None)` | `Media` |
+
+`mods`：修饰名数组（规则见 `parse_mods`；Python 里也可以只写一个字符串），合法的整理成正名（别名换正名、去重、按 ctrl shift alt gui rctrl rshift ralt rgui 的顺序），空数组等于不写；`media` 的 `name` 存小写。
 | `wait(ms)` | `Wait` |
 | `timeline(file=None, records=None)` | `Timeline` |
 
@@ -240,7 +285,7 @@ Plan(style=Robot(), guard=None, frame=None, steps=[], dry_run=False,
 
 | 方法 | 返回 | 说明 |
 |---|---|---|
-| `validate()` | `None` | 静态检查：风格参数、guard / frame 结构、键名与修饰名、按钮、`count`、`path` 点数、`wait` 范围、文字字符、timeline 记录；不查坐标在不在屏幕上（编译查） |
+| `validate()` | `None` | 静态检查：风格参数、guard / frame 结构、键名与修饰名（含 `mods`）、按钮、`count`、多媒体名、`path` 点数、`wait` 范围、文字字符、timeline 记录；不查坐标在不在屏幕上（编译查） |
 | `to_json()` | `dict` | sdk.md 第 3 节格式；默认值省略，`style` 总写 |
 | `Plan.from_json(d)` | `Plan` | 静态方法：反向转换并 `validate()`；`guard`、`frame` 保持 dict |
 
@@ -258,20 +303,50 @@ assert d["steps"][1] == {"do": "drag", "path": [[95, 225], [185, 225]], "speed":
 assert Plan.from_json(d) == p                             # 双向无损
 
 try:
-    Plan.from_json({"plan": 1, "steps": [{"do": "click", "count": 3}]})
+    Plan.from_json({"plan": 1, "steps": [{"do": "click", "count": 4}]})
 except StickError as e:
     assert e.code == "bad_plan" and e.data["step"] == 0
+```
+
+修饰键 + 鼠标、三击、多媒体：
+
+```python run
+from stick.client import StickError
+from stick_sdk import Plan
+from stick_sdk.sim import Sim
+
+p = Plan().click((200, 200), mods=["ctrl"]).click((300, 200), count=3)
+p.drag([(100, 300), (400, 300)], mods=["shift"]).scroll(dy=-2, at=(500, 500), mods=["win", "ctrl", "ctrl"])
+p.media("Volume_Up")
+d = p.to_json()
+assert d["steps"][0] == {"do": "click", "at": [200, 200], "mods": ["ctrl"]}
+assert d["steps"][3]["mods"] == ["ctrl", "gui"] and d["steps"][4] == {"do": "media", "name": "volume_up"}
+assert Plan.from_json(d) == p
+
+with Sim() as sim, sim.connect() as dev:
+    r = dev.run(p)
+    s = sim.summary()
+assert r["ok"] and s["keys"] == [] and s["media"] == ["volume_up"]
+assert s["clicks"] == [{"at": [200, 200], "button": "left", "count": 1, "mods": ["ctrl"]},
+                       {"at": [300, 200], "button": "left", "count": 3}]
+assert s["drags"][0]["mods"] == ["shift"]
+
+try:
+    Plan().click(mods=["hyper"]).validate()
+except StickError as e:
+    assert e.code == "bad_plan" and "ctrl shift alt gui" in e.message
 ```
 
 ### 步骤类
 
 ```python
 MoveTo(at, style=None)
-Click(at=None, button="left", count=1, style=None)
-Drag(path, button="left", speed=750, style=None)
+Click(at=None, button="left", count=1, style=None, mods=None)
+Drag(path, button="left", speed=750, style=None, mods=None)
 Type(text, style=None)
 Key(keys, style=None)
-Scroll(dy=0, dx=0, at=None, style=None)
+Scroll(dy=0, dx=0, at=None, style=None, mods=None)
+Media(name, style=None)
 Wait(ms)
 Timeline(file=None, records=None)
 ```
@@ -281,15 +356,18 @@ Timeline(file=None, records=None)
 | 类 | `do` | 字段 |
 |---|---|---|
 | `MoveTo` | `move_to` | `at`：目标点；只移动，不按键 |
-| `Click` | `click` | `at`：省略 = 当前位置；`button`：`left` `right` `middle` `back` `forward`；`count`：1 或 2 |
-| `Drag` | `drag` | `path`：至少 2 点；`button`；`speed`：像素/秒（Robot 用） |
+| `Click` | `click` | `at`：省略 = 当前位置；`button`：`left` `right` `middle` `back` `forward`；`count`：1–3（2 双击，3 三击选中整行）；`mods`：点击时按住的修饰键 |
+| `Drag` | `drag` | `path`：至少 2 点；`button`；`speed`：像素/秒（Robot 用）；`mods`：按下到松开期间按住的修饰键 |
 | `Type` | `type` | `text`：美式布局 ASCII 与 `\n` `\t`，其余字符报 `bad_text` |
 | `Key` | `key` | `keys`：一个组合（`"ctrl+shift+s"`）或依次按的数组；键名规则见 `parse_key` |
-| `Scroll` | `scroll` | `dy` `dx`：格数，向上 / 向右为正，不能都是 0；`at`：先移过去再滚 |
+| `Scroll` | `scroll` | `dy` `dx`：格数，向上 / 向右为正，不能都是 0；`at`：先移过去再滚；`mods`：滚动时按住的修饰键（如 `["ctrl"]` 缩放） |
+| `Media` | `media` | `name`：多媒体键 `volume_up` `volume_down` `mute` `play_pause` `next` `prev` `stop` `brightness_up` `brightness_down`（`stick.hidtl.MEDIA`，不分大小写）；编译成 Consumer 记录，按下再松开 |
 | `Wait` | `wait` | `ms`：0–600000 |
 | `Timeline` | `timeline` | `file` 或 `records`（`stick.hidtl.Rec` 列表）二选一，原样插入时间线 |
 
 除 `Wait`、`Timeline` 外每个步骤都有 `style`，`None` = 用计划的风格。
+
+带 `mods` 的鼠标步骤：先指向（移到 `at` 或拖动起点），再按下修饰键，再做鼠标动作，最后反序松开修饰键。`Robot` 修饰键按下到鼠标动作、鼠标动作到松开各隔 1 帧（`compile.ROBOT_MOD_MS`，8 ms）；`Human` 按 `humanize.MOD_LEAD`（40–90 ms）、`humanize.MOD_LAG`（30–80 ms）取值，同一种子同一结果。三击的连击间隔同双击（`Robot` 30 ms，`Human` `humanize.DOUBLE_GAP`）。
 
 ### `parse_key`
 
@@ -326,6 +404,26 @@ try:
 except ValueError:
     pass
 assert parse_key("f13", keyset="full")[1] > 0
+```
+
+### `parse_mods`
+
+```python
+parse_mods(mods) -> int
+```
+
+鼠标步骤的 `mods` → 修饰位。`mods` 是修饰名数组：`ctrl` `shift` `alt` `gui` `rctrl` `rshift` `ralt` `rgui`（`hidtl.MODS`，与硬件层 HID 动作的 `mods` 同名同义），不分大小写，也认 `plan.MOD_ALIASES`（`win` / `cmd` / `super` = `gui`、`control` = `ctrl`、`option` = `alt` 等）；重复的去掉；`None` 或空数组为 0。认不出抛 `ValueError`，消息里列出可用的名字（计划校验时转成 `bad_plan`）。
+
+```python run
+from stick_sdk.plan import parse_mods
+
+assert parse_mods(["ctrl", "Shift", "ctrl"]) == 0x03
+assert parse_mods(["win"]) == parse_mods(["GUI"]) == 0x08
+assert parse_mods(None) == parse_mods([]) == 0
+try:
+    parse_mods(["hyper"])
+except ValueError as e:
+    assert "rgui" in str(e)
 ```
 
 ### `style_from_json`
@@ -398,7 +496,7 @@ Screen(backend=None)
 | 方法 | 返回 | 说明 |
 |---|---|---|
 | `displays()` | `list[Display]` | 全部显示器 |
-| `primary()` | `Display` | 主显示器（没有标主屏时取第一个） |
+| `primary()` | `Display` | 主屏（没有标主屏时取第一个） |
 | `virtual()` | `Rect` | 所有显示器的外接框 |
 | `display_at(x, y)` | `Display \| None` | 该点所在的显示器 |
 | `window(cls=None, process=None, title=None, match="exact")` | `Window \| None` | Z 序最上的匹配窗口；条件全空抛 `ValueError` |
@@ -534,10 +632,10 @@ WinInfo(hwnd, title, cls, process, rect, client, visible=True)
 ### `compile_plan`
 
 ```python
-compile_plan(plan, screen, caps, start_cursor=None, gain=None) -> Compiled
+compile_plan(plan, screen, caps, start_cursor=None, gain=None, seed=None) -> Compiled
 ```
 
-只编译：坐标换算、指向策略、风格、收尾松开、自检、分段。等于 `compile_plan_s2(plan, screen, caps, start_cursor, gain)`。
+只编译，编完整份计划：坐标换算、指向策略（含副屏的相对闭环）、风格、收尾松开、自检、分段。内部驱动 `iter_compile`，遇到同步点假设光标恰好到达目标（有同步点时规划时长是估计，`stats["approx"]` 为真）。`Session.compile` 与 `dry_run` 都走这里；要边编译边执行、在同步点读真光标，用 `iter_compile`。也可以从包顶层导入：`from stick_sdk import compile_plan`。
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -546,6 +644,7 @@ compile_plan(plan, screen, caps, start_cursor=None, gain=None) -> Compiled
 | `caps` | `Caps` | 执行器能力 |
 | `start_cursor` | `(int, int) \| None` | 起始光标；未知为 `None` |
 | `gain` | `GainModel \| None` | 闭环用的增益；只读，在副本上编译 |
+| `seed` | `int \| None` | 计划没写种子时用它（执行沿用预编译自动生成的种子，两遍编出同样的拟人时间线） |
 
 返回：`Compiled`。
 
@@ -571,13 +670,7 @@ except StickError as e:
     assert e.code == "no_pointing" and e.data["step"] == 1
 ```
 
-### `compile_plan_s2`
-
-```python
-compile_plan_s2(plan, screen, caps, start_cursor=None, gain=None, seed=None) -> Compiled
-```
-
-驱动 `iter_compile` 编完整份计划，遇到同步点假设光标恰好到达目标（有同步点时规划时长是估计，`stats["approx"]` 为真）。`gain` 只读。`seed`：计划没写种子时用它。`Session.compile` 与 `dry_run` 都走这里。
+`compile_plan_s2` 是 `compile_plan` 的旧名（开发阶段的里程碑名），保留兼容，新代码不要用。
 
 ### `iter_compile`
 
@@ -654,7 +747,7 @@ Sync(target, step, k)
 Caps(abs_area, cursor)
 ```
 
-执行器能力，由 `connect` / `Sim.connect` 填。`abs_area`：绝对指针覆盖的 `Rect`（Windows 上是主显示器），`None` = 没有绝对指针；`cursor`：能否读本机光标（设备插在本机），能读才能闭环指向副屏。
+执行器能力，由 `connect` / `Sim.connect` 填。`abs_area`：绝对指针覆盖的 `Rect`（Windows 上是主屏），`None` = 没有绝对指针；`cursor`：能否读本机光标（设备插在本机），能读才能闭环指向副屏。
 
 ### `screen_to_device`
 
@@ -824,9 +917,10 @@ Sim(displays=None, windows=(), foreground=None, cursor=None, accel=ACCEL)
 | `cursor` | 当前光标 `[x, y]` |
 | `text` | 打出的可见 ASCII（含 `\n` `\t`，美式布局，退格删前一个字） |
 | `keys` | 不出字的按键（带 ctrl / alt / gui 修饰、功能键、方向键等），写法同计划的 `key`，如 `"ctrl+s"` |
-| `clicks` | `[{"at": [x, y], "button", "count"}]`；同一点 500 ms 内的连点合成 `count` |
-| `drags` | `[{"button", "from": [x, y], "to": [x, y]}]` |
+| `clicks` | `[{"at": [x, y], "button", "count", "mods"?}]`；同一点 500 ms 内的连点合成 `count`；按鼠标键时按着修饰键才有 `mods`（如 `["ctrl"]`），这样的修饰键不再记进 `keys` |
+| `drags` | `[{"button", "from": [x, y], "to": [x, y], "mods"?}]` |
 | `wheel` | 滚轮累计 `[dx, dy]` |
+| `media` | 按过的多媒体键，`hidtl.MEDIA` 的名字（如 `["volume_up"]`） |
 | `held` | 还按着的 `{"keys": [...], "buttons": [...]}` |
 | `records` | 假设备收到的记录数 |
 
@@ -923,7 +1017,7 @@ trace(compiled, screen, caps, start_cursor=None, plan=None) -> dict
 |---|---|
 | `duration_ms` | 总时长 |
 | `path` | `[[t, x, y, est], ...]`；`est` 为真表示相对移动的估计点 |
-| `keys` | `[{"key", "down", "up", "step"}]`；没松开的 `up` 为 `None` |
+| `keys` | `[{"key", "down", "up", "step"}]`；没松开的 `up` 为 `None`；多媒体键也在这里，`key` 写作 `media:volume_up` |
 | `buttons` | `[{"button", "down", "up", "at", "step"}]` |
 | `wheel` | `[{"t", "dx", "dy", "at", "step"}]` |
 | `syncs` | `[{"t", "target", "step"}]` |
@@ -1008,7 +1102,7 @@ assert gainstore.reset() == 1 and gainstore.entries() == []
 
 | 模块 | 公开接口 | 说明 |
 |---|---|---|
-| `stick_sdk.verify` | `Recorder(source=None, settle_s=0.15)`：`start()` `stop()` `verify(records)`，也是上下文管理器；`expected(records) -> Expected`；`compare(expected, events) -> dict` | 本机核对（sdk.md 第 8 节）：执行期间用 Raw Input 只收本设备的输入，结束后与编译出的记录比对；非 Windows 或读不到本设备时 `verify()` 返回 `{"ok": None, "skipped": 原因}` |
+| `stick_sdk.verify` | `Recorder(source=None, settle_s=0.15)`：`start()` `stop()` `verify(records)`，也是上下文管理器；`expected(records) -> Expected`；`compare(expected, events) -> dict` | 本机核对（sdk.md 第 8 节）：执行期间用 Raw Input 只收本设备的输入，结束后与编译出的记录比对；非 Windows 或读不到本设备时 `verify()` 返回 `{"ok": None, "skipped": 原因}`。鼠标步骤的 `mods` 照样进键序列比对；多媒体键（Consumer）不比对，只在 `note` 里写一句 |
 | `stick_sdk.selftest` | `run(session=None, pointer=True, progress=None) -> dict` | 体检，返回 `{"ok","elapsed_ms","checks":[{"name","ok","value","detail","ms"}]}`；检查项见 README「命令行」 |
 | `stick_sdk.mcp_server` | `main()` | MCP 服务 `stick-sdk-mcp`；工具（`screen` `windows` `run_plan` 单步工具 `stop`）见 README |
 | `stick_sdk.cli` | `main()` | 命令行 `stick-sdk`，见 README |
@@ -1021,7 +1115,7 @@ assert gainstore.reset() == 1 and gainstore.entries() == []
 
 | 码 | 含义 | 附带 |
 |---|---|---|
-| `guard_failed` | 前置条件不满足：开始前或巡检时前台不对、点不在窗口里或被挡住；`frame` 的窗口找不到也报它。执行中发现时立即急停 | `checkpoint`（第几次巡检，0 = 开始前）、`segment`（执行到第几段）、`guard_checks` |
+| `guard_failed` | 前提不满足：开始前或巡检时前台不对、点不在窗口里或被挡住；`frame` 的窗口找不到也报它。执行中发现时立即急停 | `checkpoint`（第几次巡检，0 = 开始前）、`segment`（执行到第几段）、`guard_checks` |
 | `unreachable_point` | 坐标不在任何显示器内 | `step`、`point` |
 | `no_pointing` | 目标不在绝对指针范围，且读不到本机光标；同步点读不到光标也报 | `step`、`point` |
 | `bad_plan` | 计划格式不合法，或编译自检失败 | `step`（步骤错误时） |

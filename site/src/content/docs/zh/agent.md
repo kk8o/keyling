@@ -63,9 +63,10 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 | `stick_hid_arm` | 解锁键盘鼠标输出，租约 1–600 秒 |
 | `stick_hid_send` | 发键盘鼠标动作 |
 | `stick_hid_release` | 松开所有键，不上锁 |
-| `stick_hid_disarm` | 急停并上锁 |
+| `stick_hid_lock` | 用完收尾：松开所有键并上锁，不影响设备上的宏播放器 |
+| `stick_hid_disarm` | 急停并上锁（会暂停设备上应用的输出，按一下 BOOT 恢复） |
 | `stick_hid` | 输出状态：是否解锁、队列、按着的键、最近一次停下的原因 |
-| `stick_hid_play` | 下发时间线文件，用于精确节奏的长序列 |
+| `stick_hid_play` | 下发时间线（文件、记录数组或动作列表），用于精确节奏的长序列 |
 | `stick_monitor` | 在设备屏幕的监视页上写明正在做什么 |
 | `stick_button` | 读 BOOT 键事件，或等待用户按键确认 |
 | `stick_snap` | 截取设备屏幕，直接返回图片 |
@@ -94,7 +95,7 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 3. `stick_monitor`：在设备屏幕上写明要做什么。
 4. `stick_hid_arm`：解锁，租约取够用的最短时间。
 5. `stick_hid_send`：发动作。
-6. 收尾：`stick_hid_release` 只松开，或 `stick_hid_disarm` 急停并上锁。
+6. 收尾：`stick_hid_lock` 松开并上锁。出了问题要马上停下才用 `stick_hid_disarm`（急停，会暂停宏播放器）。
 
 要点：
 
@@ -108,7 +109,7 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 这些规矩写在设备的 `llms.txt` 里，Agent 应当遵守；你也应当知道。
 
 - 按键会打进**当前在前台的窗口**。发任何按键前，先向用户确认前台窗口。
-- 输出中按下 BOOT 是急停。要告诉用户这一点。
+- 已解锁、输出中，或电脑端还按着键时按下 BOOT 是急停。要告诉用户这一点。
 - 只用标准 87 键，到 F12 为止。
 - 键盘设备不能直接打中文。电脑的拼音输入法处于中文模式时，英文也会被截走：打字前请用户切到英文。
 - 不要清 Wi-Fi。不带名字的 `wifi-forget` 会让设备离线，Agent 自己恢复不了。

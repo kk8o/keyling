@@ -1,10 +1,11 @@
-"""网页工具、按 BOOT 配对、宏（docs/web.md 第 5、6、7、10 节）：命令行与 MCP 共用的多步操作，约定同 ops.py。
+"""设备网页、按 BOOT 配对、宏（docs/web.md 第 5、6、7、10 节）：命令行与 MCP 共用的多步操作，约定同 ops.py。
 
 每个函数返回 dict（含 ok），出错抛 StickError。
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -18,7 +19,7 @@ from .client import Client, StickError
 from .ops import FILE_MAX, Progress, _local_path, _remote_tree, _say, check_path, fmt_size
 from .paths import ROOT, rel
 
-# ==== 网页工具（第 5 节） ====
+# ==== 设备网页（第 5 节） ====
 WWW_DIR = "/www"
 DIST = "web/dist"
 BUILD_SCRIPT = "web/tools/build.mjs"
@@ -157,7 +158,7 @@ def www_status(c: Client, dist: Optional[str] = None) -> dict:
     if local_err:
         res["local_error"] = local_err
     if "www" not in info:
-        res["note"] = "设备的 /v1/info 没有 www 段（固件还不支持网页工具？）"
+        res["note"] = "设备的 /v1/info 没有 www 段（固件还不支持设备网页？）"
     return res
 
 
@@ -178,7 +179,10 @@ def _cut(s: str, n: int) -> str:
 
 
 def find_url(device: Optional[str] = None, url: Optional[str] = None, timeout: float = 2.0) -> str:
-    """配对前找设备：--url 直接用；-d 先按已配对的记录（上次 IP）再 mDNS；都没给时 mDNS 只找到一台就用它。"""
+    """配对前找设备：--url 直接用；-d 先按已配对的记录（上次 IP）再 mDNS；都没给时 mDNS 只找到一台就用它。
+    没给的取环境变量 STICK_DEVICE / STICK_URL（同 ops.make_connect）。"""
+    device = device or os.environ.get("STICK_DEVICE") or None
+    url = url or os.environ.get("STICK_URL") or None
     if url:
         return url if "://" in url else f"http://{url}"
     if device:
@@ -513,7 +517,7 @@ def macro_select(c: Client, name: str, sd: bool = False) -> dict:
 
 
 def macro_run(c: Client, name: Optional[str] = None, sd: bool = False) -> dict:
-    """跑当前宏；给 name 就试跑那个宏（不改当前宏，按 once 跑一遍，loop 的也只跑一轮）。会真的按键。"""
+    """跑当前宏；给 name 就试运行那个宏（不改当前宏，按 once 跑一遍，loop 的也只跑一轮）。会真的按键。"""
     data: dict = {"cmd": "run"}
     if name is not None:
         data.update(name=_name(name), where=_where(sd))

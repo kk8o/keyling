@@ -143,9 +143,44 @@ if sys.platform == "win32":
     _GetRawInputData = _sig(_u32.GetRawInputData,
                             [wintypes.HANDLE, wintypes.UINT, wintypes.LPVOID, ctypes.POINTER(wintypes.UINT),
                              wintypes.UINT], wintypes.UINT)
+    class RAWINPUTDEVICELIST(ctypes.Structure):
+        _fields_ = [("hDevice", wintypes.HANDLE), ("dwType", wintypes.DWORD)]
+
+    _GetRawInputDeviceList = _sig(_u32.GetRawInputDeviceList,
+                                  [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT], wintypes.UINT)
     _GetRawInputDeviceInfoW = _sig(_u32.GetRawInputDeviceInfoW,
                                    [wintypes.HANDLE, wintypes.UINT, wintypes.LPVOID, ctypes.POINTER(wintypes.UINT)],
                                    wintypes.UINT)
+
+
+def device_present(tag: str = DEVICE_TAG) -> Optional[bool]:
+    """本机有没有插着键灵（Raw Input 设备列表里有名字含 VID_303A&PID_82F0 的键盘或鼠标）。
+    非 Windows、或列不出设备时返回 None（不知道）。只看 VID / PID，同时插两台分不出是哪一台。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        n = wintypes.UINT(0)
+        size = ctypes.sizeof(RAWINPUTDEVICELIST)
+        if _GetRawInputDeviceList(None, ctypes.byref(n), size) == 0xFFFFFFFF:
+            return None
+        arr = (RAWINPUTDEVICELIST * max(n.value, 1))()
+        got = _GetRawInputDeviceList(arr, ctypes.byref(n), size)
+        if got == 0xFFFFFFFF:
+            return None
+        want = tag.upper()
+        for d in arr[:got]:
+            if d.dwType not in (RIM_TYPEMOUSE, RIM_TYPEKEYBOARD):
+                continue
+            k = wintypes.UINT(0)
+            _GetRawInputDeviceInfoW(d.hDevice, RIDI_DEVICENAME, None, ctypes.byref(k))
+            buf = ctypes.create_unicode_buffer(k.value + 1)
+            if _GetRawInputDeviceInfoW(d.hDevice, RIDI_DEVICENAME, buf, ctypes.byref(k)) in (0, 0xFFFFFFFF):
+                continue
+            if want in buf.value.upper():
+                return True
+        return False
+    except Exception:  # noqa: BLE001  列不出就当不知道
+        return None
 
 
 class Listener:

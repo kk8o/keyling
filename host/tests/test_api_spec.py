@@ -313,7 +313,7 @@ def _arm(c) -> None:
 
 def _setup_play(c, fake, body) -> None:
     _arm(c)
-    _put_sd(fake, body["path"], hidtl.encode(hidtl.from_actions([{"tap": "F13"}, {"wait": 20}, {"tap": "F14"}])))
+    _put_sd(fake, body["path"], hidtl.encode(hidtl.from_actions([{"tap": "F13"}, {"wait": 20}, {"tap": "F14"}], keyset="full")))
 
 
 def _setup_forget(c, fake, body) -> None:

@@ -1,6 +1,6 @@
 """编译：计划 → 时间线分段（docs/sdk.md 第 5、5a 节）。
 
-指向：目标在 caps.abs_area（主显示器）里用绝对指针；在别的显示器且能读本机光标（caps.cursor）时，先绝对移到主屏
+指向：目标在 caps.abs_area（主屏，即主显示器）里用绝对指针；在别的显示器且能读本机光标（caps.cursor）时，先绝对移到主屏
 边缘再相对闭环（stick_sdk.pointing），没有绝对指针就从当前光标直接相对闭环；都不行 no_pointing。
 编译器是生成器（iter_compile）：逐段产出时间线，闭环处产出 Sync，调用方回填实测光标后继续。
 
@@ -21,10 +21,10 @@ from typing import Callable, Optional
 from stick import hidtl
 from stick.client import StickError
 from stick.hidtl import (ABS_MAX, ASCII, DT_MAX, FRAME_MIN_MS, FRAME_OPS, KEYS, OP_ABS_X, OP_BTN_DOWN, OP_BTN_UP,
-                         OP_KEY_DOWN, OP_KEY_UP, OP_MOVE, OP_MOVETO, OP_NOP, OP_RELEASE_ALL, OP_WHEEL, Rec)
+                         OP_CONSUMER, OP_KEY_DOWN, OP_KEY_UP, OP_MOVE, OP_MOVETO, OP_NOP, OP_RELEASE_ALL, OP_WHEEL, Rec)
 
 from . import humanize, pointing
-from .plan import Click, Drag, Human, Key, MoveTo, Plan, Scroll, Timeline, Type, Wait, parse_keys
+from .plan import Click, Drag, Human, Key, Media, MoveTo, Plan, Scroll, Timeline, Type, Wait, parse_keys, parse_mods
 from .pointing import GainModel
 from .screen import Rect, Screen
 
@@ -33,6 +33,7 @@ ROBOT_FRAME_MS = 8        # 移动每帧间隔
 ROBOT_HOLD_MS = 30        # 按键、鼠标键按住
 ROBOT_GAP_MS = 30         # 相邻按键之间
 ROBOT_SPEED = 3000        # move_to / click / scroll 等不按键移动的速度（像素/秒）；画线用 drag 自己的 speed（默认 750）
+ROBOT_MOD_MS = ROBOT_FRAME_MS   # 鼠标步骤带 mods：修饰键按下到鼠标动作、鼠标动作到松开修饰键各隔 1 帧
 MAX_SEG = 4096
 
 # Human 风格里 humanize 没有的少量参数（毫秒）
@@ -45,7 +46,7 @@ MOD_KEY0 = KEYS["LCTRL"]      # 修饰位 bit i ↔ 用途码 0xE0 + i
 @dataclass
 class Caps:
     """执行器能力（run.connect 按设备与本机情况填）。"""
-    abs_area: Optional[Rect]    # 绝对指针覆盖的屏幕框（Windows：主显示器）；None = 没有绝对指针
+    abs_area: Optional[Rect]    # 绝对指针覆盖的屏幕框（Windows：主屏）；None = 没有绝对指针
     cursor: bool                # 能读本机光标（设备插在本机）
 
 
@@ -257,7 +258,7 @@ class _Compiler:
             if self.area is None:
                 why = "设备没有绝对指针，也读不到本机光标（设备不在本机），无法按坐标指向"
             else:
-                why = (f"点 ({x}, {y}) 不在绝对指针覆盖范围 {self.area.to_json()}（只覆盖主显示器），"
+                why = (f"点 ({x}, {y}) 不在绝对指针覆盖范围 {self.area.to_json()}（只覆盖主屏），"
                        "设备也不在本机（读不到光标），无法相对闭环")
             raise StickError("no_pointing", f"第 {i + 1} 步：{why}", data={"step": i + 1, "point": [x, y]})
         self.points.append((x, y))
@@ -532,31 +533,43 @@ class _Compiler:
             p = self._px(s.at, i) if s.at is not None else None
             if p is None and self.cursor is not None:
                 self.points.append(self.cursor)
-            t = yield from self._goto(t, p, human, rng, i)
+            t = yield from self._goto(t, p, human, rng, i)     # 先指向，再按修饰键
             code = hidtl.BUTTONS[s.button]
+            mods = parse_mods(s.mods)
+            t = self._mods_down(t, mods, human, rng)
             if human:
                 ev: list = []
                 up = humanize._click(ev, _round(t), code, rng)
-                if s.count == 2:
-                    humanize._click(ev, up + rng.randint(*humanize.DOUBLE_GAP), code, rng)
-                self.t = self._feed(ev)
+                for _ in range(s.count - 1):                     # 双击、三击：连击间隔同双击
+                    up = humanize._click(ev, up + rng.randint(*humanize.DOUBLE_GAP), code, rng)
+                t = up = self._feed(ev)
             else:
-                for k in range(s.count):
+                for _ in range(s.count):
                     t = self.out.emit(t, OP_BTN_DOWN, code) + ROBOT_HOLD_MS
-                    t = self.out.emit(t, OP_BTN_UP, code) + ROBOT_GAP_MS
-                self.t = t
+                    up = self.out.emit(t, OP_BTN_UP, code)
+                    t = up + ROBOT_GAP_MS
+            if mods:
+                t = self._mods_up(up + self._mod_lag(human, rng), mods, human, rng)
+                if not human:
+                    t += ROBOT_GAP_MS
+            self.t = t
         elif isinstance(s, Drag):
             pts = [self._px(p, i) for p in s.path]
             code = hidtl.BUTTONS[s.button]
+            mods = parse_mods(s.mods)
             t = yield from self._goto(t, pts[0], human, rng, i)
+            t = self._mods_down(t, mods, human, rng)
             if human:
                 t = self.out.emit(t, OP_BTN_DOWN, code) + rng.randint(*humanize.DRAG_PRESS)
                 t = (yield from self._path(t, pts[1:], s.speed, True, rng, i)) + rng.randint(*humanize.DRAG_RELEASE)
-                self.t = self.out.emit(t, OP_BTN_UP, code) + rng.randint(*humanize.CORRECT_GAP)
+                up = self.out.emit(t, OP_BTN_UP, code)
             else:
                 t = self.out.emit(t, OP_BTN_DOWN, code)
                 t = (yield from self._path(t, pts[1:], s.speed, False, None, i)) + ROBOT_FRAME_MS
-                self.t = self.out.emit(t, OP_BTN_UP, code) + ROBOT_GAP_MS
+                up = self.out.emit(t, OP_BTN_UP, code)
+            if mods:
+                up = self._mods_up(up + self._mod_lag(human, rng), mods, human, rng)
+            self.t = up + (rng.randint(*humanize.CORRECT_GAP) if human else ROBOT_GAP_MS)
         elif isinstance(s, Type):
             self.ref += _robot_type_recs(s.text)
             if human:
@@ -592,17 +605,29 @@ class _Compiler:
             p = self._px(s.at, i) if s.at is not None else None
             t = yield from self._goto(t, p, human, rng, i)
             o = self.out
+            mods = parse_mods(s.mods)
+            t = self._mods_down(t, mods, human, rng)
             dy, dx = s.dy, s.dx
             if human:
                 for b, c in [(1 if dy > 0 else -1, 0)] * abs(dy) + [(0, 1 if dx > 0 else -1)] * abs(dx):
                     t = o.emit(t, OP_WHEEL, 0, b, c) + rng.randint(*HUMAN_WHEEL_GAP)
+                if mods:
+                    t = self._mods_up(o.now + self._mod_lag(True, rng), mods, True, rng)
             else:
                 while dy or dx:
                     b, c = max(-127, min(127, dy)), max(-127, min(127, dx))
                     t = o.emit(t, OP_WHEEL, 0, b, c) + ROBOT_FRAME_MS
                     dy, dx = dy - b, dx - c
+                if mods:                                         # 最后一格之后已隔 1 帧（ROBOT_MOD_MS）
+                    t = self._mods_up(t, mods, False, None) + ROBOT_FRAME_MS
                 t += ROBOT_GAP_MS - ROBOT_FRAME_MS
             self.t = t
+        elif isinstance(s, Media):
+            code = hidtl.MEDIA[s.name.lower()]
+            o = self.out
+            t = o.emit(t, OP_CONSUMER, code & 0xFF, code >> 8) + (_dwell(rng) if human else ROBOT_HOLD_MS)
+            t = o.emit(t, OP_CONSUMER)                           # Consumer 0 = 松开
+            self.t = t + (0 if human else ROBOT_GAP_MS)
         elif isinstance(s, Wait):
             o = self.out
             o.pause_to(max(_round(t), o.now) + s.ms)
@@ -618,6 +643,38 @@ class _Compiler:
             self.t = o.now + ROBOT_GAP_MS
         else:   # validate 已挡住
             raise StickError("bad_plan", f"第 {i + 1} 步：不认得的步骤 {type(s).__name__}", data={"step": i + 1})
+
+    # ---- 鼠标步骤的修饰键（mods） ----
+    @staticmethod
+    def _mod_codes(bits: int) -> list[int]:
+        """修饰位 → 依次按下的用途码（ctrl shift alt gui，再右侧的）。"""
+        return [MOD_KEY0 + i for i in range(8) if bits >> i & 1]
+
+    def _mods_down(self, t: float, bits: int, human: bool, rng) -> float:
+        """按下修饰键，返回鼠标动作的时刻。Robot：相邻修饰键、最后一个到鼠标动作各隔 1 帧；
+        Human：相邻修饰键隔 SHIFT_LEAD，最后一个到鼠标动作隔 MOD_LEAD。没有修饰键原样返回。"""
+        codes = self._mod_codes(bits)
+        for k, c in enumerate(codes):
+            t = self.out.emit(t, OP_KEY_DOWN, c)
+            if k < len(codes) - 1:
+                t += rng.randint(*humanize.SHIFT_LEAD) if human else ROBOT_FRAME_MS
+            else:
+                t += rng.randint(*humanize.MOD_LEAD) if human else ROBOT_MOD_MS
+        return t
+
+    def _mods_up(self, t: float, bits: int, human: bool, rng) -> float:
+        """反序松开修饰键（t 是第一个松开的时刻），返回最后一个松开的时刻。相邻之间 Robot 隔 1 帧、Human 隔 SHIFT_LAG。"""
+        codes = self._mod_codes(bits)
+        for k, c in enumerate(reversed(codes)):
+            if k:
+                t += rng.randint(*humanize.SHIFT_LAG) if human else ROBOT_FRAME_MS
+            t = self.out.emit(t, OP_KEY_UP, c)
+        return t
+
+    @staticmethod
+    def _mod_lag(human: bool, rng) -> int:
+        """鼠标动作结束到松开修饰键的间隔。"""
+        return rng.randint(*humanize.MOD_LAG) if human else ROBOT_MOD_MS
 
     def _feed(self, ev: list) -> int:
         """humanize 格式的事件（绝对时刻）按序写出，返回最后时刻。"""
@@ -778,10 +835,21 @@ def iter_compile(plan: Plan, screen: Screen, caps: Caps, start_cursor: Optional[
                     c.points, stats, c.syncs, c.pointing)
 
 
-def compile_plan_s2(plan: Plan, screen: Screen, caps: Caps, start_cursor: Optional[tuple[int, int]] = None,
-                    gain: Optional[GainModel] = None, seed: Optional[int] = None) -> Compiled:
-    """dry_run、预编译与测试用：驱动 iter_compile，遇到 Sync 假设光标恰好到达 target（规划时长因此是估计，stats 标 approx）。
-    gain 只读：在它的副本上编译，不改调用方的增益。"""
+def compile_plan(plan: Plan, screen: Screen, caps: Caps, start_cursor: Optional[tuple[int, int]] = None,
+                 gain: Optional[GainModel] = None, seed: Optional[int] = None) -> Compiled:
+    """计划 → 分段的时间线（不碰设备）。dry_run、预编译与测试用：驱动 iter_compile 编完整份计划，
+    遇到同步点假设光标恰好到达目标（有同步点时规划时长是估计，stats 标 approx）。
+    错误抛 StickError，步骤错误的 data["step"] 是第几步（从 1 起）。
+
+    1. plan.validate()；frame 是 dict 就 screen.frame_from_json()，把 at / path 换成屏幕像素。
+    2. 每个点：不在任何显示器 → unreachable_point；不在 caps.abs_area 且读不到本机光标 → no_pointing；
+       在副屏且能读光标 → 先绝对移到主屏边缘，再相对闭环（同步点）。
+    3. 逐步生成记录：Robot 等速直线 / 固定时序；Human 用 humanize 的模型，种子 = 步骤风格的 seed（或计划的 / 自动生成的）+ 步骤下标。
+    4. 结尾补松开还按着的并加一条 RELEASE_ALL。
+    5. 自检（humanize.simulate）：文字与 Robot 写法一致、无残留按键、终点对得上，否则 bad_plan「编译自检失败」。
+    6. 按 MAX_SEG 拆段（同步点处也切）；planned_ms 用 hidtl.duration_ms（有同步点时是估计）。
+    gain 只读：在它的副本上编译，不改调用方的增益。seed：计划没写种子时用它（执行沿用预编译自动生成的种子）。
+    """
     g = GainModel.from_dict(gain.to_dict()) if gain is not None else GainModel()
     gen = iter_compile(plan, screen, caps, start_cursor, g, seed)
     send = None
@@ -797,15 +865,4 @@ def compile_plan_s2(plan: Plan, screen: Screen, caps: Caps, start_cursor: Option
     return comp
 
 
-def compile_plan(plan: Plan, screen: Screen, caps: Caps, start_cursor: Optional[tuple[int, int]] = None,
-                 gain: Optional[GainModel] = None) -> Compiled:
-    """计划 → 分段的时间线（不碰设备）= compile_plan_s2。错误抛 StickError，步骤错误的 data["step"] 是第几步（从 1 起）。
-
-    1. plan.validate()；frame 是 dict 就 screen.frame_from_json()，把 at / path 换成屏幕像素。
-    2. 每个点：不在任何显示器 → unreachable_point；不在 caps.abs_area 且读不到本机光标 → no_pointing。
-    3. 逐步生成记录：Robot 等速直线 / 固定时序；Human 用 humanize 的模型，种子 = 步骤风格的 seed（或计划的 / 自动生成的）+ 步骤下标。
-    4. 结尾补松开还按着的并加一条 RELEASE_ALL。
-    5. 自检（humanize.simulate）：文字与 Robot 写法一致、无残留按键、终点对得上，否则 bad_plan「编译自检失败」。
-    6. 按 MAX_SEG 拆段（同步点处也切）；planned_ms 用 hidtl.duration_ms（有同步点时是估计）。
-    """
-    return compile_plan_s2(plan, screen, caps, start_cursor, gain)
+compile_plan_s2 = compile_plan   # 旧名，保留兼容

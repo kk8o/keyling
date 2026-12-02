@@ -538,8 +538,14 @@ def usb_flash(port: Optional[str] = None, do_pair: bool = True, build: bool = Fa
 
 # ==== 连接 ====
 def make_connect(device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None) -> Connect:
-    """按 -d / --url / --key 的语义造 connect。命令行与 MCP 共用。"""
+    """按 -d / --url / --key 的语义造 connect。命令行、MCP 与 SDK 共用。
+    没给的取环境变量 STICK_DEVICE / STICK_URL / STICK_KEY（空串当没给），所以每个入口都认同一套设置。"""
     from . import discover
+
+    env = os.environ.get
+    device = device or env("STICK_DEVICE") or None
+    url = url or env("STICK_URL") or None
+    key = key or env("STICK_KEY") or None
 
     k = bytes.fromhex(key) if key else None
     if url:
@@ -572,18 +578,42 @@ def _ok(r: dict) -> dict:
     return r
 
 
+SIMPLE = ("identify", "reboot", "rollback", "confirm")
+
+
+def simple(c: Client, method: str) -> dict:
+    """不带参数的设备操作（POST /v1/identify、/v1/reboot、/v1/ota/rollback、/v1/ota/confirm），命令行与 MCP 共用。"""
+    if method not in SIMPLE:
+        raise StickError("bad_args", f"没有操作 {method!r}")
+    return _ok(getattr(c, method)())
+
+
 def hid_state(c: Client) -> dict:
     return _ok(c.hid())
 
 
 def hid_arm(c: Client, seconds: int = 60) -> dict:
     if not 1 <= int(seconds) <= 600:
-        raise StickError("bad_args", "解锁时长要在 1–600 秒")
+        raise StickError("bad_seconds", "解锁时长要是 1–600 秒的整数")
     return _ok(c.hid_arm(int(seconds)))
 
 
 def hid_disarm(c: Client) -> dict:
+    """急停（POST /v1/hid/disarm）：清队列、松开全部、上锁，并暂停应用来源（回复的 app_paused 说明）。"""
     return _ok(c.hid_disarm())
+
+
+def hid_lock(c: Client) -> dict:
+    """正常收尾上锁（POST /v1/hid/lock）：同租约到期，清网络来源、松开全部、上锁，不急停、不暂停应用来源
+    （宏播放器照常响应 BOOT）。旧固件没有这个接口（404）时回落到 hid_disarm，结果带 fallback: "disarm"。"""
+    try:
+        return _ok(c.hid_lock())
+    except StickError as e:
+        if e.status == 404 or e.code == "not_found":
+            r = hid_disarm(c)
+            r["fallback"] = "disarm"
+            return r
+        raise
 
 
 def parse_actions(actions) -> list:
@@ -646,7 +676,7 @@ def hid_release_all(c: Client, tag: Optional[str] = None) -> dict:
 
 def usb_mode(c: Client, mode: str) -> dict:
     if mode not in ("hid", "serial"):
-        raise StickError("bad_args", "USB 模式只认 hid / serial")
+        raise StickError("bad_mode", "USB 模式只认 hid / serial")
     r = _ok(c.usb(mode))
     r.update(mode=mode, reboot=True)
     r["note"] = ("重启后作为 HID 设备，USB 串口消失" if mode == "hid"
@@ -691,17 +721,21 @@ WAIT_GRACE_S = 10.0   # 规划结束后再等这么久还没完成算超时
 LEASE_MIN_S = 15      # 租约剩余少于这个（或少于剩余规划时长）就续
 LEASE_FLOOR_S = 30    # 续到 max(这个, 剩余规划 + LEASE_MIN_S) 秒，不超过 600
 LEASE_GAIN_S = 10     # 续了也多不出这么久就不续（剩余规划超过 600 秒时免得每次查都续）
-LEASE_POLL_S = 5.0    # 要续租约时，等待期间至少每隔这么久查一次
+LEASE_POLL_S = 5.0    # 要续期时，等待期间至少每隔这么久查一次
 
 
-def _hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optional[dict] = None) -> dict:
-    """查 GET /v1/hid：stopped 变了抛 hid_lease_expired（why lease）或 hid_stopped；过了 deadline 抛 timeout。"""
+def hid_poll(c: Client, stopped0, deadline: float, what: str = "", data: Optional[dict] = None) -> dict:
+    """查 GET /v1/hid：stopped 变了抛 hid_lease_expired（why lease）或 hid_stopped；过了 deadline 抛 timeout。
+    hid_play、hid_wait 与软件层的执行器共用。"""
     st = c.hid()
     extra = {"hid": st, **(data or {})}
     if st.get("stopped") != stopped0:
         why = (st.get("stopped") or {}).get("why", "?")
         if why == "lease":
             raise StickError("hid_lease_expired", f"HID 解锁租约到期，设备已清队列、松开全部并上锁{what}", data=extra)
+        if why == "idle":   # 按着键太久没有新动作，设备按租约到期处理（12-02 固件）
+            raise StickError("hid_lease_expired", f"按着键太久没有新动作，设备按租约到期处理：已清队列、松开全部并上锁{what}",
+                             data=extra)
         raise StickError("hid_stopped", f"HID 被急停（{why}）{what}", data=extra)
     if time.monotonic() > deadline:
         raise StickError("timeout", f"等 HID 执行超时{what}", data=extra)
@@ -714,14 +748,14 @@ def hid_wait(c: Client, seq: int, end: float, stopped0=None, deadline: Optional[
     """等批次 seq 执行完：睡到规划结束时刻 end（time.monotonic() 刻度）再查 GET /v1/hid，done_seq ≥ seq 即完成，
     返回最后查到的状态；没完成每 DONE_POLL_S 再查。stopped0 是发之前查到的 stopped：变了就抛
     hid_lease_expired（why 为 lease）或 hid_stopped；过了 deadline（默认 end + 10 秒）抛 timeout。
-    poll_every 给了就在睡的期间也每隔这么久查一次；每次查完调 on_poll(st)（续租约用）。"""
+    poll_every 给了就在睡的期间也每隔这么久查一次；每次查完调 on_poll(st)（续期用）。"""
     if deadline is None:
         deadline = end + WAIT_GRACE_S
     while True:
         left = end - time.monotonic()
         if left > 0.03:
             time.sleep(min(left - 0.02, poll_every) if poll_every else left - 0.02)
-        st = _hid_poll(c, stopped0, deadline, what, data)
+        st = hid_poll(c, stopped0, deadline, what, data)
         if on_poll:
             on_poll(st)
         if seq is not None and int(st.get("done_seq") or 0) >= seq:
@@ -730,8 +764,9 @@ def hid_wait(c: Client, seq: int, end: float, stopped0=None, deadline: Optional[
             time.sleep(DONE_POLL_S)
 
 
-class _Lease:
-    """hid_play 的租约续期：开始时设备已解锁才续（没解锁不替用户解锁，原样让设备回 hid_locked）。"""
+class Lease:
+    """执行期间的租约续期（hid_play 与软件层的执行器共用）：开始时设备已解锁才续
+    （没解锁不替用户解锁，原样让设备回 hid_locked）。"""
 
     def __init__(self, c: Client, st: dict, on: bool = True):
         self.c = c
@@ -755,12 +790,24 @@ OLD_QUEUE_MAX = 512   # 旧固件的 GET /v1/hid 没有 queue_max
 MIN_BATCH = 64        # 剩余空间小于这个（且不够整批）就先等，免得碎成很多小批
 
 
+def batch_len(recs: list, k: int, n: int) -> int:
+    """从第 k 条起最多发 n 条时，这一批实际发几条：不让一批停在 ABS_X 上（ABS_X 与随后的 MOVETO 是一对，
+    拆在两批之间光标会在批间停在半路）。hid_play 与软件层的执行器共用。"""
+    from . import hidtl
+
+    if k + n < len(recs) and n > 1 and recs[k + n - 1].op == hidtl.OP_ABS_X:
+        return n - 1
+    return n
+
+
 def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] = None,
-             poll: float = 0.2, tag: Optional[str] = None, renew: bool = True) -> dict:
+             poll: float = 0.2, tag: Optional[str] = None, renew: bool = True, extended: bool = False) -> dict:
     """下发时间线：按设备 queue_max 与队列剩余空间分批，批间轮询 GET /v1/hid 续传；
     wait 时睡到规划结束再查到 done_seq ≥ 最后一批的 seq（hid_wait）。期间急停抛 hid_stopped，租约到期抛 hid_lease_expired。
-    不替用户解锁；开始时已解锁（且 renew）就在下发与等待期间自己续租约：剩余不到 15 秒或不到剩余规划时长时
-    续到 max(30, 剩余规划 + 15) 秒（≤ 600），返回 renewals 次数。wait=False 入队就返回，之后不再续。"""
+    不替用户解锁；开始时已解锁（且 renew）就在下发与等待期间自己续期：剩余不到 15 秒或不到剩余规划时长时
+    续到 max(30, 剩余规划 + 15) 秒（≤ 600），返回 renewals 次数。wait=False 入队就返回，之后不再续。
+    键默认只认标准 87 键（hidtl.keys87_error，有别的键报 bad_action、什么也不发）；extended=True 放开 F13–F24、NUMLOCK
+    （自检与演练用）。"""
     from . import hidtl
 
     if isinstance(recs_or_bytes, (bytes, bytearray)):
@@ -774,6 +821,10 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
         data = hidtl.encode(recs)
     except ValueError as e:
         raise StickError("bad_action", str(e)) from e
+    if not extended:
+        why = hidtl.keys87_error(recs)
+        if why:
+            raise StickError("bad_action", why)
     total = len(recs)
     if not total:
         raise StickError("bad_args", "时间线是空的")
@@ -785,7 +836,7 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
     st = c.hid()
     st0 = st
     stopped0 = st.get("stopped")
-    lease = _Lease(c, st, renew)
+    lease = Lease(c, st, renew)
     t_first: Optional[float] = None
 
     def left_s() -> float:   # 离规划结束还有几秒（第一批入队前按整段算）
@@ -802,10 +853,11 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
         n = min(want, qmax - queue)
         if n < min(want, MIN_BATCH):
             time.sleep(poll)
-            st = _hid_poll(c, stopped0, deadline, f"，已下发 {i}/{total} 条记录", {"sent_records": i})
+            st = hid_poll(c, stopped0, deadline, f"，已下发 {i}/{total} 条记录", {"sent_records": i})
             lease.feed(st, left_s())
             queue = int(st.get("queue") or 0)
             continue
+        n = batch_len(recs, i, n)
         if t_first is None:
             t_first = time.monotonic()
         try:
@@ -825,7 +877,7 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
         queue += n
     done = False
     if wait:
-        # 设备从第一批入队起执行：睡到规划的结束时刻再查，不在执行期间反复占设备的 HTTP 任务（要续租约时才中途查）
+        # 设备从第一批入队起执行：睡到规划的结束时刻再查，不在执行期间反复占设备的 HTTP 任务（要续期时才中途查）
         end = t_first + planned / 1000
         hid_wait(c, seq, end, stopped0, deadline, on_poll=lambda s: lease.feed(s, end - time.monotonic()),
                  poll_every=LEASE_POLL_S if lease.on else None,
@@ -836,15 +888,36 @@ def hid_play(c: Client, recs_or_bytes, wait: bool = True, chunk: Optional[int] =
             "renewals": lease.renewals}
 
 
-def hid_play_file(c: Client, path: str, wait: bool = True, tag: Optional[str] = None) -> dict:
+def hid_play_file(c: Client, path: str, wait: bool = True, tag: Optional[str] = None,
+                  extended: bool = False) -> dict:
     """读本地二进制时间线文件再 hid_play。"""
     try:
         data = _local_path(path).read_bytes()
     except OSError as e:
         raise StickError("bad_args", f"读不了时间线文件 {path}：{e}") from e
-    r = hid_play(c, data, wait=wait, tag=tag)
+    r = hid_play(c, data, wait=wait, tag=tag, extended=extended)
     r["file"] = str(path)
     return r
+
+
+def hid_play_json(c: Client, records=None, actions=None, wait: bool = True, tag: Optional[str] = None,
+                  extended: bool = False) -> dict:
+    """不经文件下发时间线（MCP 用）：records 是记录对象列表 [{"dt","op","a","b","c"}]（op 写名字如 key_down，
+    同 hidtl.Rec.to_dict），或 actions 是 JSON 动作列表（同 hid_send，经 hidtl.from_actions 按 8 ms 帧排好）。二选一。"""
+    from . import hidtl
+
+    if (records is None) == (actions is None):
+        raise StickError("bad_args", "records 与 actions 给一个")
+    try:
+        if records is not None:
+            if not isinstance(records, list) or not records:
+                raise ValueError("records 要是非空数组")
+            recs = [hidtl.rec_from_dict(d, i) for i, d in enumerate(records)]
+        else:
+            recs = hidtl.from_actions(parse_actions(actions), keyset="full" if extended else "87")
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from e
+    return hid_play(c, recs, wait=wait, tag=tag, extended=extended)
 
 
 # ==== 应用（第 9 节） ====
@@ -1139,7 +1212,7 @@ def eval_(c: Client, code: str, timeout_ms: int = 2000) -> dict:
 
 def ui_tree(c: Client, layer: str = "app") -> dict:
     if layer not in ("app", "top", "all"):
-        raise StickError("bad_args", "layer 只认 app / top / all")
+        raise StickError("bad_layer", "layer 只认 app / top / all")
     return _ok(c.ui(layer))
 
 
@@ -1206,12 +1279,12 @@ def button_wait(c: Client, events=("click", "double", "long"), timeout: float = 
 
 
 def monitor_get(c: Client) -> dict:
-    """监视页：是否在显示、右边的状态、谁设的（app / host）、剩余秒数。"""
+    """监视页：是否在显示、显示的状态、谁设的（app / host）、剩余秒数。"""
     return _ok(c.monitor())
 
 
 def monitor_set(c: Client, status: dict, ttl_s: int = 60) -> dict:
-    """设监视页右边的状态（整体替换），ttl_s 秒后自动清（1–3600）。state 省略为 running。"""
+    """设监视页显示的状态（整体替换），ttl_s 秒后自动清（1–3600）。state 省略为 running。"""
     body = monitor_check(status)
     if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or not 1 <= ttl_s <= 3600:
         raise StickError("bad_args", "ttl_s 要在 1–3600")
@@ -1581,7 +1654,7 @@ def sd_play(c: Client, path: str, tag: Optional[str] = None, wait: bool = False,
     大文件设备校验超过 3 秒时先回 checking，这里接着查状态等校验完（校验不过同样抛 bad_action）。
     wait 时每 PLAY_POLL_S 秒查一次状态，直到 state 不是 playing，把最后的状态并进结果（state、done、sent、
     elapsed_ms、why），completed = 播完；state 是 checking 也接着等；progress(done, records) 在 done 变了时调。等待期间开始时已解锁（且 renew）
-    就自己续租约（同 hid_play，返回 renewals）；过了预计时长 + 30 秒还在播抛 timeout（data 带 play）。"""
+    就自己续期（同 hid_play，返回 renewals）；过了预计时长 + 30 秒还在播抛 timeout（data 带 play）。"""
     check_sd_path(path)
     if tag is not None:
         check_tag(tag)
@@ -1606,7 +1679,7 @@ def sd_play(c: Client, path: str, tag: Optional[str] = None, wait: bool = False,
         return res
     t0 = time.monotonic()
     deadline = t0 + duration / 1000 + PLAY_GRACE_S
-    lease = _Lease(c, c.hid() if renew else {}, renew)
+    lease = Lease(c, c.hid() if renew else {}, renew)
     next_lease = t0
     last_done = None
     while True:

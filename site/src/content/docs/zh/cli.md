@@ -75,7 +75,7 @@ stick boot kernel
 | `--key <64 位十六进制>` | 直接给密钥 |
 | `--json` | 输出一行 JSON，给脚本与 Agent 用 |
 
-只配对过一台设备时，这些都可以省略。MCP 服务 `stick-mcp` 另外认环境变量 `STICK_DEVICE`、`STICK_URL`、`STICK_KEY` 作为默认值；命令行 `stick` 不读这些环境变量。
+只配对过一台设备时，这些都可以省略。命令行、MCP 服务与软件层 SDK 都认环境变量 `STICK_DEVICE`、`STICK_URL`、`STICK_KEY` 作为默认值。
 
 - `stick ls` 列出局域网里找到的设备与已配对的设备。
 - 失败时退出码为 1。带 `--json` 时看 `ok`，失败看 `error`。
@@ -113,8 +113,9 @@ stick boot kernel
 | `stick hid-arm [秒数]` | 解锁 1–600 秒，默认 60；再调一次是续期 |
 | `stick hid-send <动作>` | 发动作，要先解锁；`--wait` 等执行完 |
 | `stick hid-release` | 松开所有键与鼠标键，不上锁 |
-| `stick hid-disarm` | 急停：清队列、松开全部、上锁 |
-| `stick hid-play <文件>` | 下发二进制时间线文件，要先解锁 |
+| `stick hid-lock` | 用完收尾：清队列、松开全部、上锁；不急停，不影响设备上的宏播放器 |
+| `stick hid-disarm` | 急停：清队列、松开全部、上锁，并暂停设备上应用的输出（按一下 BOOT 恢复） |
+| `stick hid-play <文件>` | 下发二进制时间线文件，要先解锁；同样默认只认 87 键 |
 | `stick monitor [JSON]` | 设置监视页显示的名字、状态与进度，`--ttl` 秒后自动清除；不带参数只查看，`--clear` 清除 |
 
 例：解锁 60 秒，按一下 A。先打开记事本并放到前台。
@@ -122,12 +123,12 @@ stick boot kernel
 ```powershell
 stick hid-arm 60
 '[{"tap":"A"}]' | stick hid-send -
-stick hid-disarm
+stick hid-lock
 ```
 
 动作 JSON 从标准输入给，是因为 Windows PowerShell 5.1 向外部程序传参数时会吃掉双引号。也可以写进文件：`stick hid-send "@动作.json"`。
 
-动作的全部写法见 [接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)，宏独有的扩展见 [宏 JSON](/docs/macros#宏-json)。默认只认标准 87 键；`--extended` 放开 F13–F24 与 NumLock，只用于自检。
+动作的全部写法见 [接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)，宏独有的扩展见 [宏 JSON](/docs/macros#宏-json)。`hid-send` 与 `hid-play` 默认只认标准 87 键；`--extended` 放开 F13–F24 与 NumLock，只用于自检。
 
 ## 宏
 

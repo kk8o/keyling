@@ -56,11 +56,12 @@ JSON Schema 在仓库的 [sdk/docs/plan-schema.json](https://github.com/kk8o/key
 | `do` | 字段 | 说明 |
 |---|---|---|
 | `move_to` | `at` | 移到该点，不按键 |
-| `click` | `at`、`button`、`count` | 点击。省略 `at` 就在当前位置点；`count` 为 `1` 或 `2` |
-| `drag` | `path`、`button`、`speed` | 移到起点、按下、沿路径走、松开。`path` 至少 2 个点 |
+| `click` | `at`、`button`、`count`、`mods` | 点击。省略 `at` 就在当前位置点；`count` 为 `1`–`3`（`3` 是三击，选中整行）；`mods` 是按住的修饰键 |
+| `drag` | `path`、`button`、`speed`、`mods` | 移到起点、按下、沿路径走、松开。`path` 至少 2 个点 |
 | `type` | `text` | 打字。只限美式布局的 ASCII 可打印字符、换行 `\n`、制表符 `\t` |
 | `key` | `keys` | 按组合键。一个组合，或一个数组依次按 |
-| `scroll` | `dy`、`dx`、`at` | 滚轮，单位是格，向上、向右为正。`dy` 与 `dx` 不能都是 0 |
+| `scroll` | `dy`、`dx`、`at`、`mods` | 滚轮，单位是格，向上、向右为正。`dy` 与 `dx` 不能都是 0 |
+| `media` | `name` | 多媒体键：`volume_up`、`volume_down`、`mute`、`play_pause`、`next`、`prev`、`stop`、`brightness_up`、`brightness_down` |
 | `wait` | `ms` | 等待，0–600000 毫秒 |
 | `timeline` | `file` 或 `records` | 原样插入一段硬件层的时间线，不受 `keyset` 限制 |
 
@@ -69,7 +70,8 @@ JSON Schema 在仓库的 [sdk/docs/plan-schema.json](https://github.com/kk8o/key
 | 字段 | 取值 | 默认 |
 |---|---|---|
 | `button` | `left`、`right`、`middle`、`back`、`forward` | `left` |
-| `count` | `1`、`2` | `1` |
+| `count` | `1`、`2`、`3` | `1` |
+| `mods` | 修饰键数组，如 `["ctrl"]`、`["ctrl", "shift"]`：`ctrl`、`shift`、`alt`、`gui`，右边的加 `r`（`rctrl`）。先按下修饰键，再做鼠标动作，最后松开：ctrl+点击多选、shift+点击连选、ctrl+滚轮缩放 | 不按 |
 | `speed` | 像素每秒，大于 0。只对精确风格有效；拟人风格按距离定时长 | `750` |
 | `keys` | `"ctrl+shift+s"` 这样的写法：最后一段是键名，前面是修饰键 `ctrl`、`shift`、`alt`、`gui` | |
 

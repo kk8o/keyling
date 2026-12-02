@@ -7,6 +7,11 @@ from stick.cli import main
 from stick.client import StickError
 
 
+def _save(client, ssid: str, password: str) -> dict:
+    """POST /v1/wifi 只在测试里用：主机工具与 Agent 不经手 Wi-Fi 密码，所以 Client 不提供这个方法。"""
+    return client.post_json("/v1/wifi", {"ssid": ssid, "pass": password})
+
+
 def test_list_default(client):
     r = client.wifi_list()
     assert r["ok"] and r["max"] == 3 and r["current"] == "fake"
@@ -17,23 +22,23 @@ def test_list_default(client):
 
 def test_save_promotes_and_evicts_oldest(client):
     for s in ("home", "office", "phone"):
-        client.wifi(s, "password1")
+        _save(client, s, "password1")
     r = client.wifi_list()
     assert [n["ssid"] for n in r["networks"]] == ["phone", "office", "home"]   # fake 被挤掉
     assert r["current"] == "phone"
-    client.wifi("home", "password1")                                            # 记住过的：排回第一
+    _save(client, "home", "password1")                                            # 记住过的：排回第一
     assert [n["ssid"] for n in client.wifi_list()["networks"]] == ["home", "phone", "office"]
 
 
 @pytest.mark.parametrize("ssid,pw", [("", ""), ("x" * 33, ""), ("ok", "short"), ("ok", "p" * 65)])
 def test_save_bad(client, ssid, pw):
     with pytest.raises(StickError) as e:
-        client.wifi(ssid, pw)
+        _save(client, ssid, pw)
     assert e.value.code == "bad_wifi"
 
 
 def test_forget_one(client):
-    client.wifi("home", "password1")
+    _save(client, "home", "password1")
     client.wifi_forget("fake")
     r = client.wifi_list()
     assert [n["ssid"] for n in r["networks"]] == ["home"] and r["current"] == "home"

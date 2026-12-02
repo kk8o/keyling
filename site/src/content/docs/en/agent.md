@@ -63,9 +63,10 @@ Tools map one-to-one to CLI commands: add the `stick_` prefix and replace `-` wi
 | `stick_hid_arm` | Arm keyboard and mouse output, with a lease of 1–600 seconds |
 | `stick_hid_send` | Send keyboard and mouse actions |
 | `stick_hid_release` | Release all keys without disarming |
-| `stick_hid_disarm` | Emergency stop and disarm |
+| `stick_hid_lock` | Wrap up when done: release all keys and disarm, leaving the macro player on the device alone |
+| `stick_hid_disarm` | Emergency stop and disarm (pauses the output of apps on the device until BOOT is pressed) |
 | `stick_hid` | Output state: armed or not, queue, keys held, reason for the last stop |
-| `stick_hid_play` | Send a timeline file, for long sequences with precise timing |
+| `stick_hid_play` | Send a timeline (a file, an array of records, or an action list), for long sequences with precise timing |
 | `stick_monitor` | Show what is happening on the device's monitor screen |
 | `stick_button` | Read BOOT button events, or wait for the user to confirm with a press |
 | `stick_snap` | Capture the device screen and return the image directly |
@@ -94,7 +95,7 @@ Action syntax:
 3. `stick_monitor`: show on the device screen what is about to happen.
 4. `stick_hid_arm`: arm, with the shortest lease that is long enough.
 5. `stick_hid_send`: send actions.
-6. Finish: `stick_hid_release` to only release keys, or `stick_hid_disarm` for an emergency stop and disarm.
+6. Finish: `stick_hid_lock` to release and disarm. Use `stick_hid_disarm` only when something goes wrong and output must stop at once (an emergency stop, which pauses the macro player).
 
 Key points:
 
@@ -108,7 +109,7 @@ Key points:
 These rules are written in the device's `llms.en.txt`, and agents should follow them; you should know them too.
 
 - Keystrokes go to **whichever window is in the foreground**. Before sending any keys, confirm the foreground window with the user.
-- Pressing BOOT during output is an emergency stop. Tell the user this.
+- Pressing BOOT while armed, during output, or while the computer still has keys held down is an emergency stop. Tell the user this.
 - Use only the standard 87-key set, up to F12.
 - A keyboard device cannot type Chinese directly. When the computer's Pinyin input method is in Chinese mode, it intercepts English text too: ask the user to switch to English before typing.
 - Don't clear Wi-Fi. `wifi-forget` without a name takes the device offline, and the agent cannot recover it on its own.

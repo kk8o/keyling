@@ -404,7 +404,7 @@ def _timing(x: _Ctx) -> dict:
     with x.io.listener() as lis:
         x.c.hid_arm(ARM_S)
         try:
-            ops.hid_play(x.c, recs, wait=True, tag="selftest.timing")
+            ops.hid_play(x.c, recs, wait=True, extended=True, tag="selftest.timing")
         finally:
             _disarm(x.c)
         time.sleep(SETTLE_S)
@@ -443,7 +443,7 @@ def _pointer(x: _Ctx) -> dict:
             for px, py in targets:
                 dx = min(hidtl.ABS_MAX, round(px * hidtl.ABS_MAX / (w - 1)))
                 dy = min(hidtl.ABS_MAX, round(py * hidtl.ABS_MAX / (h - 1)))
-                ops.hid_play(x.c, hidtl.moveto(dx, dy), wait=True, tag="selftest.pointer")
+                ops.hid_play(x.c, hidtl.moveto(dx, dy), wait=True, extended=True, tag="selftest.pointer")
                 time.sleep(POINTER_SETTLE_S)
                 gx, gy = x.io.cursor()
                 pts.append({"want": [px, py], "dev": [dx, dy], "got": [gx, gy],
@@ -470,7 +470,7 @@ def _lease(x: _Ctx) -> dict:
             a0 = time.time()
             x.c.hid_arm(LEASE_S)
             t_arm = (a0 + time.time()) / 2
-            ops.hid_play(x.c, recs, wait=False, renew=False, tag="selftest.lease")   # 不续租约
+            ops.hid_play(x.c, recs, wait=False, renew=False, extended=True, tag="selftest.lease")   # 不续期
             deadline = t_arm + LEASE_RELEASE_S[1] + 1.0
             while time.time() < deadline:
                 evs = _key_events(lis.snapshot(), "F13")
@@ -517,7 +517,7 @@ def _estop(x: _Ctx) -> dict:
     with x.io.listener() as lis:
         x.c.hid_arm(30)
         try:
-            ops.hid_play(x.c, recs, wait=False, renew=False, tag="selftest.estop")
+            ops.hid_play(x.c, recs, wait=False, renew=False, extended=True, tag="selftest.estop")
             time.sleep(ESTOP_AFTER_S)
             t = time.perf_counter()
             x.c.hid_disarm()

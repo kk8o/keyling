@@ -27,7 +27,7 @@ from typing import Callable, Optional
 from stick import ops
 from stick.client import StickError
 
-from .compile import Caps, compile_plan_s2
+from .compile import Caps, compile_plan
 from .plan import Human, Plan
 from .screen import Display, FakeBackend, Frame, Rect, Screen
 
@@ -115,7 +115,7 @@ def check_human_repro() -> dict:
     scr, caps = _offline()
 
     def recs(seed):
-        return compile_plan_s2(_human_plan(seed), scr, caps, (960, 540)).records
+        return compile_plan(_human_plan(seed), scr, caps, (960, 540)).records
     a, b, c = recs(REPRO_SEEDS[0]), recs(REPRO_SEEDS[0]), recs(REPRO_SEEDS[1])
     value = {"records": len(a), "same_seed_equal": a == b, "other_seed_differs": a != c}
     if a != b:

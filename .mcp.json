@@ -2,11 +2,11 @@
   "mcpServers": {
     "stick": {
       "command": "uv",
-      "args": ["run", "--project", "host", "stick-mcp"]
+      "args": ["run", "--no-sync", "--project", "host", "stick-mcp"]
     },
     "stick-sdk": {
       "command": "uv",
-      "args": ["run", "--project", "sdk", "stick-sdk-mcp"]
+      "args": ["run", "--no-sync", "--project", "sdk", "stick-sdk-mcp"]
     }
   }
 }

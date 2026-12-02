@@ -157,6 +157,27 @@ def parse_key(combo: str, keyset: str = "87") -> tuple[int, int]:
     raise ValueError(f"{combo!r} 里的键名 {m!r} 认不出{hint}")
 
 
+def parse_mods(mods) -> int:
+    """click / drag / scroll 的 mods → 修饰位；坏了抛 ValueError。
+
+    mods 是修饰名数组（hidtl.MODS：ctrl shift alt gui rctrl rshift ralt rgui，不分大小写；也认 MOD_ALIASES，
+    如 win / cmd = gui），与硬件层 HID 动作的 mods 同名同义；重复的去掉；None 或空数组 = 0。
+    Plan 的步骤方法与 from_json 会把合法的 mods 整理成正名（别名换正名、去重、按修饰位顺序），所以 to_json 写出的是正名。
+    """
+    if mods is None:
+        return 0
+    if not isinstance(mods, (list, tuple)):
+        raise ValueError(f"mods 必须是修饰名数组，如 [\"ctrl\"]，不是 {mods!r}")
+    bits = 0
+    for m in mods:
+        n = m.strip().lower() if isinstance(m, str) else None
+        n = MOD_ALIASES.get(n, n)
+        if n not in hidtl.MODS:
+            raise ValueError(f"mods 里的修饰名 {m!r} 认不出（可用 {' '.join(hidtl.MODS)}；Windows 键写 gui 或 win）")
+        bits |= hidtl.MODS[n]
+    return bits
+
+
 def parse_keys(keys: Union[str, list[str]], keyset: str = "87") -> list[tuple[int, int]]:
     """Key 步骤的 keys → 依次按的 [(修饰位, 用途码)…]；坏了抛 ValueError。keyset 同 parse_key。"""
     if isinstance(keys, str):
@@ -180,8 +201,9 @@ class MoveTo:
 class Click:
     at: Optional[Point] = None
     button: str = "left"          # left right middle back forward（hidtl.BUTTONS）
-    count: int = 1                # 1 或 2
+    count: int = 1                # 1–3（3 = 三击，选中整行）
     style: Optional[Style] = None
+    mods: Optional[list[str]] = None   # 修饰名数组（规则见 parse_mods）：先按下修饰键，再点击，最后松开
 
 
 @dataclass
@@ -190,6 +212,7 @@ class Drag:
     button: str = "left"
     speed: float = 750            # 像素/秒（Robot 用；Human 按距离定时）
     style: Optional[Style] = None
+    mods: Optional[list[str]] = None   # 按下鼠标键前按下修饰键，松开鼠标键后再松开
 
 
 @dataclass
@@ -210,6 +233,13 @@ class Scroll:
     dx: int = 0
     at: Optional[Point] = None
     style: Optional[Style] = None
+    mods: Optional[list[str]] = None   # 滚动期间按住的修饰键（如 ctrl 缩放）
+
+
+@dataclass
+class Media:
+    name: str                     # hidtl.MEDIA 的名字（不分大小写，编排器存小写）：volume_up volume_down mute play_pause …
+    style: Optional[Style] = None
 
 
 @dataclass
@@ -223,9 +253,10 @@ class Timeline:
     records: Optional[list] = None # stick.hidtl.Rec 列表
 
 
-Step = Union[MoveTo, Click, Drag, Type, Key, Scroll, Wait, Timeline]
+Step = Union[MoveTo, Click, Drag, Type, Key, Scroll, Media, Wait, Timeline]
 STEP_NAMES = {"move_to": MoveTo, "click": Click, "drag": Drag, "type": Type, "key": Key,
-              "scroll": Scroll, "wait": Wait, "timeline": Timeline}
+              "scroll": Scroll, "media": Media, "wait": Wait, "timeline": Timeline}
+CLICK_COUNTS = (1, 2, 3)
 _DO_OF = {cls: name for name, cls in STEP_NAMES.items()}
 WAIT_MAX = 600000
 CHECKPOINT_MAX = 600000
@@ -346,8 +377,15 @@ def _step_err(s, keyset: str = "87") -> Optional[tuple[str, str]]:
             return "bad_plan", err
     if isinstance(s, (Click, Drag)) and s.button not in hidtl.BUTTONS:
         return "bad_plan", f"button 必须是 {' / '.join(hidtl.BUTTONS)} 之一，不是 {s.button!r}"
-    if isinstance(s, Click) and not (_is_int(s.count) and s.count in (1, 2)):
-        return "bad_plan", f"count 必须是 1 或 2，不是 {s.count!r}"
+    if isinstance(s, Click) and not (_is_int(s.count) and s.count in CLICK_COUNTS):
+        return "bad_plan", f"count 必须是 1、2 或 3，不是 {s.count!r}"
+    if isinstance(s, (Click, Drag, Scroll)):
+        try:
+            parse_mods(s.mods)
+        except ValueError as e:
+            return "bad_plan", str(e)
+    if isinstance(s, Media) and not (isinstance(s.name, str) and s.name.lower() in hidtl.MEDIA):
+        return "bad_plan", f"media 的 name {s.name!r} 认不出（可用 {' '.join(hidtl.MEDIA)}）"
     if isinstance(s, Drag):
         if not (isinstance(s.path, (list, tuple)) and len(s.path) >= 2):
             return "bad_plan", "path 至少要两个点"
@@ -397,7 +435,7 @@ def _step_to_json(s) -> dict:
     d = {"do": _DO_OF[type(s)]}
     for f in fields(s):
         v = getattr(s, f.name)
-        if v is None or (f.default is not MISSING and v == f.default):
+        if v is None or (f.default is not MISSING and v == f.default) or (f.name == "mods" and v == []):
             continue
         if f.name == "style":
             v = v.to_json()
@@ -466,8 +504,26 @@ def _step_from_json(i: int, d) -> Step:
             v = [_rec_from_json(i, k, r) for k, r in enumerate(v)]
         elif n == "keys" and isinstance(v, list):
             v = list(v)
+        elif n == "mods":
+            v = _mods_arg(v)
+        elif n == "name" and cls is Media and isinstance(v, str):
+            v = v.lower()                    # 多媒体名不分大小写，存小写正名
         kw[n] = v
     return cls(**kw)
+
+
+def _mods_arg(mods):
+    """mods 参数整理成正名数组：别名换正名、去重、按修饰位顺序（ctrl shift alt gui rctrl rshift ralt rgui）排；
+    None 或空数组 → None；字符串（Python 写法）当一项。有认不出的名字就原样留给 validate 报错。"""
+    if isinstance(mods, str):
+        mods = [mods]
+    if mods is None or (isinstance(mods, (list, tuple)) and not mods):
+        return None
+    try:
+        bits = parse_mods(mods)
+    except ValueError:
+        return list(mods) if isinstance(mods, (list, tuple)) else mods
+    return [n for n, b in hidtl.MODS.items() if bits & b]
 
 
 @dataclass
@@ -478,7 +534,7 @@ class Plan:
     frame: Optional[object] = None        # screen.Frame 或计划 JSON 的 frame dict
     steps: list = field(default_factory=list)
     dry_run: bool = False
-    checkpoint_ms: int = 200              # 前置条件巡检间隔（执行期间每隔这么久查一次 guard）；0 = 只在开始前查
+    checkpoint_ms: int = 200              # 巡检间隔（执行期间每隔这么久查一次前提 guard）；0 = 只在开始前查
     verify: bool = False                  # 执行期间用 Raw Input 核对设备实际发出的输入，结果多一个 verify 段（docs/sdk.md 第 8 节）
     keyset: str = "87"                    # Key 步骤认哪些键：87 = 标准 87 键；full 放开 F13–F24、NUMLOCK（自检与演练用）
 
@@ -489,11 +545,14 @@ class Plan:
     def move_to(self, at: Point, style: Optional[Style] = None) -> "Plan":
         return self._add(MoveTo(at, style))
 
-    def click(self, at: Optional[Point] = None, button: str = "left", count: int = 1, style: Optional[Style] = None) -> "Plan":
-        return self._add(Click(at, button, count, style))
+    def click(self, at: Optional[Point] = None, button: str = "left", count: int = 1, style: Optional[Style] = None,
+              mods: Optional[list[str]] = None) -> "Plan":
+        return self._add(Click(at, button, count, style, _mods_arg(mods)))
 
-    def drag(self, path: list[Point], button: str = "left", speed: float = 750, style: Optional[Style] = None) -> "Plan":
-        return self._add(Drag(list(path) if isinstance(path, (list, tuple)) else path, button, speed, style))
+    def drag(self, path: list[Point], button: str = "left", speed: float = 750, style: Optional[Style] = None,
+             mods: Optional[list[str]] = None) -> "Plan":
+        return self._add(Drag(list(path) if isinstance(path, (list, tuple)) else path, button, speed, style,
+                              _mods_arg(mods)))
 
     def type(self, text: str, style: Optional[Style] = None) -> "Plan":
         return self._add(Type(text, style))
@@ -501,8 +560,12 @@ class Plan:
     def key(self, keys: Union[str, list[str]], style: Optional[Style] = None) -> "Plan":
         return self._add(Key(keys, style))
 
-    def scroll(self, dy: int = 0, dx: int = 0, at: Optional[Point] = None, style: Optional[Style] = None) -> "Plan":
-        return self._add(Scroll(dy, dx, at, style))
+    def scroll(self, dy: int = 0, dx: int = 0, at: Optional[Point] = None, style: Optional[Style] = None,
+               mods: Optional[list[str]] = None) -> "Plan":
+        return self._add(Scroll(dy, dx, at, style, _mods_arg(mods)))
+
+    def media(self, name: str, style: Optional[Style] = None) -> "Plan":
+        return self._add(Media(name.lower() if isinstance(name, str) else name, style))
 
     def wait(self, ms: int) -> "Plan":
         return self._add(Wait(ms))
@@ -514,7 +577,8 @@ class Plan:
         """静态检查，坏了抛 StickError("bad_plan" / "bad_text")。
 
         步骤错误的消息是「第 N 步：原因」（N 从 1 起），data={"step": 下标（0 起）}；计划级字段的消息以字段名开头。
-        查：风格参数、guard / frame 结构、键名（按 keyset）与修饰名、按钮名、count、path ≥ 2 点、wait 范围、坐标是数、
+        查：风格参数、guard / frame 结构、键名（按 keyset）与修饰名（含 mods）、按钮名、count、多媒体名、path ≥ 2 点、
+        wait 范围、坐标是数、
         text 只含 hidtl.ASCII 里的字符、timeline 二选一与记录合法。不检查坐标在不在屏幕上（编译做）。
         """
         err = _style_err(self.style)

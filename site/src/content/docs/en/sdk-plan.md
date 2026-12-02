@@ -56,11 +56,12 @@ Each step is an object whose `do` says what it does. Every step except `wait` an
 | `do` | Fields | Description |
 |---|---|---|
 | `move_to` | `at` | Move to the point without pressing anything |
-| `click` | `at`, `button`, `count` | Click. Without `at`, clicks at the current position; `count` is `1` or `2` |
-| `drag` | `path`, `button`, `speed` | Move to the start point, press, follow the path, release. `path` needs at least 2 points |
+| `click` | `at`, `button`, `count`, `mods` | Click. Without `at`, clicks at the current position; `count` is `1`–`3` (`3` is a triple click, which selects a line); `mods` are modifiers held down |
+| `drag` | `path`, `button`, `speed`, `mods` | Move to the start point, press, follow the path, release. `path` needs at least 2 points |
 | `type` | `text` | Type text. Limited to printable ASCII on the US layout, newline `\n`, and tab `\t` |
 | `key` | `keys` | Press a key combination: one combination, or an array pressed in order |
-| `scroll` | `dy`, `dx`, `at` | Scroll the wheel, in notches; up and right are positive. `dy` and `dx` can't both be 0 |
+| `scroll` | `dy`, `dx`, `at`, `mods` | Scroll the wheel, in notches; up and right are positive. `dy` and `dx` can't both be 0 |
+| `media` | `name` | A media key: `volume_up`, `volume_down`, `mute`, `play_pause`, `next`, `prev`, `stop`, `brightness_up`, `brightness_down` |
 | `wait` | `ms` | Wait 0–600000 milliseconds |
 | `timeline` | `file` or `records` | Insert a hardware-layer timeline as-is; not restricted by `keyset` |
 
@@ -69,7 +70,8 @@ Field values:
 | Field | Values | Default |
 |---|---|---|
 | `button` | `left`, `right`, `middle`, `back`, `forward` | `left` |
-| `count` | `1`, `2` | `1` |
+| `count` | `1`, `2`, `3` | `1` |
+| `mods` | An array of modifiers such as `["ctrl"]` or `["ctrl", "shift"]`: `ctrl`, `shift`, `alt`, `gui`, with `r` for the right-hand ones (`rctrl`). The modifiers go down first, then the mouse action, then they are released: ctrl+click to add to a selection, shift+click to extend it, ctrl+wheel to zoom | none |
 | `speed` | Pixels per second, greater than 0. Applies only to the robot style; the human style sets duration by distance | `750` |
 | `keys` | Written like `"ctrl+shift+s"`: the last part is the key name, preceded by the modifiers `ctrl`, `shift`, `alt`, `gui` | |
 

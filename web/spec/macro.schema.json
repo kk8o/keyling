@@ -51,7 +51,7 @@
    ]
   },
   "rev": {
-   "description": "版本号，每次保存加 1",
+   "description": "修订号，每次保存加 1",
    "x-en": {
     "description": "Revision, incremented on every save"
    },

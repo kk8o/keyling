@@ -57,7 +57,7 @@ stick keygen
    stick usb-flash --port COM3 --build
    ```
 
-   这一步会构建恢复固件，烧引导程序、分区表和恢复固件，然后经 USB 串口配对（把新的控制密钥写进设备、存进 `secrets/devices.json`）。第一次构建会按 `dependencies.lock` 下载组件，要联网，需要几分钟。
+   这一步会构建恢复固件，烧引导程序、分区表和恢复固件，然后经 USB 串口配对（把新的配对密钥写进设备、存进 `secrets/devices.json`）。第一次构建会按 `dependencies.lock` 下载组件，要联网，需要几分钟。
 3. 烧完如果屏幕没亮、或者报 `pair_failed`，拔下再插上一次（这次不按 BOOT），再跑 `stick pair --port COM3`。
 
 ## 5. 配网
@@ -101,7 +101,7 @@ stick hid-arm 60         # 解锁 60 秒
 
 动作 JSON 从标准输入给（`-`），是因为 Windows PowerShell 5.1 把参数里的双引号传给外部程序时会吃掉；也可以写进文件再 `stick hid-send @动作.json`。
 
-`hid-send` 的按键会打进**当前在前台的窗口**，先开个记事本放在前台。输出期间屏幕整圈琥珀色描边，任何时候按一下 BOOT 都会急停。
+`hid-send` 的按键会打进**当前在前台的窗口**，先开个记事本放在前台。输出期间屏幕整圈琥珀色描边；解锁或输出期间按一下 BOOT 就会急停（约 20 毫秒生效）。
 
 ## 9. 接 Agent
 

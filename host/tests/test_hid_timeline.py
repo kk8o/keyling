@@ -252,3 +252,19 @@ def test_mcp_play(fake, key, tmp_path):
     fake.dev.armed_until = 1e12
     res, d = _mcp("stick_hid_play", {"file": str(f), **dev})
     assert not res.is_error and d["records"] == 8 and d["done"]
+
+
+def test_mcp_play_inline(fake, key):
+    """stick_hid_play 不经文件：records 或 actions；三种给法只能选一种；默认只认 87 键。"""
+    dev = {"url": fake.url, "key": key.hex()}
+    fake.dev.armed_until = 1e12
+    res, d = _mcp("stick_hid_play", {"records": [r.to_dict() for r in _moves(6)], **dev})
+    assert not res.is_error and d["records"] == 6 and d["done"]
+    res, d = _mcp("stick_hid_play", {"actions": [{"tap": "A"}, {"tap": "B"}], **dev})
+    assert not res.is_error and d["records"] == 4
+    res, d = _mcp("stick_hid_play", {"actions": [{"tap": "F13"}], **dev})
+    assert res.is_error and d["error"] == "bad_action"
+    res, d = _mcp("stick_hid_play", {"actions": [{"tap": "F13"}], "extended": True, **dev})
+    assert not res.is_error
+    res, d = _mcp("stick_hid_play", dev)
+    assert res.is_error and d["error"] == "bad_args"

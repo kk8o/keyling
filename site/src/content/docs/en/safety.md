@@ -31,7 +31,7 @@ Apps on the device are a separate source. An app must declare the `hid` permissi
 ![Stop panel: Stopped, at round 12, 3/7](/assets/img/screens/stopped.png "The stop panel after a macro stopped partway")
 ![Toast: Emergency stop](/assets/img/screens/toast.png "On other screens, a toast reports it")
 
-**Pressing BOOT during output, or while armed, is an emergency stop.**
+**Pressing BOOT while armed, during output, or while the computer still has keys held down is an emergency stop.**
 
 - It takes effect the moment the button goes down. It doesn't wait for release or for gesture detection.
 - It clears the queue, releases all keys and mouse buttons, and disarms.
@@ -44,7 +44,7 @@ After an emergency stop:
 | Network source | The host arms again |
 | App on the device | Press BOOT once more (click, double-click or long press) to restore the app's output access |
 
-The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/disarm`. The device handles the request without waiting for the queue, so a network emergency stop always takes effect immediately; measured at about 20 ms in the middle of a long sequence.
+The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/disarm`. For the normal wrap-up when the host is done, use `stick hid-lock` (`POST /v1/hid/lock`): it also releases and disarms, but it is not an emergency stop and does not pause apps on the device. The device handles the request without waiting for the queue, so a network emergency stop always takes effect immediately; measured at about 20 ms in the middle of a long sequence.
 
 ## Visible output
 
@@ -64,7 +64,7 @@ If the device restarts, crashes, or is unplugged while holding keys down, the co
 
 ## Limits and rate limits
 
-- Host tools, MCP, and the SDK only accept the standard 87-key set (TKL) by default. F13–F24 and NumLock are reserved for self-tests and drills and must be enabled explicitly.
+- Host tools, MCP, and the SDK only accept the standard 87-key set (TKL) by default, both for actions and for timelines. F13–F24 and NumLock are reserved for self-tests and drills and must be enabled explicitly.
 - Timeline frames are at least 4 ms apart.
 - The queue holds up to 4096 items. A batch that doesn't fit is rejected as a whole.
 

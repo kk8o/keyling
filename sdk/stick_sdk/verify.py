@@ -7,6 +7,9 @@ Windows 会丢的连续重复，(0,0) 按固件改成 (0,1)；相对位移求和
 compare(期望, 事件)：键先去掉自动连发（已按下的键又按下）再逐项比，同一帧内的几个事件不论先后；
 鼠标键按 usButtonFlags 解；绝对点误差按设备单位（Raw Input 0–65535 = 设备坐标 × 2），≤ 2 算对；
 相对位移总和要相等；时序只报不判。
+鼠标步骤的修饰键（mods）就是普通的修饰键按下 / 松开，照样进键序列。多媒体键（CONSUMER）Raw Input 收不到
+（只注册了键盘与鼠标），不比对：期望里只数个数，收到的多媒体虚拟键（Windows 把 Consumer 转成的音量、播放等）去掉，
+都在 note 里写一句，不因此判不一致。
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 from stick import hidtl
-from stick.hidtl import (FRAME_MIN_MS, MOD_MAX, MOD_MIN, OP_ABS_X, OP_BTN_DOWN, OP_BTN_UP, OP_KEY_DOWN,
+from stick.hidtl import (FRAME_MIN_MS, MOD_MAX, MOD_MIN, OP_ABS_X, OP_BTN_DOWN, OP_BTN_UP, OP_CONSUMER, OP_KEY_DOWN,
                          OP_KEY_UP, OP_MOVE, OP_MOVETO, OP_RELEASE_ALL, OP_WHEEL, Rec)
 
 log = logging.getLogger(__name__)
@@ -49,6 +52,9 @@ USAGE_VK: dict[int, int] = {hidtl.KEYS[n]: vk for n, vk in NAME_VK.items()}
 VK_NAME: dict[int, str] = {vk: n for n, vk in NAME_VK.items()}
 VK_NAME.update({0x10: "SHIFT", 0x11: "CTRL", 0x12: "ALT"})
 IGNORED_VK = frozenset({0x00, 0xFF})   # Raw Input 的假 Shift（E0 2A 等）与认不出的键
+# Windows 把 Consumer（多媒体）用途转成的虚拟键：静音、音量减、音量加、下一曲、上一曲、停止、播放暂停。
+# 期望里没有（多媒体不比对），收到了就去掉
+MEDIA_VK = frozenset(range(0xAD, 0xB4))
 
 # 鼠标键位（BTN_DOWN 的 a）→ 名字；usButtonFlags 的按下 / 松开位
 BUTTON_BITS = [(0x01, "left"), (0x02, "right"), (0x04, "middle"), (0x08, "back"), (0x10, "forward")]
@@ -73,6 +79,7 @@ class Expected:
     abs_points: list[tuple[int, int]] = field(default_factory=list)   # 设备坐标 0–32767
     rel: tuple[int, int] = (0, 0)
     frames: list[Frame] = field(default_factory=list)                 # 电脑能看到的帧（时序统计用）
+    media: int = 0                                                    # 多媒体键按下次数（Consumer，不比对）
 
     def empty(self) -> bool:
         return not (self.keys or self.buttons or self.abs_points or self.rel != (0, 0) or self.frames)
@@ -174,6 +181,9 @@ def expected(records) -> Expected:
                     e.frames.append(Frame(seg, ms, "mouse"))
                     frame_no += 1
                 last_abs = p
+            elif r.op == OP_CONSUMER:
+                if r.a or r.b:
+                    e.media += 1                               # Raw Input 收不到，只数个数
             elif r.op == OP_RELEASE_ALL:                       # 三帧：键盘、鼠标、Consumer，各隔帧间隔下限
                 held.clear()
                 keyboard(seg, ms - 2 * FRAME_MIN_MS)
@@ -272,6 +282,7 @@ def _seen_frames(events: list[dict]) -> list[float]:
 def compare(exp: Expected, events: list[dict]) -> dict:
     """期望与 Raw Input 事件 → docs/sdk.md 第 8 节的 verify dict。"""
     ignored = 0
+    media_seen = 0
     keys_raw: list[tuple[int, bool]] = []
     timing_evs: list[dict] = []
     down_ids: set = set()
@@ -284,6 +295,9 @@ def compare(exp: Expected, events: list[dict]) -> dict:
             vk = int(ev.get("vkey") or 0)
             if vk in IGNORED_VK:
                 ignored += 1
+                continue
+            if vk in MEDIA_VK:
+                media_seen += 1
                 continue
             up = bool(ev.get("up"))
             keys_raw.append((vk, up))
@@ -329,6 +343,10 @@ def compare(exp: Expected, events: list[dict]) -> dict:
         notes.append(f"帧数对不上（计划 {len(exp.frames)}，收到 {len(seen_t)}），时序按顺序对齐到较短的")
     if ignored:
         notes.append(f"忽略了 {ignored} 个 vkey 0x00/0xFF 的键事件（假 Shift 等）")
+    if exp.media:
+        notes.append(f"多媒体键 {exp.media} 次不核对（Raw Input 只收键盘与鼠标）")
+    if media_seen:
+        notes.append(f"去掉了 {media_seen} 个多媒体虚拟键事件")
     return {"ok": keys["ok"] and buttons["ok"] and pointer["ok"], "keys": keys, "buttons": buttons,
             "pointer": pointer, "timing": timing, "note": "；".join(notes) or None}
 

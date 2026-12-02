@@ -70,9 +70,9 @@ def test_windows(capsys, backend):
     code, out, _ = call(capsys, "windows", "--class", "MSPaintApp", "--json")
     d = json.loads(out)
     assert [w["hwnd"] for w in d["windows"]] == [20] and d["windows"][0]["display"] == "secondary"
-    _, out, _ = call(capsys, "windows", "--title", "记事本", "--json")   # 默认 contains
+    _, out, _ = call(capsys, "windows", "--title", "记事本", "--match", "contains", "--json")
     assert [w["hwnd"] for w in json.loads(out)["windows"]] == [10]
-    _, out, _ = call(capsys, "windows", "--title", "记事本", "--match", "exact", "--json")
+    _, out, _ = call(capsys, "windows", "--title", "记事本", "--json")   # 默认 exact（同计划与 MCP）
     assert json.loads(out)["windows"] == []
     _, out, _ = call(capsys, "windows", "--limit", "1", "--json")
     d = json.loads(out)

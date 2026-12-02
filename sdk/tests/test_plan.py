@@ -9,7 +9,7 @@ import pytest
 
 from stick import hidtl
 from stick.client import StickError
-from stick_sdk.plan import (STEP_NAMES, Click, Drag, Human, Key, MoveTo, Plan, Robot, Scroll, Timeline, Type,
+from stick_sdk.plan import (STEP_NAMES, Click, Drag, Human, Key, Media, MoveTo, Plan, Robot, Scroll, Timeline, Type,
                             Wait, parse_key, parse_keys, style_from_json)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,9 +24,11 @@ DOC_EXAMPLE = {
         {"do": "move_to", "at": [95, 225]},
         {"do": "drag", "path": [[95, 225], [185, 225], [160, 150]], "speed": 750},
         {"do": "click", "at": [200, 120], "button": "left", "count": 2},
+        {"do": "click", "at": [240, 120], "mods": ["ctrl"]},
         {"do": "type", "text": "hello", "style": {"kind": "human", "wpm": 60, "seed": 1}},
         {"do": "key", "keys": "ctrl+s"},
         {"do": "scroll", "dy": -3, "at": [300, 200]},
+        {"do": "media", "name": "volume_up"},
         {"do": "wait", "ms": 200},
         {"do": "timeline", "file": "x.bin"},
     ],
@@ -50,9 +52,14 @@ def _full_plan() -> Plan:
             .key(["alt+f4", "enter", "a"])
             .scroll(dy=-3)
             .scroll(dx=2, at=(100, 100))
+            .scroll(dy=1, mods=["rctrl"], style=Human(seed=2))
+            .media("mute")
+            .media("next", style=Human(seed=4))
             .wait(0)
             .wait(600000)
             .timeline(file="x.bin")
+            .click((6, 6), count=3, mods=["ctrl", "shift"])
+            .drag([(0, 0), (5, 5)], mods=["alt"])
             .timeline(records=recs))
 
 
@@ -153,7 +160,7 @@ def test_builder_appends_and_chains():
 
 
 def test_step_names_cover_all():
-    assert set(STEP_NAMES.values()) == {MoveTo, Click, Drag, Type, Key, Scroll, Wait, Timeline}
+    assert set(STEP_NAMES.values()) == {MoveTo, Click, Drag, Type, Key, Scroll, Media, Wait, Timeline}
 
 
 # ---- JSON ----
@@ -187,7 +194,7 @@ def test_roundtrip_full():
     assert q.steps[0].at == (10, 20) and q.steps[4].path == [(0, 0), (10, 10), (20, 0)]
 
 
-@pytest.mark.parametrize("i", range(15))
+@pytest.mark.parametrize("i", range(20))
 def test_roundtrip_each_step(i):
     s = _full_plan().steps[i]
     p = Plan(steps=[s])
@@ -222,8 +229,9 @@ def test_doc_example():
     p = Plan.from_json(copy.deepcopy(DOC_EXAMPLE))
     assert p.guard == DOC_EXAMPLE["guard"] and p.frame == DOC_EXAMPLE["frame"]
     assert isinstance(p.guard, dict) and isinstance(p.frame, dict)
-    assert [type(s) for s in p.steps] == [MoveTo, Drag, Click, Type, Key, Scroll, Wait, Timeline]
-    assert p.steps[3].style == Human(wpm=60, seed=1)
+    assert [type(s) for s in p.steps] == [MoveTo, Drag, Click, Click, Type, Key, Scroll, Media, Wait, Timeline]
+    assert p.steps[3].mods == ["ctrl"] and p.steps[7] == Media("volume_up")
+    assert p.steps[4].style == Human(wpm=60, seed=1)
     assert p.steps[2] == Click((200, 120), "left", 2)
     j = p.to_json()
     assert "speed" not in j["steps"][1] and "button" not in j["steps"][2]       # 默认值省略
@@ -302,7 +310,7 @@ BAD_STEPS = [
     ({"do": "move_to", "at": "1,2"}, "at"),
     ({"do": "move_to", "at": [1, 2], "style": {"kind": "human", "typos": 1}}, "style"),
     ({"do": "click", "button": "middle-ish"}, "button"),
-    ({"do": "click", "count": 3}, "count"),
+    ({"do": "click", "count": 4}, "count"),
     ({"do": "click", "count": True}, "count"),
     ({"do": "click", "at": [None, 1]}, "at"),
     ({"do": "drag", "path": [[0, 0]]}, "path"),

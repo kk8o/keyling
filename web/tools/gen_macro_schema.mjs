@@ -81,7 +81,7 @@ const S = {
       { type: 'string', minLength: 1, 'x-max-bytes': LIM.name, pattern: NAME_RE }),
     mode: d('once 单次 / loop 循环，省略为 once', 'once or loop; once when omitted', { enum: ['once', 'loop'] }),
     author: d('谁写的：blocks 积木编辑器 / agent / hand 手写', 'Written by: blocks (block editor), agent or hand', { enum: ['blocks', 'agent', 'hand'] }),
-    rev: d('版本号，每次保存加 1', 'Revision, incremented on every save', { type: 'integer', minimum: 0 }),
+    rev: d('修订号，每次保存加 1', 'Revision, incremented on every save', { type: 'integer', minimum: 0 }),
     note: d(`备注，最多 ${LIM.note} 字节`, `Note, at most ${LIM.note} bytes`, { type: 'string', 'x-max-bytes': LIM.note }),
     steps: ref('Steps'),
   },

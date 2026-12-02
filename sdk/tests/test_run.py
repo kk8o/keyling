@@ -51,10 +51,10 @@ def test_run_arms_plays_and_closes(fake, client, scr):
         assert recs == compile_plan(plan, scr, s.caps).records
         assert recs[-1].op == OP_RELEASE_ALL
         assert dev.held_keys == [] and dev.held_buttons == 0
-    # 退出：RELEASE_ALL 一批 + disarm
+    # 退出：只一次 disarm（计划本身以 RELEASE_ALL 结尾，收尾不再另发一批）
     assert sent(dev)[-1].op == OP_RELEASE_ALL
-    assert len({x["seq"] for x in dev.hid_timeline}) == 2
-    assert not dev.armed and dev.hid_stopped["why"] == "host"
+    assert len({x["seq"] for x in dev.hid_timeline}) == 1
+    assert not dev.armed and dev.hid_stopped is None          # 正常收尾是 lock：不急停、不记 stopped
 
 
 def test_arm_only_when_needed(fake, client, scr, monkeypatch):
@@ -138,7 +138,7 @@ def test_run_plan_json_roundtrip(fake, client, scr):
 
 
 def test_run_plan_errors(fake, client, scr):
-    r = run_plan({"plan": 1, "steps": [{"do": "type", "text": "a"}, {"do": "click", "count": 3}]},
+    r = run_plan({"plan": 1, "steps": [{"do": "type", "text": "a"}, {"do": "click", "count": 4}]},
                  screen=scr, client=client)
     assert r == {**r, "ok": False, "error": "bad_plan", "step": 2}
     r = run_plan({"plan": 1, "steps": [{"do": "move_to", "at": [10, 10]}, {"do": "click", "at": [5000, 10]}]},
@@ -169,3 +169,29 @@ def test_close_swallows_errors(key, scr):
     s = Session(Client("http://127.0.0.1:9", key, timeout=0.5), scr, Caps(PRIMARY, False))
     s.close()                                                  # 连不上也不抛
     Session(None, scr, Caps(PRIMARY, False)).close()           # 没连过设备：什么都不做
+
+
+def test_plan_check_raises_on_failure(fake, client, scr):
+    """dev.plan() 默认 check=True：执行失败抛 PlanFailed（带完整结果）；check=False 只放进 .result。"""
+    with connect(screen=scr, client=client) as s:
+        with pytest.raises(R.PlanFailed) as e:
+            with s.plan(guard={"foreground": {"class": "Notepad"}}) as p:
+                p.type("a")
+        assert e.value.code == "guard_failed" and e.value.result["ok"] is False
+        assert p.result is e.value.result
+        with s.plan(guard={"foreground": {"class": "Notepad"}}, check=False) as q:
+            q.type("a")
+        assert q.result["ok"] is False and q.result["error"] == "guard_failed"
+        with s.plan() as ok:
+            ok.type("a")
+        assert ok.result["ok"]
+    assert fake.dev.held_keys == []
+
+
+def test_device_local_detection(monkeypatch, scr):
+    """替身屏幕不判断（None）；local=False 时不读本机光标（不做副屏闭环、verify 跳过）。"""
+    assert R.device_local(scr) is None
+    s = connect(screen=scr, local=False)
+    assert s.device_local is False and not s.caps.cursor
+    monkeypatch.setattr(R, "device_local", lambda screen=None: False)
+    assert connect(screen=scr).device_local is False

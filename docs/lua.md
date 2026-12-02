@@ -491,7 +491,7 @@ dot:anim("x", 300, 800, "in_out")
 
 ### 5.11 monitor
 
-设监视页右边的状态（docs/interfaces.md 第 8 节「监视页」）。不需要权限，只改屏幕；应用停止时自动清掉自己设的。
+设监视页显示的状态（docs/interfaces.md 第 8 节「监视页」）。不需要权限，只改屏幕；应用停止时自动清掉自己设的。
 设了状态监视页就显示（盖住应用区），左边由系统画电脑正在收到的键盘 / 鼠标输入；`monitor.clear()` 后回到应用自己的界面。
 
 | 函数 | 说明 |
@@ -592,7 +592,7 @@ end)
 stick push apps/macro                 # 装上并启动
 stick macro put 填单.json              # 校验后传到设备（--sd 传卡上）
 stick macro select 填单                # 设为当前宏；之后单击 BOOT 跑一遍，运行中单击停止并复位，双击换下一个
-stick macro run                        # 主机让它跑（会真的按键）；stick macro run 别的宏 = 试跑一遍
+stick macro run                        # 主机让它跑（会真的按键）；stick macro run 别的宏 = 试运行一遍
 stick msg '{"cmd":"plan","name":"填单"}'  # 演练：只载入、检查，报步数、估计用时与前几步会调的 hid.*，不发 HID
 stick monitor / stick events -f        # 第几轮第几步、started / step / done / stopped / error 事件
 ```

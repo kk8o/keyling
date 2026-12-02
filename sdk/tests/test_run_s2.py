@@ -204,8 +204,7 @@ def test_queue_full_waits_for_space(fake, client, live):
 
 
 def test_lease_renewed_during_slow_run(fake, client, live, monkeypatch):
-    monkeypatch.setattr(R, "ARM_MARGIN_S", 2)
-    monkeypatch.setattr(R, "RENEW_BELOW_S", 2)
+    monkeypatch.setattr(R, "ARM_MARGIN_S", 2)                          # 续期规则同硬件层 stick.ops.Lease
     fake.dev.hid_speed = 12.0                                           # 300 ms 的计划实际跑 3.6 秒，比初始租约 3 秒长
     s = session(client, live, Caps(PRIMARY, False))
     r = s.run(Plan().wait(300).type("a"))
@@ -216,7 +215,7 @@ def test_lease_renewed_during_slow_run(fake, client, live, monkeypatch):
 
 def test_lease_expires_without_renewal(fake, client, live, monkeypatch):
     monkeypatch.setattr(R, "ARM_MARGIN_S", 1)
-    monkeypatch.setattr(R, "RENEW_BELOW_S", 0)                         # 不续
+    monkeypatch.setattr(R.ops, "LEASE_MIN_S", 0)                       # 不续
     fake.dev.hid_speed = 10.0
     s = session(client, live, Caps(PRIMARY, False))
     r = s.run(Plan().wait(300))

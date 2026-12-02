@@ -326,9 +326,6 @@ class Client:
     def identify(self) -> dict:
         return self.post_json("/v1/identify")
 
-    def wifi(self, ssid: str, password: str) -> dict:
-        return self.post_json("/v1/wifi", {"ssid": ssid, "pass": password})
-
     def net_drop(self, seconds: int = 20) -> dict:
         """故障注入（演练用）：设备约 300 ms 后断开 Wi-Fi，seconds 秒（1–60）后自动重连。"""
         return self.post_json("/v1/debug/net_drop", {"seconds": int(seconds)})
@@ -363,6 +360,10 @@ class Client:
 
     def hid_arm(self, seconds: int = 60) -> dict:
         return self.post_json("/v1/hid/arm", {"seconds": seconds})
+
+    def hid_lock(self) -> dict:
+        """POST /v1/hid/lock：正常收尾上锁（清网络来源、松开全部、上锁；不急停、不暂停应用来源）。"""
+        return self.post_json("/v1/hid/lock")
 
     def hid_disarm(self) -> dict:
         return self.post_json("/v1/hid/disarm")

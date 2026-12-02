@@ -285,7 +285,7 @@ def cmd_windows(a) -> int:
 
 def cmd_screen(a) -> int:
     s = _screen()
-    r = {"ok": True, **s.to_json()}
+    r = {"ok": True, **s.to_json(), "device_local": R.device_local(s if SCREEN else None)}
 
     def human(r):
         lines = [f"显示器 {len(r['displays'])} 台："]
@@ -297,6 +297,9 @@ def cmd_screen(a) -> int:
         lines.append("前台：没有" if f is None else
                      f"前台：{f['class']}  {f['process']}  “{f['title']}”  客户区 {f['client']}")
         lines.append(f"光标：{tuple(r['cursor'])}")
+        dl = r["device_local"]
+        lines.append("设备：" + ("插在本机" if dl else "不在本机（只能指主屏，verify 跳过）" if dl is False
+                               else "不知道是否在本机"))
         return "\n".join(lines)
     _emit(a, r, human)
     return 0
@@ -358,7 +361,7 @@ def _common(p: argparse.ArgumentParser, sub: bool) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="stick-sdk", description="esp-stick 意图层命令行（docs/sdk.md）")
+    p = argparse.ArgumentParser(prog="stick-sdk", description="键灵软件层 SDK 命令行（docs/sdk.md）")
     _common(p, False)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="命令")
 
@@ -385,7 +388,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--class", dest="cls", help="窗口类名（精确）")
     s.add_argument("--process", help="进程 exe 名（不分大小写）")
     s.add_argument("--title", help="窗口标题（不分大小写，按 --match）")
-    s.add_argument("--match", choices=("exact", "contains"), default="contains", help="标题匹配方式（默认 contains）")
+    s.add_argument("--match", choices=("exact", "contains"), default="exact",
+                   help="标题匹配方式（默认 exact，同计划与 MCP；找部分标题用 contains）")
     s.add_argument("--limit", type=int, default=30, help="最多列几个（默认 30）")
     add("screen", cmd_screen, "显示器、绝对指针覆盖范围、前台窗口、光标")
     s = add("gain", cmd_gain, "相对指向的增益存档：按显示器布局与鼠标设置记，当前这套标 *")

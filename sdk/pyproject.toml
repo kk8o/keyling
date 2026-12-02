@@ -26,6 +26,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["stick_sdk"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# 计划的 JSON Schema 随包带上：MCP 的 run_plan 用它作 plan 参数的结构
+"docs/plan-schema.json" = "stick_sdk/plan-schema.json"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
