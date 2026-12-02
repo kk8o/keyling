@@ -44,7 +44,7 @@
 - 缓存：文件名匹配「`-` + 8 位 `[A-Z0-9]` + `.扩展名`」（esbuild 的哈希，如 `main-35C3UZVT.js`）发 `public, max-age=31536000, immutable`，其它 `no-cache`。`ETag` = 清单里 sha256 的前 16 位；`.gz` 大小与清单的 `gz` 不符时（正在推送）不发 ETag。`If-None-Match` 命中回 304。清单读一次缓存在 PSRAM（每个文件 16 字节），`PUT` / `DELETE /v1/fs` 后重读。
 - `/fs/www/index.html.gz` 不在：固件内置兜底页（设备名、IP、固件版本与构建号、「网页工具未安装：`stick www push`」）。
 - 配网期间 `/` 仍是配网页（固件内置，恢复固件也有）。恢复固件没有静态托管与 `www` 字段。
-- `manifest.json`：`{"version":"1.0.0+<8 位>","api":1,"built":"..","files":{"index.html":{"sha256":"..","size":n,"gz":n}}}`，由 `node web/tools/build.mjs` 生成。`/v1/info` 加 `"www":{"version":"..","api":1}|null`。
+- `manifest.json`：`{"version":"0.1.0+<8 位>","api":1,"built":"..","files":{"index.html":{"sha256":"..","size":n,"gz":n}}}`，由 `node web/tools/build.mjs` 生成。`/v1/info` 加 `"www":{"version":"..","api":1}|null`。
 - 上传：`stick www push`（第 10 节）用 `PUT /v1/fs` 逐个写 `/www/...`，最后写 `manifest.json`，删掉清单里没有的旧文件。
 - **主机工具安装包**：`node web/tools/build.mjs` 顺带 `uv build --wheel` 打出 `stick`（命令行 + `stick-mcp`）的 wheel，原样（不压缩，清单里 `"plain": true`、`"gz": null`）放 `sdk/<wheel>`，不计入网页体积预算；清单顶层 `sdk` 字段写它的路径，`llms.txt` 与英文版 `llms.en.txt`（源文件 `web/src/llms.en.txt`，与中文版逐节对应、开头互相指）里的 `{{wheel}}` 换成它；两份都按普通文件 gzip、进清单、计入预算。网页切到英文时，首页接入提示语、「接口」「说明」页都指 `llms.en.txt`。Agent 用 `uvx --from http://<设备>/sdk/<wheel> stick …` 装；安装包是 `stick www build` 那一刻的主机工具，随 `stick www push` 更新，不随固件更新。装在仓库外时密钥存 `~/.esp-stick/secrets/devices.json`（`host/stick/paths.py`）；只给 `--url` 不给密钥时按记下的 IP 找，只配对过一台就用它。
 - **HEAD**：静态文件回同样的头、不带体；接口与 404 等 JSON 回复对 HEAD 一律不带体。原来 HEAD 也带 JSON 体，留在连接里，uv 先 HEAD 再 GET 时报 `invalid HTTP version parsed`（12-01 实测）。

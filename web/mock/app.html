@@ -44,7 +44,7 @@ const P = new URLSearchParams(location.search);
 const page = P.get('page') || 'home', state = P.get('state') || '';
 const ic = (n, cls = '') => `<svg class="icon ${cls}"><use href="#i-${n}"/></svg>`;
 const DEV = {id: 'stick-cb1fd4', ip: '192.168.4.31', ver: '0.1.0', build: 'f458215a', up: '3 小时 12 分',
-  ssid: 'MyWiFi', rssi: -48, known: 2, sd: state === 'nocard' ? null : {total: '3.74 GB', used: '210 MB'}, www: '1.0.0'};
+  ssid: 'MyWiFi', rssi: -48, known: 2, sd: state === 'nocard' ? null : {total: '3.74 GB', used: '210 MB'}, www: '0.1.0'};
 const FS = [
   {name: '自动填单', mode: 'loop', steps: 7, author: 'blocks', t: '12-01 14:20', cur: true},
   {name: '每日签到', mode: 'once', steps: 12, author: 'agent', t: '12-01 09:05'},
