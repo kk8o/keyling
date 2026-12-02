@@ -134,7 +134,7 @@ export default {
   start: {
     eyebrow: '三步上手',
     title: '从一块新开发板到第一个宏',
-    sub: '全程在浏览器里完成，不装开发环境。在线安装目前是测试版。',
+    sub: '全程在浏览器里完成，不装开发环境。',
     board: { title: '准备开发板', text: '微雪 ESP32-S3-LCD-1.47，USB-A 版。另需一台装有桌面版 Chrome 或 Edge 的电脑，以及 2.4 GHz Wi-Fi。' },
     install: { title: '在线安装', text: '按住 BOOT 键插上 USB，在安装页选「全新安装」。固件直接由浏览器写入，一两分钟完成。' },
     setup: { title: '配网与配对', text: '手机连上设备热点，填入 Wi-Fi。浏览器打开设备屏幕上的地址，单击 BOOT 允许配对。' },

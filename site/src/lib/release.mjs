@@ -18,5 +18,5 @@ export function loadRelease() {
   } catch { return null; }
 }
 
-/** 版本号后面跟发布通道原文，如「0.1.0 beta」。 */
-export const versionLabel = (r) => (r ? `${r.version}${r.channel ? ' ' + r.channel : ''}` : '');
+/** 版本号；不是正式版时后面跟发布通道原文，如「0.1.0 beta」（stable 不写）。 */
+export const versionLabel = (r) => (r ? `${r.version}${r.channel && r.channel !== 'stable' ? ' ' + r.channel : ''}` : '');

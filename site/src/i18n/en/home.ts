@@ -134,7 +134,7 @@ export default {
   start: {
     eyebrow: 'Get started in three steps',
     title: 'From a new board to your first macro',
-    sub: 'Everything happens in the browser, with no development environment. The web installer is currently in beta.',
+    sub: 'Everything happens in the browser, with no development environment.',
     board: { title: 'Get the board', text: 'A Waveshare ESP32-S3-LCD-1.47, USB-A version. You also need a computer with desktop Chrome or Edge, and 2.4 GHz Wi-Fi.' },
     install: { title: 'Install in the browser', text: 'Hold the BOOT button while plugging in USB, then choose Clean install on the install page. The browser writes the firmware directly in a minute or two.' },
     setup: { title: 'Set up Wi-Fi and pair', text: 'Join the device’s hotspot from your phone and enter your Wi-Fi details. Open the address shown on the device screen in a browser, then click BOOT to allow pairing.' },

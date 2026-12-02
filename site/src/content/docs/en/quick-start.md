@@ -18,7 +18,7 @@ The computer and the device must be on the same local network.
 
 ## 1. Install in the browser
 
-> **Note** The web installer is in beta: the install flow has not been fully verified on real hardware yet. If something goes wrong, see [Updates and recovery](/en/docs/update-recovery); you can always install again.
+> **Tip** If something goes wrong during installation, see [Updates and recovery](/en/docs/update-recovery); you can always install again.
 
 1. Open [/en/install](/en/install) in Chrome or Edge.
 2. **Hold down the BOOT button while plugging the board into a USB port on your computer** to enter download mode. The BOOT button is on the side at the USB plug end: on the right when the screen faces up and the plug points up.

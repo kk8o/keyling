@@ -36,7 +36,7 @@
 
 ## 开始
 
-**只想用**：在 <https://keyling.dev/install> 用浏览器给开发板装官方固件（测试版），不用装开发环境；使用说明见 <https://keyling.dev/docs/>。
+**只想用**：在 <https://keyling.dev/install> 用浏览器给开发板装官方固件，不用装开发环境；使用说明见 <https://keyling.dev/docs/>。
 
 **自己编译，从一块新开发板做起**：按 [`docs/getting-started.md`](docs/getting-started.md) 走：装工具、生成签名密钥、USB 首刷、配网、装内核、接 Agent。
 

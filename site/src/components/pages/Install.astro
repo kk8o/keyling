@@ -3,6 +3,7 @@
 import Base from '../../layouts/Base.astro';
 import '../../styles/install.css';
 import { href, t, fmt, type Locale } from '../../i18n';
+import { loadRelease } from '../../lib/release.mjs';
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;
@@ -13,6 +14,8 @@ const H = (p: string) => href(locale, p);
 const url = 'https://keyling.dev' + H('/install');
 const flasherJson = JSON.stringify(D.flasher);
 const pageJson = JSON.stringify(T.version);
+// 发布包已经真机验证（release.json verified）就不出测试版提示；没有发布包时照旧显示，脚本取到线上 release.json 再定
+const verified = loadRelease()?.verified === true;
 const arrow = '<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg>';
 const icoNote = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.6l8 14H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="14.4" r="1" fill="currentColor"/></svg>';
 const icoWarn = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6.6 2.5h6.8l4.1 4.1v6.8l-4.1 4.1H6.6l-4.1-4.1V6.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 6v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="13.8" r="1" fill="currentColor"/></svg>';
@@ -29,7 +32,7 @@ const icoWarn = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="tr
     <h1>{T.h1}</h1>
     <p class="lead">{T.lead}</p>
     <p class="ver" id="ver" hidden></p>
-    <div class="callout callout-note" id="beta" role="note">
+    <div class="callout callout-note" id="beta" role="note" hidden={verified}>
       <Fragment set:html={icoNote} />
       <div class="callout-body"><p><strong class="callout-label">{T.beta.label}</strong><Fragment set:html={T.beta.text} /></p></div>
     </div>
@@ -207,7 +210,8 @@ const icoWarn = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="tr
       if (j.verified === true) $('beta').hidden = true;
       const version = str(j.version, 32);
       if (!version) return;
-      const parts: [string, string][] = [['', version + (str(j.channel, 16) ? ' ' + j.channel : '')]];
+      const ch = str(j.channel, 16);
+      const parts: [string, string][] = [['', version + (ch && ch !== 'stable' ? ' ' + ch : '')]];
       if (str(j.released, 16)) parts.push(['', j.released]);
       if (j.kernel && str(j.kernel.build, 64)) parts.push([L.kernel + ' ', j.kernel.build.slice(0, 8)]);
       if (j.rescue && str(j.rescue.build, 64)) parts.push([L.rescue + ' ', j.rescue.build.slice(0, 8)]);
