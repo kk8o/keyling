@@ -48,7 +48,7 @@ The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/
 
 ## Visible output
 
-![Monitor screen: keys the computer is receiving on the left, status on the right](/assets/img/screens/monitor.png "Monitor screen")
+![Monitor screen: progress ring, current step and the last key sent, with an amber border](/assets/img/screens/monitor.png "Monitor screen")
 
 | Indicator | Meaning |
 |---|---|

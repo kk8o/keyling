@@ -17,8 +17,12 @@ const callsCode = codeBlock(T.agent.callsCode, 'json', T.agent.callsTitle, { loc
 
 const WEB_TABS = ['home', 'macros', 'edit', 'api', 'settings', 'guide'] as const;
 const SCREENS = [
-  ['home', 'home'], ['provision', 'provision'], ['pairAgent', 'pair-agent'], ['monitor', 'monitor'],
-  ['stopped', 'stopped'], ['ota', 'ota'], ['rescue', 'rescue'], ['boot', 'boot'],
+  ['home', 'home'], ['macro', 'real-macro-idle'], ['monitor', 'monitor'],
+  ['stopped', 'stopped'], ['provision', 'provision'], ['pairAgent', 'pair-agent'],
+] as const;
+// 三种界面风格：同两页（主页、输出中）各一张，B 用上面那套截屏（site/tools/device_shots.py）
+const STYLES = [
+  ['b', ['home', 'monitor']], ['a', ['style-a-home', 'style-a-monitor']], ['c', ['style-c-home', 'style-c-monitor']],
 ] as const;
 const SPEC_ROWS = ['board', 'chip', 'screen', 'usb', 'wireless', 'storage', 'io', 'firmware', 'stack', 'host'] as const;
 const FEATURES = [
@@ -190,6 +194,18 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
     <ul class="screens">
       {SCREENS.map(([k, file]) => (
         <li><figure><img src={screenSrc(`/assets/img/screens/${file}.png`, locale)} width="320" height="172" alt={T.screens.items[k].alt} loading="lazy" decoding="async"><figcaption><b>{T.screens.items[k].name}</b><span>{T.screens.items[k].text}</span></figcaption></figure></li>
+      ))}
+    </ul>
+    <div class="styles-head">
+      <h3 id="sty-h">{T.screens.styles.title}</h3>
+      <p>{T.screens.styles.sub}</p>
+    </div>
+    <ul class="styles" aria-labelledby="sty-h">
+      {STYLES.map(([k, files]) => (
+        <li><figure>
+          {files.map((f, i) => <img src={screenSrc(`/assets/img/screens/${f}.png`, locale)} width="320" height="172" alt={T.screens.styles.items[k].alts[i]} loading="lazy" decoding="async">)}
+          <figcaption><b>{T.screens.styles.items[k].name}{k === 'b' && <span class="def">{T.screens.styles.default}</span>}</b><span>{T.screens.styles.items[k].text}</span></figcaption>
+        </figure></li>
       ))}
     </ul>
     <p class="screens-note">{T.screens.note}</p>
@@ -423,6 +439,16 @@ const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
 .screens figcaption b { display: block; font-size: 0.9375rem; font-weight: 650; }
 .screens figcaption span { display: block; margin-top: 2px; color: var(--text-2); font-size: 0.875rem; }
 .screens-note { margin: 32px 0 0; color: var(--text-3); font-size: 0.8125rem; }
+.styles-head { margin: 64px 0 24px; max-width: 640px; }
+.styles-head h3 { margin: 0; font-size: 1.25rem; font-weight: 650; }
+.styles-head p { margin: 6px 0 0; color: var(--text-2); }
+.styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 32px 24px; margin: 0; padding: 0; list-style: none; }
+.styles figure { display: grid; gap: 12px; margin: 0; }
+.styles img { display: block; width: 100%; max-width: 320px; height: auto; border: 1px solid #232D3F; border-radius: 10px; background: #06080C; box-shadow: 0 12px 28px var(--shadow); }
+.styles figcaption { margin-top: 2px; max-width: 320px; }
+.styles figcaption b { display: flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 650; }
+.styles figcaption .def { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 0.75rem; font-weight: 550; }
+.styles figcaption > span { display: block; margin-top: 2px; color: var(--text-2); font-size: 0.875rem; }
 
 .webshots .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .webshots:not(.js) .tabs { display: none; }

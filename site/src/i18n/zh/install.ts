@@ -28,7 +28,7 @@ export default {
   need: {
     title: '安装条件',
     board: '开发板',
-    boardText: '微雪 ESP32-S3-LCD-1.47，USB-A 版。',
+    boardHtml: '微雪 <a href="https://docs.waveshare.net/ESP32-S3-LCD-1.47/" rel="noopener">ESP32-S3-LCD-1.47</a>，USB-A 版。',
     port: '数据接口',
     portText: '能传数据的 USB 口或延长线；只供电的不行。',
     browser: '浏览器',

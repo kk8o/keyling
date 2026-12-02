@@ -27,7 +27,7 @@ export default {
   need: {
     title: 'What you need',
     board: 'Board',
-    boardText: 'Waveshare ESP32-S3-LCD-1.47, USB-A version.',
+    boardHtml: 'Waveshare <a href="https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47" rel="noopener">ESP32-S3-LCD-1.47</a>, USB-A version.',
     port: 'Data connection',
     portText: 'A USB port or extension cable that carries data. Charge-only cables will not work.',
     browser: 'Browser',

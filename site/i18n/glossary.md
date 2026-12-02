@@ -207,6 +207,7 @@
 | 配对这个浏览器 / 取消这个浏览器的配对 | Pair this browser / Unpair this browser |
 | 要配对 / 先配对 / 只在内核 | Pairing required / Pair first / Kernel only |
 | 当前宏 / BOOT 未生效 / 宏播放器 / 开机自动启动 | Current macro / BOOT inactive / Macro player / Start on boot |
+| 屏幕 / 界面风格 / 柔光（默认）/ 极简 / 仪器 | Screen / Style / Soft glow (default) / Minimal / Instrument |
 | 接入 Agent / 常用 / 网页工具 | Connect an agent / Shortcuts / Web app |
 | 新建 / 编辑 / 设为当前 / 试运行 / 复制一份 / 导入 / 导出 / 删除 | New / Edit / Set as current / Test run / Duplicate / Import / Export / Delete |
 | 移到 TF 卡 / 移回设备 / 没插 TF 卡 | Move to microSD / Move to device / No microSD card |

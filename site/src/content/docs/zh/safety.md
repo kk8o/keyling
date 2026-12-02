@@ -48,7 +48,7 @@ order: 60
 
 ## 看得见的输出
 
-![监视页：左边是电脑正在收到的按键，右边是状态](/assets/img/screens/monitor.png "监视页")
+![监视页：进度环、当前步与刚发出的键，整屏琥珀色描边](/assets/img/screens/monitor.png "监视页")
 
 | 标识 | 含义 |
 |---|---|
