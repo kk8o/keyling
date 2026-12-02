@@ -2,6 +2,7 @@
 // 人在设备上单击 BOOT 允许、双击拒绝（按键在 stick_core 的系统过滤里接到 net_pair_answer）。
 // 同一时间只有一个请求；允许后第一次查询给出配对密钥，之后这个 id 作废。
 // 只在内核：恢复固件不调 net_pair_start，路由与处理函数链接时整个丢掉（恢复固件分区按 64 KB 对齐，几乎没余量）。
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -16,6 +17,8 @@ static const char *TAG = "net_pair";
 #define PAIR_WAIT_MS  30000   // 等人按键
 #define PAIR_KEEP_MS  30000   // 有结论（允许 / 拒绝 / 过期）后结果再留多久，之后 id 作废
 #define PAIR_NAME_MAX 32      // 字节
+#define PAIR_COOL_EXPIRE_MS 15000    // 过期后多久才收下一个请求
+#define PAIR_COOL_DENY_MS   60000    // 拒绝后多久才收下一个请求；连着拒绝每次加倍，最多 8 倍
 
 typedef enum { PS_NONE, PS_WAITING, PS_APPROVED, PS_DENIED, PS_EXPIRED } pair_state_t;
 static const char *const STATE_NAMES[] = {"none", "waiting", "approved", "denied", "expired"};
@@ -25,6 +28,8 @@ static struct {
     char    id[17];
     char    name[PAIR_NAME_MAX + 1];   // 请求方名字：配对页与「已配对」提示条用
     int64_t until_ms;   // WAITING：过期时刻；其它：结果作废时刻
+    int64_t cool_until_ms;   // 冷却：这之前不收新请求（防止有人不停申请，让配对页一直挂着等人顺手一按）
+    uint8_t denies;          // 连着拒绝几次（允许后清零）
 } s_pair;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static esp_timer_handle_t s_timer;
@@ -37,6 +42,7 @@ static bool tick_locked(int64_t now, bool force_expire)
     if (s_pair.state == PS_WAITING && (force_expire || now >= s_pair.until_ms)) {
         s_pair.state = PS_EXPIRED;
         s_pair.until_ms = now + PAIR_KEEP_MS;
+        s_pair.cool_until_ms = now + PAIR_COOL_EXPIRE_MS;
         return true;
     }
     if (s_pair.state != PS_NONE && s_pair.state != PS_WAITING && now >= s_pair.until_ms) {
@@ -70,6 +76,12 @@ bool net_pair_answer(bool allow)
     if (took) {
         s_pair.state = allow ? PS_APPROVED : PS_DENIED;
         s_pair.until_ms = now + PAIR_KEEP_MS;
+        if (allow) {
+            s_pair.denies = 0;
+        } else {
+            s_pair.cool_until_ms = now + ((int64_t)PAIR_COOL_DENY_MS << s_pair.denies);
+            if (s_pair.denies < 3) s_pair.denies++;
+        }
     }
     char name[PAIR_NAME_MAX + 1];
     memcpy(name, s_pair.name, sizeof(name));
@@ -83,19 +95,66 @@ bool net_pair_answer(bool allow)
     return true;
 }
 
-// 名字：1–32 字节，不含控制字符（屏幕上单行显示）
+// 名字：1–32 字节、合法 UTF-8、不含控制字符（屏幕上单行显示，也进日志与 /v1/status）
 static bool name_ok(const char *s)
 {
     const size_t n = strlen(s);
     if (n < 1 || n > PAIR_NAME_MAX) return false;
-    for (size_t i = 0; i < n; i++)
-        if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f) return false;
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c == 0x7f) return false;
+        int k = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 && c >= 0xC2 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 && c <= 0xF4 ? 3 : -1;
+        if (k < 0 || i + k >= n + (k ? 0 : 1)) return false;
+        uint32_t cp = k ? c & (0x3F >> k) : c;
+        for (int j = 1; j <= k; j++) {
+            const unsigned char d = (unsigned char)s[i + j];
+            if ((d & 0xC0) != 0x80) return false;
+            cp = cp << 6 | (d & 0x3F);
+        }
+        if ((k == 2 && (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))) || (k == 3 && (cp < 0x10000 || cp > 0x10FFFF))) return false;
+        i += k + 1;
+    }
     return true;
+}
+
+// Host 头只认 IP 字面量、设备编号、编号.local（及家用路由常见的 .lan / .home / .localdomain / .home.arpa）。
+// 挡住 DNS 重绑定：恶意网页把自己的域名解析到设备地址，浏览器带的 Host 是那个域名。没带 Host 的照收（浏览器总会带）
+static bool host_ok(httpd_req_t *req)
+{
+    char host[80];
+    const size_t hl = httpd_req_get_hdr_value_len(req, "Host");
+    if (hl == 0) return true;
+    if (hl >= sizeof(host) || httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) return false;
+    if (host[0] == '[') return true;                       // IPv6 字面量
+    char *c = strchr(host, ':');
+    if (c) *c = 0;
+    bool ip = host[0] != 0;
+    for (const char *p = host; *p; p++) {
+        if (!isdigit((unsigned char)*p) && *p != '.') ip = false;
+    }
+    if (ip) return true;
+    const char *id = net_device_id();
+    const size_t n = strlen(id);
+    if (strncasecmp(host, id, n) != 0) return false;
+    const char *rest = host + n;
+    if (*rest == 0) return true;
+    static const char *const OK[] = {".local", ".lan", ".home", ".localdomain", ".home.arpa", ".local.", ".lan."};
+    for (size_t i = 0; i < sizeof(OK) / sizeof(OK[0]); i++) {
+        if (strcasecmp(rest, OK[i]) == 0) return true;
+    }
+    return false;
+}
+
+static esp_err_t bad_host(httpd_req_t *req)
+{
+    ESP_LOGW(TAG, "配对请求的 Host 不认：拒收（防 DNS 重绑定）");
+    return net_reply_error(req, 403, "bad_host", "用设备的 IP 地址或 <设备编号>.local 访问");
 }
 
 // POST /v1/pair {"name":".."} → {"ok":true,"id":"<16 位十六进制>","code":"4821","expires_s":30}
 static esp_err_t h_pair_post(httpd_req_t *req)
 {
+    if (!host_ok(req)) return bad_host(req);
     char *body;
     if (net_body_read_all(req, 256, &body, NULL) != ESP_OK) return ESP_OK;
     cJSON *j = cJSON_Parse(body);
@@ -117,7 +176,8 @@ static esp_err_t h_pair_post(httpd_req_t *req)
     const int64_t now = now_ms();
     const bool exp = tick_locked(now, false);
     const bool busy = s_pair.state == PS_WAITING;
-    if (!busy) {
+    const int64_t cool = busy ? 0 : s_pair.cool_until_ms - now;
+    if (!busy && cool <= 0) {
         s_pair.state = PS_WAITING;
         memcpy(s_pair.id, id, sizeof(s_pair.id));
         memcpy(s_pair.name, name, sizeof(s_pair.name));
@@ -126,6 +186,11 @@ static esp_err_t h_pair_post(httpd_req_t *req)
     portEXIT_CRITICAL(&s_mux);
     if (exp) expired();
     if (busy) return net_reply_error(req, 409, "busy", "已有一个配对请求在等确认");
+    if (cool > 0) {
+        char msg[80];
+        snprintf(msg, sizeof(msg), "上一个配对请求刚被拒绝或过期，%d 秒后再试", (int)((cool + 999) / 1000));
+        return net_reply_error(req, 429, "cooldown", msg);
+    }
 
     esp_timer_stop(s_timer);
     esp_timer_start_once(s_timer, (uint64_t)PAIR_WAIT_MS * 1000);
@@ -152,6 +217,7 @@ static bool id_eq(const char *a, const char *b)
 // waiting 带 left_s；approved 带 key（只给一次，之后 id 作废）
 static esp_err_t h_pair_get(httpd_req_t *req)
 {
+    if (!host_ok(req)) return bad_host(req);
     char q[64], id[20] = "";
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
         httpd_query_key_value(q, "id", id, sizeof(id)) != ESP_OK || strlen(id) != 16)

@@ -884,6 +884,13 @@
             "x-en": {
               "description": "Not in Wi-Fi setup (the hotspot is off)"
             }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
+            }
           }
         }
       }
@@ -933,6 +940,13 @@
             "description": "不在配网期间（热点关着）",
             "x-en": {
               "description": "Not in Wi-Fi setup (the hotspot is off)"
+            }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
             }
           }
         }
@@ -1008,6 +1022,13 @@
             "description": "不在配网期间（热点关着）",
             "x-en": {
               "description": "Not in Wi-Fi setup (the hotspot is off)"
+            }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
             }
           }
         }
@@ -1088,6 +1109,13 @@
             "x-en": {
               "description": "Saving failed. Retry; if it persists, check stick logs"
             }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
+            }
           }
         }
       }
@@ -1167,6 +1195,13 @@
             "x-en": {
               "description": "Saving failed. Retry; if it persists, check stick logs"
             }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
+            }
           }
         }
       }
@@ -1209,6 +1244,13 @@
             "description": "不在配网期间（热点关着）",
             "x-en": {
               "description": "Not in Wi-Fi setup (the hotspot is off)"
+            }
+          },
+          "not_ap": {
+            "status": 403,
+            "description": "请求不是从设备热点进来的：配网接口只给连在设备热点上的手机用（局域网里改网络走 POST /v1/wifi）",
+            "x-en": {
+              "description": "The request did not come in through the device's hotspot: the setup endpoints are only for a phone on the device hotspot (on the LAN, use POST /v1/wifi)"
             }
           }
         }
@@ -1291,6 +1333,20 @@
             "x-en": {
               "description": "Another request is waiting: let it expire (30 s), or double-click BOOT to deny it, then retry"
             }
+          },
+          "bad_host": {
+            "status": 403,
+            "description": "Host 头不是设备的 IP 地址、设备编号或 <设备编号>.local（防 DNS 重绑定）：用 IP 或 .local 地址访问",
+            "x-en": {
+              "description": "The Host header is not the device's IP address, device ID or <device ID>.local (DNS rebinding guard): use the IP or .local address"
+            }
+          },
+          "cooldown": {
+            "status": 429,
+            "description": "上一个请求刚被拒绝（60 秒起，连着拒绝每次加倍，最多 8 分钟）或过期（15 秒）：消息里写了还要等几秒",
+            "x-en": {
+              "description": "The previous request was just denied (60 s, doubling with each consecutive denial, up to 8 min) or expired (15 s); the message says how many seconds to wait"
+            }
           }
         }
       },
@@ -1360,6 +1416,13 @@
             "description": "生成密钥时存储写入失败。重试",
             "x-en": {
               "description": "Saving the new key failed. Retry"
+            }
+          },
+          "bad_host": {
+            "status": 403,
+            "description": "Host 头不是设备的 IP 地址、设备编号或 <设备编号>.local（防 DNS 重绑定）：用 IP 或 .local 地址访问",
+            "x-en": {
+              "description": "The Host header is not the device's IP address, device ID or <device ID>.local (DNS rebinding guard): use the IP or .local address"
             }
           }
         }
@@ -1772,10 +1835,10 @@
         ],
         "operationId": "post_v1_hid_disarm",
         "summary": "急停并上锁",
-        "description": "急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人按一下 BOOT 或重启应用恢复）。stopped 记 host。立即生效（不等队列，实测约 20 毫秒）。空闲时调用是正常收尾，屏幕不弹停止面板",
+        "description": "急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人按一下 BOOT 或重启应用恢复）。stopped 记 host。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停",
         "x-en": {
           "summary": "Emergency stop and disarm",
-          "description": "Emergency stop: clears the queue (network and app sources), releases all keys and mouse buttons, disarms, and pauses the app source (a press of BOOT or restarting the app resumes it). stopped.why = host. Takes effect at once without waiting for the queue (about 20 ms measured). Calling it while idle is a normal wrap-up; the screen shows no stop panel"
+          "description": "Emergency stop: clears the queue (network and app sources), releases all keys and mouse buttons, disarms, and pauses the app source (a press of BOOT or restarting the app resumes it). stopped.why = host. Takes effect at once without waiting for the queue (about 20 ms measured). Calling it while idle shows no stop panel but still pauses the app source; for the normal wrap-up after using HID, use POST /v1/hid/lock (does not pause the app source). app_paused in the reply says whether the app source is paused"
         },
         "x-only": "kernel",
         "responses": {
@@ -1787,7 +1850,41 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "$ref": "#/components/schemas/HidLockReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-errors": {}
+      }
+    },
+    "/v1/hid/lock": {
+      "post": {
+        "tags": [
+          "HID 键盘鼠标"
+        ],
+        "operationId": "post_v1_hid_lock",
+        "summary": "正常收尾上锁（不急停）",
+        "description": "主机用完 HID 后的正常收尾，同租约到期：清掉队列里网络来源的项、松开所有键与鼠标键、上锁。不急停：stopped 不变、不发 HID_STOPPED、屏幕不弹停止面板，也不碰应用来源（宏播放器照常响应 BOOT）。没解锁时也回成功。要立即停下用 POST /v1/hid/disarm。主机：stick.ops.hid_lock（软件层 SDK 执行完自动调）",
+        "x-en": {
+          "summary": "Normal wrap-up: disarm without an emergency stop",
+          "description": "The normal wrap-up after the host is done with HID, like a lease expiring: clears network-source items from the queue, releases all keys and mouse buttons, and disarms. Not an emergency stop: stopped is unchanged, no HID_STOPPED, no stop panel on the screen, and the app source is left alone (the macro player still answers BOOT). Succeeds when not armed too. To stop at once use POST /v1/hid/disarm. Host: stick.ops.hid_lock (the software-layer SDK calls it after each run)"
+        },
+        "x-only": "kernel",
+        "responses": {
+          "200": {
+            "description": "已松开并上锁",
+            "x-en": {
+              "description": "Released and disarmed"
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HidLockReply"
                 }
               }
             }
@@ -2018,7 +2115,7 @@
         ],
         "operationId": "post_v1_hid_play_file",
         "summary": "从 TF 卡边读边播时间线文件",
-        "description": "从 TF 卡上的时间线文件边读边播，适合大宏。文件内容同 POST /v1/hid/timeline 的体（没有文件头），1 条到 16 MB。先整文件校验（超过 1 秒先回 state=checking，再查 GET 等它变成 playing 或 stopped），再按批送进队列。要先解锁，长文件照常续租约。同一时间只播一个",
+        "description": "从 TF 卡上的时间线文件边读边播，适合大宏。文件内容同 POST /v1/hid/timeline 的体（没有文件头），1 条到 16 MB。先整文件校验（超过 1 秒先回 state=checking，再查 GET 等它变成 playing 或 stopped），再按批送进队列。要先解锁，长文件照常续期。同一时间只播一个",
         "x-en": {
           "summary": "Stream a timeline file from the microSD card",
           "description": "Streams a timeline file from the microSD card; suited to large macros. The file holds the same records as the POST /v1/hid/timeline body (no header), from 1 record to 16 MB. The whole file is validated first (if that takes over 1 s the reply is state=checking; poll GET until playing or stopped), then fed to the queue in batches. Arm first and keep renewing the lease for long files. One file plays at a time"
@@ -2231,11 +2328,11 @@
           "HID 键盘鼠标"
         ],
         "operationId": "get_v1_monitor",
-        "summary": "监视页状态（屏幕右边：名字、模式、第几步、进度）",
-        "description": "监视页是否在显示、右边的状态由谁设的、还剩几秒",
+        "summary": "监视页状态（名字、模式、第几步、进度）",
+        "description": "监视页是否在显示、显示的状态由谁设的、还剩几秒",
         "x-en": {
-          "summary": "Monitor screen state (right side: name, mode, step, progress)",
-          "description": "Whether the monitor screen is shown, who set the status on its right side, and how long it has left"
+          "summary": "Monitor screen state (name, mode, step, progress)",
+          "description": "Whether the monitor screen is shown, who set the status it shows, and how long it has left"
         },
         "x-only": "kernel",
         "responses": {
@@ -2264,10 +2361,10 @@
         ],
         "operationId": "post_v1_monitor",
         "summary": "设监视页状态（整体替换）",
-        "description": "设监视页右边的状态（整体替换，字段都可省）。主机设的带 ttl_s（省略 60 秒），到期自动清；与应用的 monitor.set 后设的覆盖先设的。{\"clear\":true} 清掉。只改屏幕，不发任何输入",
+        "description": "设监视页显示的状态（整体替换，字段都可省）。主机设的带 ttl_s（省略 60 秒），到期自动清；与应用的 monitor.set 后设的覆盖先设的。{\"clear\":true} 清掉。只改屏幕，不发任何输入",
         "x-en": {
           "summary": "Set the monitor screen state (replaces it)",
-          "description": "Sets the status on the right side of the monitor screen (replaces it; every field is optional). A host-set status carries ttl_s (default 60 s) and clears itself on expiry; between this and an app's monitor.set, the later one wins. {\"clear\":true} clears it. Only changes the screen; sends no input"
+          "description": "Sets the status the monitor screen shows (replaces it; every field is optional). A host-set status carries ttl_s (default 60 s) and clears itself on expiry; between this and an app's monitor.set, the later one wins. {\"clear\":true} clears it. Only changes the screen; sends no input"
         },
         "x-only": "kernel",
         "requestBody": {
@@ -2888,7 +2985,7 @@
                   }
                 },
                 "macro_trial": {
-                  "summary": "宏播放器：试跑",
+                  "summary": "宏播放器：试运行",
                   "description": "按 once 跑一遍，不改当前宏；事件带 trial",
                   "x-en": {
                     "summary": "Macro player: trial run",
@@ -3596,9 +3693,16 @@
           },
           "io_error": {
             "status": 500,
-            "description": "读写卡出错，设备已卸载卡，下一个请求重挂。重试",
+            "description": "读写卡出错。真的 I/O 错（读写失败、卡没响应）时设备卸载卡、下一个请求重挂；其它少见的错误不卸载，消息里带 errno。重试",
             "x-en": {
-              "description": "Card read/write error; the device unmounted the card and remounts on the next request. Retry"
+              "description": "Card read/write error. On a real I/O error (read/write failed, card not responding) the device unmounts the card and remounts on the next request; other rare errors do not unmount, and the message carries the errno. Retry"
+            }
+          },
+          "sd_busy": {
+            "status": 503,
+            "description": "卡上同时打开的文件太多（比如正在播放、黑匣子在写）：稍后重试",
+            "x-en": {
+              "description": "Too many files open on the card (e.g. a playback and the black box are writing); retry later"
             }
           }
         }
@@ -3749,9 +3853,16 @@
           },
           "io_error": {
             "status": 500,
-            "description": "读写卡出错，设备已卸载卡，下一个请求重挂。重试",
+            "description": "读写卡出错。真的 I/O 错（读写失败、卡没响应）时设备卸载卡、下一个请求重挂；其它少见的错误不卸载，消息里带 errno。重试",
             "x-en": {
-              "description": "Card read/write error; the device unmounted the card and remounts on the next request. Retry"
+              "description": "Card read/write error. On a real I/O error (read/write failed, card not responding) the device unmounts the card and remounts on the next request; other rare errors do not unmount, and the message carries the errno. Retry"
+            }
+          },
+          "sd_busy": {
+            "status": 503,
+            "description": "卡上同时打开的文件太多（比如正在播放、黑匣子在写）：稍后重试",
+            "x-en": {
+              "description": "Too many files open on the card (e.g. a playback and the black box are writing); retry later"
             }
           }
         }
@@ -3948,9 +4059,23 @@
           },
           "io_error": {
             "status": 500,
-            "description": "读写卡出错，设备已卸载卡，下一个请求重挂。重试",
+            "description": "读写卡出错。真的 I/O 错（读写失败、卡没响应）时设备卸载卡、下一个请求重挂；其它少见的错误不卸载，消息里带 errno。重试",
             "x-en": {
-              "description": "Card read/write error; the device unmounted the card and remounts on the next request. Retry"
+              "description": "Card read/write error. On a real I/O error (read/write failed, card not responding) the device unmounts the card and remounts on the next request; other rare errors do not unmount, and the message carries the errno. Retry"
+            }
+          },
+          "sd_busy": {
+            "status": 503,
+            "description": "卡上同时打开的文件太多（比如正在播放、黑匣子在写）：稍后重试",
+            "x-en": {
+              "description": "Too many files open on the card (e.g. a playback and the black box are writing); retry later"
+            }
+          },
+          "read_only": {
+            "status": 409,
+            "description": "文件或目录只读、卡写保护，或目录满了",
+            "x-en": {
+              "description": "The file or directory is read-only, the card is write-protected, or the directory is full"
             }
           }
         }
@@ -4049,9 +4174,30 @@
           },
           "io_error": {
             "status": 500,
-            "description": "读写卡出错，设备已卸载卡，下一个请求重挂。重试",
+            "description": "读写卡出错。真的 I/O 错（读写失败、卡没响应）时设备卸载卡、下一个请求重挂；其它少见的错误不卸载，消息里带 errno。重试",
             "x-en": {
-              "description": "Card read/write error; the device unmounted the card and remounts on the next request. Retry"
+              "description": "Card read/write error. On a real I/O error (read/write failed, card not responding) the device unmounts the card and remounts on the next request; other rare errors do not unmount, and the message carries the errno. Retry"
+            }
+          },
+          "sd_busy": {
+            "status": 503,
+            "description": "卡上同时打开的文件太多（比如正在播放、黑匣子在写）：稍后重试",
+            "x-en": {
+              "description": "Too many files open on the card (e.g. a playback and the black box are writing); retry later"
+            }
+          },
+          "read_only": {
+            "status": 409,
+            "description": "文件或目录只读、卡写保护，或目录满了",
+            "x-en": {
+              "description": "The file or directory is read-only, the card is write-protected, or the directory is full"
+            }
+          },
+          "too_deep": {
+            "status": 409,
+            "description": "recursive=1：目录超过 16 层，或条目名、路径太长",
+            "x-en": {
+              "description": "recursive=1: the directory is more than 16 levels deep, or an entry name or path is too long"
             }
           }
         }
@@ -4607,9 +4753,9 @@
           },
           "busy": {
             "status": 409,
-            "description": "正在写另一个镜像",
+            "description": "正在写另一个镜像，或正在切换引导分区",
             "x-en": {
-              "description": "Another image is being written"
+              "description": "Another image is being written, or a boot switch is in progress"
             }
           },
           "wrong_project": {
@@ -4659,6 +4805,20 @@
             "description": "设引导分区失败。看 stick logs",
             "x-en": {
               "description": "Setting the boot partition failed. Check stick logs"
+            }
+          },
+          "no_memory": {
+            "status": 500,
+            "description": "建不出切引导分区的任务（内部内存不够）：稍后重试",
+            "x-en": {
+              "description": "Could not start the boot-switch task (out of internal memory); retry later"
+            }
+          },
+          "copy_failed": {
+            "status": 500,
+            "description": "slot=rescue：镜像验过了，拷进恢复固件分区时失败，恢复固件已损坏；重试",
+            "x-en": {
+              "description": "slot=rescue: the image verified, but copying it into the rescue partition failed and the rescue firmware is now damaged; retry"
             }
           }
         }
@@ -4757,6 +4917,20 @@
             "x-en": {
               "description": "Setting the boot partition failed. Check stick logs"
             }
+          },
+          "busy": {
+            "status": 409,
+            "description": "正在回滚或切换引导分区，马上重启",
+            "x-en": {
+              "description": "A rollback or boot switch is in progress; the device restarts shortly"
+            }
+          },
+          "no_memory": {
+            "status": 500,
+            "description": "建不出切引导分区的任务（内部内存不够）：稍后重试",
+            "x-en": {
+              "description": "Could not start the boot-switch task (out of internal memory); retry later"
+            }
           }
         }
       }
@@ -4843,6 +5017,20 @@
             "description": "设引导分区失败。看 stick logs",
             "x-en": {
               "description": "Setting the boot partition failed. Check stick logs"
+            }
+          },
+          "busy": {
+            "status": 409,
+            "description": "正在回滚或切换引导分区，马上重启",
+            "x-en": {
+              "description": "A rollback or boot switch is in progress; the device restarts shortly"
+            }
+          },
+          "no_memory": {
+            "status": 500,
+            "description": "建不出切引导分区的任务（内部内存不够）：稍后重试",
+            "x-en": {
+              "description": "Could not start the boot-switch task (out of internal memory); retry later"
             }
           }
         }
@@ -4938,10 +5126,10 @@
         ],
         "operationId": "post_v1_debug_status",
         "summary": "注入一条状态，看系统页 / 提示条 / 图标",
-        "description": "界面调试：叫出状态对应的系统页、提示条或状态栏图标来看，只给界面看，不改设备实际状态。set 到时自动清掉（同一时间只留最近注入的一条）。注入 HID_* 的那几秒里单击 BOOT 会当急停",
+        "description": "界面调试：叫出状态对应的系统页、提示条或状态栏图标来看，只给界面看，不改设备实际状态。set 到时还原成注入前的样子（原来置着就恢复原值，已被设备自己改写过就不动；同一时间只留最近注入的一条）；clear 只撤掉自己注入的那条。注入 HID_* 的那几秒里单击 BOOT 会当急停",
         "x-en": {
           "summary": "Inject a status to check the system screen, banner and icons",
-          "description": "UI debugging: brings up the system screen, banner or status bar icon of a status. Only the UI sees it; the device's real state does not change. set clears itself when time is up (only the latest injection is kept). While an HID_* status is injected, a click of BOOT counts as an emergency stop"
+          "description": "UI debugging: brings up the system screen, banner or status bar icon of a status. Only the UI sees it; the device's real state does not change. set restores the status to what it was before when time is up (a status that was set gets its old value back; one the device itself has changed since is left alone; only the latest injection is kept); clear only undoes your own injection. While an HID_* status is injected, a click of BOOT counts as an emergency stop"
         },
         "requestBody": {
           "required": true,
@@ -5295,7 +5483,7 @@
         },
         "oneOf": [
           {
-            "title": "单击键",
+            "title": "点按",
             "description": "按下再松开（两帧）。带 mods 时修饰键随按下一起生效：组合键写 {\"tap\":\"A\",\"mods\":[\"alt\"]}",
             "x-en": {
               "title": "Tap a key",
@@ -5424,7 +5612,7 @@
             "additionalProperties": false
           },
           {
-            "title": "单击鼠标键",
+            "title": "点击",
             "description": "按下再松开",
             "x-en": {
               "title": "Click a mouse button",
@@ -5676,6 +5864,35 @@
             "description": "租约剩余秒数",
             "x-en": {
               "description": "Seconds left on the lease"
+            }
+          }
+        }
+      },
+      "HidLockReply": {
+        "title": "已上锁",
+        "description": "网络来源已上锁（POST /v1/hid/disarm、POST /v1/hid/lock）",
+        "x-en": {
+          "title": "Disarmed",
+          "description": "The network source is disarmed (POST /v1/hid/disarm, POST /v1/hid/lock)"
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "app_paused"
+        ],
+        "properties": {
+          "ok": {
+            "const": true,
+            "description": "总是 true",
+            "x-en": {
+              "description": "Always true"
+            }
+          },
+          "app_paused": {
+            "type": "boolean",
+            "description": "应用来源被急停暂停了，等人按一下 BOOT 恢复（同 GET /v1/hid 的 app_paused）；lock 不会让它变成 true",
+            "x-en": {
+              "description": "The app source is paused by an emergency stop until someone presses BOOT (same as app_paused in GET /v1/hid); lock never sets it"
             }
           }
         }
@@ -5968,12 +6185,13 @@
                 "enum": [
                   "boot",
                   "host",
+                  "idle",
                   "lease",
                   "usb"
                 ],
-                "description": "boot 按 BOOT 急停，host 主机 disarm，lease 租约到期，usb USB 断开",
+                "description": "boot 按 BOOT 急停，host 主机 disarm，idle 网络来源按着键 30 秒没有新动作（当主机没了，租约提前到期），lease 租约到期，usb USB 断开",
                 "x-en": {
-                  "description": "boot = BOOT emergency stop, host = host disarm, lease = lease expired, usb = USB disconnected"
+                  "description": "boot = BOOT emergency stop, host = host disarm, idle = the network source held keys with no new action for 30 s (host presumed gone; lease ended early), lease = lease expired, usb = USB disconnected"
                 }
               },
               "ms": {
@@ -9588,7 +9806,7 @@
         ],
         "properties": {
           "cmd": {
-            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试跑那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
+            "description": "select 设为当前宏（在跑先停，要带 name）；run 跑当前宏，带 name 是试运行那个宏（跑一遍、不改当前宏）；stop 停止并复位；reload 重新读当前宏（改了文件之后）；plan 演练：载入、检查，再用假的 hid 走前几步，回 plan 事件（步数、估计用时、每步会调的 hid.*），不发 HID、不改当前宏、不停在跑的",
             "x-en": {
               "description": "select: set the current macro (stops a running one; needs name); run: run the current macro, or with name a trial run of that macro (once, current macro unchanged); stop: stop and reset; reload: re-read the current macro (after the file changed); plan: dry run — load and check, then walk the first steps with a fake hid and emit a plan event (step counts, estimated time, the hid.* calls each step would make); sends no HID, keeps the current macro and anything running"
             },

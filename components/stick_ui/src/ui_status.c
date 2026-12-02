@@ -21,6 +21,7 @@ static const struct {
     {STATUS_HID_STOPPED,     "boot",          UI_T24("BOOT 键"),          "BOOT button"},
     {STATUS_HID_STOPPED,     "host",          UI_T24("主机"),             "Host"},
     {STATUS_HID_STOPPED,     "lease",         UI_T24("租约到期"),         "Lease expired"},
+    {STATUS_HID_STOPPED,     "idle",          UI_T24("主机无响应"),       "Host unresponsive"},
     {STATUS_HID_STOPPED,     "usb",           UI_T24("USB 断开"),         "USB disconnected"},
     {STATUS_CRASH_RECOVERED, "panic",         UI_T24("程序崩溃"),         "Panic"},
     {STATUS_CRASH_RECOVERED, "int_wdt",       UI_T24("中断看门狗"),       "Interrupt watchdog"},

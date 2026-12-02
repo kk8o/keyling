@@ -64,6 +64,11 @@ static void dns_task(void *arg)
 {
     uint8_t *buf = heap_caps_malloc(DNS_BUF, MALLOC_CAP_SPIRAM);
     if (!buf) buf = malloc(DNS_BUF);
+    if (!buf) {
+        ESP_LOGW(TAG, "DNS 缓冲分配不到，不起门户 DNS");
+        s_task = NULL;
+        vTaskDelete(NULL);
+    }
     int sock = -1;
     for (;;) {
         if (!s_on) {
@@ -73,7 +78,9 @@ static void dns_task(void *arg)
         }
         if (sock < 0) {
             sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(DNS_PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
+            s_ip = ap_ip();
+            // 只绑热点地址：联网时进配网，局域网那边的 DNS 查询不归我们答
+            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(DNS_PORT), .sin_addr.s_addr = s_ip};
             struct timeval tv = {.tv_sec = 1};
             if (sock < 0 || bind(sock, (struct sockaddr *)&a, sizeof(a)) != 0) {
                 ESP_LOGW(TAG, "DNS 起不来：errno %d", errno);
@@ -83,7 +90,6 @@ static void dns_task(void *arg)
                 continue;
             }
             setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            s_ip = ap_ip();
             ESP_LOGI(TAG, "DNS 起：所有名字 → " IPSTR, IP2STR((esp_ip4_addr_t *)&s_ip));
         }
         struct sockaddr_in from;
@@ -125,7 +131,7 @@ void net_portal_stop(void)
 }
 
 // 请求是不是从热点进来的：看连接的本地地址
-static bool via_ap(httpd_req_t *req)
+bool net_portal_via_ap(httpd_req_t *req)
 {
     int fd = httpd_req_to_sockfd(req);
     struct sockaddr_storage ss;
@@ -162,7 +168,7 @@ bool net_portal_redirect(httpd_req_t *req, bool routed)
 {
     if (!s_on || !net_wifi_provisioning()) return false;
     if (req->method != HTTP_GET && req->method != HTTP_HEAD) return false;
-    if (!via_ap(req)) return false;
+    if (!net_portal_via_ap(req)) return false;
     if (routed && !foreign_host(req)) return false;
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", PORTAL_URL);

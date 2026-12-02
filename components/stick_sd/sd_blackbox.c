@@ -214,20 +214,32 @@ static bool put(FILE *f, const void *p, size_t n)
 }
 
 // 持卡锁调用：把日志环里的新行追加进文件。返回 false = 写卡出错
+static int s_flush_errno;        // flush 失败时的 errno：只有真 I/O 错才卸载卡
+
 static bool flush(char *buf)
 {
+    s_flush_errno = 0;
     char full[sizeof(BOARD_SD_ROOT) + sizeof(s_file)];
     snprintf(full, sizeof(full), BOARD_SD_ROOT "%s", s_file);
     struct stat st;
     if (stat(full, &st) != 0) {          // 换了一张卡：在新卡上另起一个文件（带头）
         s_file[0] = 0;
-        if (!create_file()) return false;
+        errno = 0;
+        if (!create_file()) {
+            s_flush_errno = errno;
+            return false;
+        }
         snprintf(full, sizeof(full), BOARD_SD_ROOT "%s", s_file);
     }
+    errno = 0;
     FILE *f = fopen(full, "ab");
-    if (!f) return false;
+    if (!f) {
+        s_flush_errno = errno;   // 打开的文件太多（ENFILE）等不卸载，过会儿再试
+        return false;
+    }
     bool ok = true;
     char line[96];
+    errno = 0;
     for (int round = 0; ok && s_state == BB_WRITING && round < 32; round++) {   // 一次最多 256 KB
         uint32_t next, dropped;
         size_t n = log_copy(s_since, buf, BUF_CAP, &next, &dropped);
@@ -251,7 +263,11 @@ static bool flush(char *buf)
         ok = put(f, line, k);
         s_time_noted = ok;
     }
-    if (fclose(f) != 0) ok = false;   // fclose 即 f_close，FAT 目录项与链表落盘
+    if (!ok) s_flush_errno = errno;   // 写失败当场取（fclose 会改 errno）
+    if (fclose(f) != 0) {             // fclose 即 f_close，FAT 目录项与链表落盘
+        if (ok) s_flush_errno = errno;
+        ok = false;
+    }
     if (!ok && s_state == BB_FULL) return true;   // 到上限不算出错
     return ok;
 }
@@ -282,7 +298,9 @@ static void task(void *arg)
         }
         if (s_state != BB_FULL) s_state = BB_WRITING;
         if (!flush(buf)) {
-            sd_io_failed();   // 多半是卡被拔了；下次重挂后接着写同一个文件
+            // 真 I/O 错多半是卡被拔了：卸载，下次重挂后接着写同一个文件。卡满、打开的文件太多等不卸载
+            // （卸载会停掉正在播的卡上宏），过 RETRY_MS 再试；拔卡另有 sd_acquire 的 CMD13 查出来
+            if (sd_is_io_errno(s_flush_errno)) sd_io_failed();
             s_state = BB_WAITING;
             retry_at = now + RETRY_MS * 1000LL;
         }

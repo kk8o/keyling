@@ -94,7 +94,7 @@ static bool on_button(button_event_t ev, void *ctx)
             ESP_LOGW(TAG, "BOOT pressed during hint: switching to rescue");
             ota_boot_into("rescue");
         }
-    } else if (ev == BUTTON_HOLD && !s_hint_active && !s_press_is_stop) {
+    } else if (ev == BUTTON_HOLD && !s_hint_active && !s_press_is_stop && !button_press_stop()) {
         if (net_wifi_provisioning()) {   // 配网中再按住 5 秒：退出配网
             ESP_LOGI(TAG, "hold 5 s: leave provisioning");
             net_provision_stop();

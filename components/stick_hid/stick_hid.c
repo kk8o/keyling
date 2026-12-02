@@ -50,6 +50,8 @@ static const char *TAG = "hid";
 #define HELD_MAX        16      // 按住的键（含修饰键）；报告里普通键最多 6 个
 #define RELEASE_SPAN_US (2 * TL_FRAME_US)   // 时间线 RELEASE_ALL 三帧：末帧离首帧
 #define BATCH_RING      32      // 记最近几批的标签与条数（PSRAM），下标 seq % BATCH_RING
+#define NET_IDLE_HELD_US (30 * 1000000LL)   // 网络来源按着键却这么久没有新动作 / 续期：当主机没了，提前按租约到期处理
+#define DESYNC_RETRY_MS 50      // 发帧失败、电脑端与本地按住状态不一致：隔这么久重发一次当前状态
 
 // 输出任务放 core 1：core 0 有 Wi-Fi / lwIP 与按键任务，core 1 上是 TinyUSB 任务（优先级 5）与 LVGL（4）。
 // 和 TinyUSB 同核同优先级，帧间隔不受网络中断抖动影响，也不会被界面刷新压住。
@@ -103,6 +105,7 @@ static bool s_armed, s_app, s_release;
 static bool s_app_paused;                   // 急停关掉了开着的应用来源，等实体按键恢复
 static volatile bool s_press_stop;          // 最近一次按下 BOOT 是急停
 static int64_t s_arm_until_us;
+static int64_t s_net_last_us;               // 网络来源最近一次入队、续期或执行完一项的时刻
 static bool s_stopped;
 static char s_stop_why[16];
 static uint32_t s_stop_ms;
@@ -149,6 +152,7 @@ typedef struct {
 static RTC_NOINIT_ATTR held_rec_t s_rtc_held;
 static held_rec_t s_hrec;
 static volatile bool s_recover;             // 重新枚举 / 恢复了，输出任务看一下要不要补发
+static bool s_desync;                       // 连着时有一帧没发出去：电脑端可能和本地按住状态不一致（只输出任务用）
 
 #define LOCK()   xSemaphoreTake(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGive(s_lock)
@@ -322,6 +326,7 @@ esp_err_t hid_submit_tag(const hid_action_t *actions, size_t n, hid_src_t src, c
         return err;
     }
     const uint32_t id = ++s_last_seq;
+    if (src == HID_SRC_NET) s_net_last_us = now_us();
     batch_record_locked(id, need, tag);
     for (size_t i = 0; i < n; i++) {
         const hid_action_t *a = &actions[i];
@@ -448,6 +453,7 @@ esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, c
         return err;
     }
     const uint32_t id = ++s_last_seq;
+    if (src == HID_SRC_NET) s_net_last_us = now_us();
     batch_record_locked(id, n, tag);
     for (size_t i = 0; i < n; i++) {
         const hid_item_t it = tl_item(rec + i * HID_TL_REC_SIZE, id, src);
@@ -529,33 +535,47 @@ static void set_stopped_locked(const char *why)
     s_stop_ms = (uint32_t)(now_us() / 1000);
 }
 
-// 租约到期：清掉网络项、松开全部、上锁；应用来源照常
-static void lease_expire(void)
+// 租约到期（why "lease"），或网络来源按着键空等太久（why "idle"，租约提前到期）：
+// 清掉网络项、松开全部、上锁；应用来源照常
+static void lease_expire(bool idle)
 {
+    const char *why = idle ? "idle" : "lease";
     LOCK();
-    if (!s_armed || armed_locked()) {   // 已上锁，或刚续期
+    if (!s_armed || (!idle && armed_locked())) {   // 已上锁，或刚续期
         UNLOCK();
         return;
     }
     flush_src_locked(HID_SRC_NET);
     s_armed = false;
-    set_stopped_locked("lease");
+    set_stopped_locked(why);
     esp_timer_stop(s_arm_timer);        // 锁内停：不会和并发的续期打架
     UNLOCK();
     wake();
     status_clear(STATUS_HID_ARMED);
-    status_event(STATUS_HID_STOPPED, -1, "lease");
-    ESP_LOGW(TAG, "租约到期：清网络来源、松开全部、上锁");
+    status_event(STATUS_HID_STOPPED, -1, why);
+    if (idle) ESP_LOGW(TAG, "网络来源按着键 %lld 秒没有新动作：当主机没了，清网络来源、松开全部、上锁",
+                       NET_IDLE_HELD_US / 1000000);
+    else ESP_LOGW(TAG, "租约到期：清网络来源、松开全部、上锁");
 }
 
-// 每秒一次：更新倒计时，到期按租约到期处理
+// 持锁：网络来源按着键（应用来源关着，按着的只能是网络来源的）、没有排队或在执行的项，
+// 且 NET_IDLE_HELD_US 内没有入队、续期、执行完一项。主机被杀或断网时不必等满整个租约（最长 600 秒）
+static bool net_idle_held_locked(void)
+{
+    if (!armed_locked() || s_app || s_count || s_running) return false;
+    if (!s_snap_nkeys && !s_snap_btn && !s_snap_consumer) return false;
+    return now_us() - s_net_last_us > NET_IDLE_HELD_US;
+}
+
+// 每秒一次：更新倒计时，到期按租约到期处理。HID_ARMED 在锁内置：不会和 hid_stop 的清除交错、留下残影
 static void arm_tick(void *arg)
 {
     LOCK();
     const int32_t left = armed_left_s_locked();
+    const bool idle = left > 0 && net_idle_held_locked();
+    if (left > 0 && !idle) status_set(STATUS_HID_ARMED, left, NULL);
     UNLOCK();
-    if (left <= 0) lease_expire();
-    else status_set(STATUS_HID_ARMED, left, NULL);
+    if (left <= 0 || idle) lease_expire(idle);
 }
 
 esp_err_t hid_arm(uint32_t seconds)
@@ -566,6 +586,7 @@ esp_err_t hid_arm(uint32_t seconds)
     const bool renew = armed_locked();
     s_armed = true;
     s_arm_until_us = now_us() + (int64_t)seconds * 1000000;
+    s_net_last_us = now_us();
     esp_timer_stop(s_arm_timer);
     esp_timer_start_periodic(s_arm_timer, 1000000);
     UNLOCK();
@@ -625,6 +646,29 @@ void hid_stop(const char *why)
     ESP_LOGW(TAG, "急停：%s", why);
 }
 
+void hid_lock(void)
+{
+    if (!s_lock) return;
+    LOCK();
+    const bool was = s_armed;
+    flush_src_locked(HID_SRC_NET);
+    s_armed = false;
+    esp_timer_stop(s_arm_timer);
+    UNLOCK();
+    wake();
+    status_clear(STATUS_HID_ARMED);
+    if (was) ESP_LOGI(TAG, "网络来源收尾上锁：清网络来源、松开全部");
+}
+
+bool hid_app_paused(void)
+{
+    if (!s_lock) return false;
+    LOCK();
+    const bool p = s_app_paused;
+    UNLOCK();
+    return p;
+}
+
 bool hid_app_resume(void)
 {
     if (!s_lock) return false;
@@ -639,7 +683,9 @@ bool hid_app_resume(void)
     return resume;
 }
 
-bool hid_press_was_stop(void) { return s_press_stop; }
+// 这一手势有没有急停的一按：双击里第一下是急停、第二下不是，第二下与双击事件也算（docs/interfaces.md 第 2 节）。
+// stick_button 在新手势按下时清标记、双击的第二下保留第一下的
+bool hid_press_was_stop(void) { return s_press_stop || button_press_stop(); }
 
 void hid_core_usb_up(void)
 {
@@ -707,11 +753,21 @@ static bool send_frame(uint32_t gen, uint32_t gap_us, uint8_t rid, const void *d
     for (int64_t left = s_last_frame_us + gap_us - now_us(); left > 0; left = s_last_frame_us + gap_us - now_us()) {
         vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
     }
+    // 还连着却没发出去：本地按住状态已经改了，电脑端没跟上（例如松键那帧丢了，电脑一直按着）。
+    // 记下 s_desync，输出任务空下来时重发当前状态。急停或断开不算：前者随后松开一切，后者重新枚举时 recover_held 补
     for (int i = 0; !hid_usb_ready(); i++) {
-        if (i >= READY_WAIT_MS || aborted(gen) || !hid_mounted()) return false;
+        if (aborted(gen) || !hid_mounted()) return false;
+        if (i >= READY_WAIT_MS) {
+            s_desync = true;
+            return false;
+        }
         vTaskDelay(1);
     }
-    if (aborted(gen) || !hid_usb_send(rid, data, len)) return false;
+    if (aborted(gen)) return false;
+    if (!hid_usb_send(rid, data, len)) {
+        if (hid_mounted()) s_desync = true;
+        return false;
+    }
     s_last_frame_us = now_us();
     held_note(rid, data);
     return true;
@@ -1099,6 +1155,7 @@ static void out_task(void *arg)
             }
             LOCK();
             s_running = false;
+            if (it.src == HID_SRC_NET) s_net_last_us = end;
             if (ok && gen == s_gen) {
                 mon_note_locked(&it);
                 s_sent++;
@@ -1112,6 +1169,17 @@ static void out_task(void *arg)
             UNLOCK();
             idle_since = now_us();
             continue;
+        }
+        if (s_desync) {   // 有帧没发出去：空下来重发当前按住状态（全量报告），直到发出去或断开
+            s_desync = false;
+            if (hid_mounted()) {
+                send_keyboard(gen, FRAME_US, 0, 0);
+                send_mouse(gen, FRAME_US, 0, 0, 0, 0);
+                send_consumer(gen, FRAME_US, s_consumer);
+                if (s_desync) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DESYNC_RETRY_MS));
+                else ESP_LOGW(TAG, "有一帧没发出去，已重发当前按住状态");
+                continue;
+            }
         }
         if (s_active) {
             const int64_t left_ms = ACTIVE_HOLD_MS - (now_us() - idle_since) / 1000;
@@ -1210,8 +1278,10 @@ static const char *const s_btn_names[] = {"down", "up", "click", "double", "long
 static void on_button(button_event_t ev, void *ctx)
 {
     if (ev == BUTTON_DOWN) {
+        // 电脑端还按着键（应用 hid.down 后在定时器里等、队列早空了）也算输出中：急停要松开它
         LOCK();
-        const bool live = armed_locked() || s_count > 0 || s_active;
+        const bool held = s_snap_nkeys || s_snap_btn || s_snap_consumer;
+        const bool live = armed_locked() || s_count > 0 || s_active || s_running || held;
         UNLOCK();
         s_press_stop = live;
         if (live) {
@@ -1225,7 +1295,7 @@ static void on_button(button_event_t ev, void *ctx)
     s_btn_ring[seq % BTN_RING].seq = seq;
     s_btn_ring[seq % BTN_RING].ms = (uint32_t)(now_us() / 1000);
     s_btn_ring[seq % BTN_RING].ev = (uint8_t)ev;
-    s_btn_ring[seq % BTN_RING].stop = s_press_stop;
+    s_btn_ring[seq % BTN_RING].stop = hid_press_was_stop();
     taskEXIT_CRITICAL(&s_btn_mux);
 }
 
@@ -1242,7 +1312,7 @@ void hid_button_json(uint32_t since, uint32_t max, cJSON *o)
     if (last >= from && last - from + 1 > max) from = last - max + 1;
     cJSON_AddNumberToObject(o, "next", last);
     cJSON_AddBoolToObject(o, "down", button_is_down());
-    cJSON_AddBoolToObject(o, "press_stop", s_press_stop);
+    cJSON_AddBoolToObject(o, "press_stop", hid_press_was_stop());
     cJSON *arr = cJSON_AddArrayToObject(o, "events");
     for (uint32_t s = from; s <= last && s != 0; s++) {
         const typeof(ring[0]) *e = &ring[s % BTN_RING];

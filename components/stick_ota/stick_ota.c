@@ -244,12 +244,14 @@ static esp_err_t set_boot(const esp_partition_t *p)
 }
 
 // 切引导分区要先验签目标镜像（RSA-3072，要几 KB 栈）。按键任务（3 KB）、esp_timer（3.5 KB）里直接做会栈溢出，
-// 所以统一交给专用任务做，调用方阻塞等结果；成功时直接重启，不返回。
+// 所以一律交给专用任务做（任务栈在内部内存），调用方阻塞等结果。建不出任务就报 ESP_ERR_NO_MEM，不回落到调用方的栈。
+// restart 为 true 时成功即重启、不返回；为 false 时只设好下次引导，由调用方（HTTP 先回复）自己安排重启。
 #define BOOT_STACK 8192
 
 typedef struct {
     const esp_partition_t *p;  // 目标分区；rollback 为 true 时不用
     bool rollback;             // 确认超时：回另一个内核槽，没有就回恢复固件
+    bool restart;
     esp_err_t err;
     SemaphoreHandle_t done;
 } boot_job_t;
@@ -262,11 +264,11 @@ static void boot_job_run(boot_job_t *j)
         esp_ota_mark_app_invalid_rollback_and_reboot();
         // 没有可回滚的内核：回恢复固件
         const esp_partition_t *f = part_factory();
-        if (f) esp_ota_set_boot_partition(f);
+        if (f) set_boot(f);
         esp_restart();
     }
     j->err = set_boot(j->p);
-    if (j->err != ESP_OK) return;
+    if (j->err != ESP_OK || !j->restart) return;
     ESP_LOGW(TAG, "boot into %s", j->p->label);
     status_event(STATUS_REBOOTING, -1, j->p->label);
     vTaskDelay(pdMS_TO_TICKS(300));
@@ -281,7 +283,7 @@ static void boot_task(void *arg)
     vTaskDelete(NULL);
 }
 
-static esp_err_t boot_job(const esp_partition_t *p, bool rollback)
+static esp_err_t boot_job(const esp_partition_t *p, bool rollback, bool restart)
 {
     portENTER_CRITICAL(&s_mux);
     const bool busy = s_booting;
@@ -289,15 +291,35 @@ static esp_err_t boot_job(const esp_partition_t *p, bool rollback)
     portEXIT_CRITICAL(&s_mux);
     if (busy) return ESP_ERR_INVALID_STATE;
     StaticSemaphore_t sem;
-    boot_job_t j = {.p = p, .rollback = rollback, .err = ESP_FAIL, .done = xSemaphoreCreateBinaryStatic(&sem)};
+    boot_job_t j = {.p = p, .rollback = rollback, .restart = restart, .err = ESP_FAIL,
+                    .done = xSemaphoreCreateBinaryStatic(&sem)};
     if (xTaskCreatePinnedToCore(boot_task, "boot_into", BOOT_STACK, &j, 10, NULL, tskNO_AFFINITY) == pdPASS) {
         xSemaphoreTake(j.done, portMAX_DELAY);
     } else {
-        ESP_LOGW(TAG, "boot task: no memory, running in caller");
-        boot_job_run(&j);
+        ESP_LOGE(TAG, "boot task: no memory");
+        j.err = ESP_ERR_NO_MEM;
     }
     s_booting = false;
     return j.err;
+}
+
+// 主动切引导（指定目标、放弃待确认的内核）：先占住 s_rolling，确认倒计时与 ota_confirm 就不再介入
+// （与超时回滚同一把锁，谁先占谁做）；没切成就放开，倒计时照旧。restart 为 false 时成功返回后待确认已放弃。
+static esp_err_t switch_boot(const esp_partition_t *p, bool restart)
+{
+    portENTER_CRITICAL(&s_mux);
+    const bool busy = s_rolling;
+    s_rolling = true;
+    portEXIT_CRITICAL(&s_mux);
+    if (busy) return ESP_ERR_INVALID_STATE;  // 正在回滚或切换，马上重启
+    esp_err_t err = boot_job(p, false, restart);
+    if (err != ESP_OK) {
+        s_rolling = false;
+        return err;
+    }
+    s_pending = false;
+    if (s_pending_timer) esp_timer_stop(s_pending_timer);
+    return ESP_OK;
 }
 
 esp_err_t ota_boot_into(const char *target)
@@ -305,7 +327,7 @@ esp_err_t ota_boot_into(const char *target)
     ids_init();
     const esp_partition_t *p = resolve_target(target);
     if (!p) return ESP_ERR_NOT_FOUND;
-    return boot_job(p, false);
+    return switch_boot(p, true);
 }
 
 // ---------------- 开机检查 ----------------
@@ -409,7 +431,11 @@ static void pending_tick(void *arg)
     ESP_LOGW(TAG, "not confirmed in %lus, rolling back", (unsigned long)s_cfg.confirm_timeout_s);
     kv_set("rb_why", "confirm_timeout");
     status_event(STATUS_REBOOTING, -1, "rollback");
-    boot_job(NULL, true);  // 不返回
+    boot_job(NULL, true, true);  // 成功不返回
+    // 建不出回滚任务（内存不够）：放开锁，1 秒后下一跳再试
+    ESP_LOGE(TAG, "rollback failed to start, retrying");
+    s_rolling = false;
+    esp_timer_start_periodic(s_pending_timer, 1000000);
 }
 
 static void stable_cb(void *arg)
@@ -551,6 +577,13 @@ static esp_err_t h_ota(httpd_req_t *req)
             snprintf(msg, sizeof(msg), "设备认签名密钥 %.8s…，镜像是 %.8s… 签的；换钥要经 USB 重刷", dev, img);
             return fail(req, 400, "wrong_key", msg);
         }
+        if (to_rescue) {  // 验签通过、拷进 factory 时失败：factory 已不完整
+            esp_partition_pos_t pos = {.offset = final->address, .size = final->size};
+            esp_image_metadata_t md;
+            if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) != ESP_OK) {
+                return fail(req, 500, "copy_failed", "拷进恢复固件分区失败，恢复固件已损坏，请重试");
+            }
+        }
         return fail(req, 400, "bad_image", esp_err_to_name(err));
     }
 
@@ -558,7 +591,10 @@ static esp_err_t h_ota(httpd_req_t *req)
         esp_partition_erase_range(staging, 0, staging->erase_size);  // 中转槽清空，免得被当成内核
         last_set("written", new_build, "rescue");
     } else {
-        err = esp_ota_set_boot_partition(final);
+        // 不经 switch_boot：入口已拒待确认，且 reboot=0 时之后还得能再切引导（switch_boot 成功后一直占着锁）
+        err = boot_job(final, false, false);
+        if (err == ESP_ERR_INVALID_STATE) return fail(req, 409, "busy", "正在切换引导分区");
+        if (err == ESP_ERR_NO_MEM) return fail(req, 500, "no_memory", "");
         if (err != ESP_OK) return fail(req, 500, "set_boot", esp_err_to_name(err));
         kv_set(ok_key(final), NULL);
         kv_set("exp", new_build);
@@ -595,11 +631,15 @@ static esp_err_t h_confirm(httpd_req_t *req)
     return net_reply_json(req, 200, buf);
 }
 
-static esp_err_t reply_and_reboot(httpd_req_t *req, const esp_partition_t *p)
+static esp_err_t switch_and_reply(httpd_req_t *req, const esp_partition_t *p)
 {
+    esp_err_t err = switch_boot(p, false);  // 设好引导、放弃待确认；回复后再重启
+    if (err == ESP_ERR_INVALID_STATE) return net_reply_error(req, 409, "busy", "正在切换引导分区，即将重启");
+    if (err == ESP_ERR_NO_MEM) return net_reply_error(req, 500, "no_memory", "");
+    if (err != ESP_OK) return net_reply_error(req, 500, "set_boot", "设引导分区失败");
     char buf[64];
     snprintf(buf, sizeof(buf), "{\"ok\":true,\"target\":\"%s\"}", p->label);
-    esp_err_t err = net_reply_json(req, 200, buf);
+    err = net_reply_json(req, 200, buf);
     status_event(STATUS_REBOOTING, -1, p->label);
     restart_later(500);
     return err;
@@ -610,10 +650,7 @@ static esp_err_t h_rollback(httpd_req_t *req)
     if (s_cfg.is_rescue || !is_kernel_slot(s_running)) return net_reply_error(req, 409, "no_fallback", "恢复固件里没有可回滚的内核");
     const esp_partition_t *other = s_running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 ? part_slot(1) : part_slot(0);
     if (!slot_bootable(other)) return net_reply_error(req, 409, "no_fallback", "另一个内核槽没有可用版本");
-    if (set_boot(other) != ESP_OK) return net_reply_error(req, 500, "set_boot", "设引导分区失败");
-    s_pending = false;
-    if (s_pending_timer) esp_timer_stop(s_pending_timer);
-    return reply_and_reboot(req, other);
+    return switch_and_reply(req, other);
 }
 
 static esp_err_t h_boot(httpd_req_t *req)
@@ -631,8 +668,7 @@ static esp_err_t h_boot(httpd_req_t *req)
     }
     const esp_partition_t *p = resolve_target(target);
     if (!p) return net_reply_error(req, 409, "no_image", "目标分区没有可用固件");
-    if (set_boot(p) != ESP_OK) return net_reply_error(req, 500, "set_boot", "设引导分区失败");
-    return reply_and_reboot(req, p);
+    return switch_and_reply(req, p);
 }
 
 static void add_slot(cJSON *arr, const esp_partition_t *p)

@@ -46,6 +46,8 @@ void net_portal_start(void);             // 进配网
 void net_portal_stop(void);              // 出配网
 // 配网期间从热点进来的 GET / HEAD 要跳到配网页时回 302 并返回 true。routed：路径有路由（只在 Host 是别的名字时跳）
 bool net_portal_redirect(httpd_req_t *req, bool routed);
+// 请求是不是从设备热点进来的（看连接的本地地址）
+bool net_portal_via_ap(httpd_req_t *req);
 
 // net_api.c
 void net_api_routes(void);

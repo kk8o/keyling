@@ -1,4 +1,4 @@
-// /v1/hid、/v1/hid/timeline、/v1/hid/arm、/v1/hid/disarm、/v1/usb（docs/interfaces.md 第 8 节「接口」「动作」「时间线」）
+// /v1/hid、/v1/hid/timeline、/v1/hid/arm、/v1/hid/disarm、/v1/hid/lock、/v1/usb（docs/interfaces.md 第 8 节「接口」「动作」「时间线」）
 // 处理函数只入队、不等执行完（wait 已取消）：HTTP 任务从不被占住，disarm 随时立即生效。
 #include <math.h>
 #include <stdio.h>
@@ -445,10 +445,18 @@ static esp_err_t h_arm(httpd_req_t *req)
     return net_reply_json(req, 200, out);
 }
 
+// 急停并上锁；回复带急停后应用来源是否被暂停（主机据此提示「按一下 BOOT 恢复」，不必再查 GET /v1/hid）
 static esp_err_t h_disarm(httpd_req_t *req)
 {
     hid_stop("host");
-    return net_reply_ok(req);
+    return net_reply_json(req, 200, hid_app_paused() ? "{\"ok\":true,\"app_paused\":true}" : "{\"ok\":true,\"app_paused\":false}");
+}
+
+// 正常收尾上锁：同租约到期，但不算急停（不记 stopped、不发 HID_STOPPED、不碰应用来源）；幂等
+static esp_err_t h_lock(httpd_req_t *req)
+{
+    hid_lock();
+    return net_reply_json(req, 200, hid_app_paused() ? "{\"ok\":true,\"app_paused\":true}" : "{\"ok\":true,\"app_paused\":false}");
 }
 
 static esp_err_t h_usb(httpd_req_t *req)
@@ -483,6 +491,7 @@ esp_err_t hid_api_register(void)
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/timeline", NET_AUTH_HMAC, h_timeline_post);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/arm", NET_AUTH_HMAC, h_arm);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/disarm", NET_AUTH_HMAC, h_disarm);
+    if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/lock", NET_AUTH_HMAC, h_lock);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/usb", NET_AUTH_HMAC, h_usb);
     if (err == ESP_OK) err = net_route(HTTP_GET, "/v1/button", NET_AUTH_HMAC, h_button_get);
     return err;

@@ -604,6 +604,18 @@ static void set_w(lv_obj_t *o, int32_t w)
 
 static bool recent(uint32_t t, uint32_t now, uint32_t win) { return t && (uint32_t)(now - t) < win; }
 
+// 截止时刻还没到就为真；到了就清零。不清零的话约 24.8 天（2^31 ms）后有符号差翻回负数，旧的停止面板等会复活
+static bool live_until(uint32_t *until, uint32_t now)
+{
+    if (*until && (int32_t)(now - *until) >= 0) *until = 0;
+    return *until != 0;
+}
+static uint32_t deadline(uint32_t now, uint32_t ms)   // 0 留给「没有」
+{
+    const uint32_t u = now + ms;
+    return u ? u : 1;
+}
+
 static bool held(const ui_hid_snap_t *h, uint8_t code)
 {
     for (int i = 0; i < h->nkeys; i++)
@@ -658,7 +670,7 @@ static uint32_t hash_strs(const char *const *s, int n)
 // ---------- 刷新 ----------
 static ui_hid_snap_t s_h, s_prev;
 static bool s_visible, s_built;
-static uint32_t s_want_until, s_stop_until, s_stop_at, s_out_until;
+static uint32_t s_want_until, s_stop_until, s_stop_at, s_out_until;   // 毫秒时刻，0 = 没有；过期即清零（live_until）
 static char s_stop_why[16];
 static char s_bar_name[UI_MON_NAME_MAX + 1];
 
@@ -745,6 +757,7 @@ static const char *stop_reason(const char *why)
     if (strcmp(why, "boot") == 0) return L(UI_T20("BOOT 急停"), "BOOT");
     if (strcmp(why, "host") == 0) return L(UI_T20("主机急停"), "Host");
     if (strcmp(why, "lease") == 0) return L(UI_T20("租约到期"), "Lease");
+    if (strcmp(why, "idle") == 0) return L(UI_T20("主机无响应"), "Host");
     if (strcmp(why, "usb") == 0) return L(UI_T20("USB 断开"), "USB");
     return why[0] ? why : L(UI_T20("已急停"), "Stopped");
 }
@@ -752,7 +765,7 @@ static const char *stop_reason(const char *why)
 static const char *state_word(ui_mon_state_t s)
 {
     switch (s) {
-    case UI_MON_RUNNING: return L(UI_T24("运行中"), "Running");
+    case UI_MON_RUNNING: return L("运行中", "Running");   // A 的 32 号大字位会放它（没有标题、名字时），不标字号
     case UI_MON_STOPPED: return L("已停止", "Stopped");
     case UI_MON_ERROR: return L("出错", "Error");
     default: return L("就绪", "Ready");
@@ -1107,7 +1120,7 @@ typedef struct {
 
 static void stop_texts(const ui_mon_status_t *st, bool app_stop, uint32_t now, stop_txt_t *t)
 {
-    const bool why_recent = s_stop_at && (uint32_t)(now - s_stop_at) < STOP_REASON_MS;
+    const bool why_recent = s_stop_at != 0;   // 过了 STOP_REASON_MS 由 mon_update 清零
     t->sub[0] = 0;
     if (why_recent) snprintf(t->sub, sizeof(t->sub), L(UI_T20("%s · 键已松开"), "%s · Keys released"), stop_reason(s_stop_why));
     const char *stopped = L("已停止", "Stopped");
@@ -1119,7 +1132,9 @@ static void stop_texts(const ui_mon_status_t *st, bool app_stop, uint32_t now, s
         t->l2 = st->line2;
     } else {
         t->l1 = L(UI_T20("队列已清空"), "Queue cleared");
-        t->l2 = strcmp(s_stop_why, "lease") == 0 ? L(UI_T20("主机没有续租约"), "Host didn't renew lease") : "";
+        t->l2 = strcmp(s_stop_why, "lease") == 0  ? L(UI_T20("主机没有续租约"), "Host didn't renew lease")
+                : strcmp(s_stop_why, "idle") == 0 ? L(UI_T20("按着键 30 秒没有新动作"), "Keys held 30 s with no new action")
+                                                  : "";
     }
     // 名字（宏名；网络来源是「实时控制」），和标题一样就不放
     t->corner = strcmp(s_bar_name, t->title) ? s_bar_name : "";
@@ -1672,14 +1687,15 @@ static void live_view(mon_view_t *v, const ui_hid_snap_t *h)
     }
     snprintf(src, sizeof(src), "%s", last_count && last_tag[0] ? last_tag : L(UI_T20("网络"), "Network"));
     if (last_count) snprintf(l1, sizeof(l1), L(UI_T20("批次 %u/%u"), "Batch %u/%u"), last_done, last_count);
-    else if (h->queue) snprintf(l1, sizeof(l1), L(UI_T20("队列 %lu"), "Queue %lu"), (unsigned long)h->queue);
-    else snprintf(l1, sizeof(l1), "%s", L(UI_T20("空闲"), "Idle"));
+    else if (h->queue) snprintf(l1, sizeof(l1), L(UI_T24("队列 %lu"), "Queue %lu"), (unsigned long)h->queue);
+    else snprintf(l1, sizeof(l1), "%s", L(UI_T24("空闲"), "Idle"));
     if (h->armed) snprintf(l2, sizeof(l2), L(UI_T20("租约 %ld s"), "Lease %ld s"), (long)h->armed_left_s);
     else l2[0] = 0;
     v->name = L(UI_T20("实时控制"), "Live control");
     v->mode = "MCP";
     v->source = src;
-    v->title = h->active ? L(UI_T24("执行中"), "Active") : h->armed ? L(UI_T24("已解锁"), "Armed") : L(UI_T24("已上锁"), "Disarmed");
+    // 标题进 A 的 32 号大字位（没有批次时），不标字号；line1 没有步数时 A 的名字行、C 的副行用 24 号显示它
+    v->title = h->active ? L("执行中", "Active") : h->armed ? L("已解锁", "Armed") : L("已上锁", "Disarmed");
     v->line1 = l1;
     v->line2 = l2;
     v->state = UI_MON_RUNNING;
@@ -1770,14 +1786,16 @@ static void mon_update(const ui_model_t *m, uint32_t now)
         snprintf(s_stop_why, sizeof(s_stop_why), "%s", stop_why ? stop_why : "");
         s_stop_at = now ? now : 1;
         const bool busy = s_prev.active || s_prev.queue || s_prev.nkeys || s_prev.btn;
-        if (busy && (s_visible || have)) s_stop_until = now + STOP_SHOW_MS;
+        if (busy && (s_visible || have)) s_stop_until = deadline(now, STOP_SHOW_MS);
     }
-    const bool auto_stop = s_stop_until && (int32_t)(now - s_stop_until) < 0;
+    // 原因只显示 STOP_REASON_MS：过了每个刷新周期都清零，免得约 49.7 天后无符号差回绕又算「最近」
+    if (s_stop_at && (uint32_t)(now - s_stop_at) >= STOP_REASON_MS) s_stop_at = 0;
+    const bool auto_stop = live_until(&s_stop_until, now);
     const bool app_stop = have && (st.state == UI_MON_STOPPED || st.state == UI_MON_ERROR);
     const bool net = h->armed || (h->batch_on && h->batch_src == 0);
     const bool want = have || net || auto_stop;
-    if (want) s_want_until = now + LINGER_MS;
-    const bool show = want || (s_want_until && (int32_t)(now - s_want_until) < 0);
+    if (want) s_want_until = deadline(now, LINGER_MS);
+    const bool show = live_until(&s_want_until, now) || want;
 
     if (show && !s_built) {
         build();
@@ -1815,8 +1833,8 @@ static void mon_update(const ui_model_t *m, uint32_t now)
     }
     if (v.progress > 100) v.progress = 100;
     // 排法：运行中、实时控制、HID 在输出（含刚停 ACTIVE_MS 内）用「输出中」，其它（就绪）用「就绪」
-    if (m->hid.border) s_out_until = now + ACTIVE_MS;
-    const bool out_recent = m->hid.border || (s_out_until && (int32_t)(now - s_out_until) < 0);
+    if (m->hid.border) s_out_until = deadline(now, ACTIVE_MS);
+    const bool out_recent = live_until(&s_out_until, now) || m->hid.border;
     const bool active = !have || st.state == UI_MON_RUNNING || out_recent;
     s_lay->draw_main(&v, h, m, active, now);
 }

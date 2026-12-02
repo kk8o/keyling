@@ -119,38 +119,78 @@ static bool need_card(httpd_req_t *req)
     return false;
 }
 
-static bool is_io_errno(int e)
-{
-    return e == EIO || e == ENODEV || e == ETIMEDOUT || e == ENXIO;
-}
-
-// 出错回复；I/O 错顺手卸载。调用时仍持锁，返回前释放。
+// 出错回复，不动卡。调用时仍持锁，返回前释放。
 static esp_err_t fail(httpd_req_t *req, int status, const char *code, const char *msg)
 {
-    if (!strcmp(code, "io_error")) sd_io_failed();
     sd_release();
     return net_reply_error(req, status, code, msg);
 }
 
-static esp_err_t mkdirs(const char *full)
+// 按 errno 回复。只有真 I/O 错（sd_is_io_errno）才卸载待重挂；其它错不动卡：
+// 找不到 404 not_found，只读 / 写保护 / 目录满 409 read_only，内存不够 500 no_memory，
+// 打开的文件太多 503 sd_busy，别的 500 io_error（不卸载，message 带 errno）。调用时仍持锁，返回前释放。
+static esp_err_t fail_errno(httpd_req_t *req, int e, const char *path, const char *what)
+{
+    if (sd_is_io_errno(e)) {
+        sd_io_failed();
+        return fail(req, 500, "io_error", what);
+    }
+    switch (e) {
+    case ENOENT:
+    case ENOTDIR:
+        return fail(req, 404, "not_found", path);
+    case EACCES:
+    case EPERM:
+    case EROFS:
+        return fail(req, 409, "read_only", "卡拒绝改动：文件或目录只读、卡写保护，或目录满了");
+    case ENOMEM:
+        return fail(req, 500, "no_memory", "");
+    case ENFILE:
+    case EMFILE:
+        return fail(req, 503, "sd_busy", "卡上同时打开的文件太多，稍后再试");
+    default: {
+        char m[80];
+        snprintf(m, sizeof(m), "%s（errno %d）", what, e);
+        return fail(req, 500, "io_error", m);
+    }
+    }
+}
+
+// stat 查路径失败：FatFs 不认的名字（EINVAL）也按找不到
+static int lookup_errno(void)
+{
+    return errno == EINVAL ? ENOENT : errno;
+}
+
+// 收发缓冲：先要内部可 DMA 内存（SDMMC 直接 DMA）。内部紧时退到 PSRAM：S3 的 SDMMC DMA 够不着 PSRAM，
+// IDF 的 sdmmc_read/write_sectors 见缓冲不能直接 DMA 时自己借一块 DMA 内存（借不到逐次减半到 512 字节）逐段中转，
+// 慢些但结果一样（esp-idf components/sdmmc/sdmmc_cmd.c）。
+static char *chunk_alloc(void)
+{
+    char *b = heap_caps_malloc(CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    return b ? b : heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+// 建上级目录。返回 0 = 好了，-1 = 路径上有同名文件挡住，-2 = 路径太长，> 0 = mkdir 的 errno
+static int mkdirs(const char *full)
 {
     char p[FULL_MAX];
-    if (strlcpy(p, full, sizeof(p)) >= sizeof(p)) return ESP_ERR_INVALID_SIZE;
+    if (strlcpy(p, full, sizeof(p)) >= sizeof(p)) return -2;
     for (char *s = p + strlen(BOARD_SD_ROOT) + 1; ; s++) {
         if (*s == '/' || *s == 0) {
             char save = *s;
             *s = 0;
             struct stat st;
             if (stat(p, &st) != 0) {
-                if (mkdir(p, 0775) != 0) return is_io_errno(errno) ? ESP_ERR_INVALID_RESPONSE : ESP_FAIL;
+                if (mkdir(p, 0775) != 0) return errno ? errno : EINVAL;   // 没给 errno 不当 I/O 错
             } else if (!S_ISDIR(st.st_mode)) {
-                return ESP_ERR_INVALID_STATE;  // 同名文件挡住了
+                return -1;  // 同名文件挡住了
             }
             *s = save;
             if (save == 0) break;
         }
     }
-    return ESP_OK;
+    return 0;
 }
 
 // ---------------- GET /v1/sd ----------------
@@ -169,25 +209,25 @@ static esp_err_t h_get(httpd_req_t *req)
 
     path_full(path, full, sizeof(full));
     struct stat st;
-    if (stat(full, &st) != 0) {
-        if (is_io_errno(errno)) return fail(req, 500, "io_error", "读卡出错");
-        return fail(req, 404, "not_found", path);
-    }
+    if (stat(full, &st) != 0) return fail_errno(req, lookup_errno(), path, "读卡出错");
     if (S_ISDIR(st.st_mode)) return fail(req, 400, "is_dir", "是目录，用 /v1/sd/list");
     const uint64_t size = (uint64_t)st.st_size;
     if (off > size) return fail(req, 416, "bad_offset", "offset 超过文件大小");
     if (len > size - off) len = size - off;
 
+    char *buf = chunk_alloc();
+    if (!buf) return fail(req, 500, "no_memory", "");
     FILE *f = fopen(full, "rb");
-    if (!f) return fail(req, 500, "io_error", "打不开文件");
-    if (off && fseek(f, (long)off, SEEK_SET) != 0) {
-        fclose(f);
-        return fail(req, 500, "io_error", "定位失败");
+    if (!f) {
+        const int e = errno;
+        heap_caps_free(buf);
+        return fail_errno(req, e, path, "打不开文件");
     }
-    char *buf = heap_caps_malloc(CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!buf) {
+    if (off && fseek(f, (long)off, SEEK_SET) != 0) {
+        const int e = errno;
         fclose(f);
-        return fail(req, 500, "no_memory", "");
+        heap_caps_free(buf);
+        return fail_errno(req, e, path, "定位失败");
     }
     httpd_resp_set_type(req, "application/octet-stream");
     char xs[24], xo[24];
@@ -198,22 +238,24 @@ static esp_err_t h_get(httpd_req_t *req)
 
     esp_err_t err = ESP_OK;
     bool rd_err = false;
+    int saved = 0;
     uint64_t left = len;
     while (left > 0) {
         size_t want = left > CHUNK ? CHUNK : (size_t)left;
+        errno = 0;
         size_t n = fread(buf, 1, want, f);
         if (n == 0) {
             rd_err = ferror(f) != 0;
+            saved = errno;   // 当场取：后面的发送会改 errno
             break;
         }
         left -= n;
         err = httpd_resp_send_chunk(req, buf, n);
         if (err != ESP_OK) break;
     }
-    int saved = errno;
     fclose(f);
     heap_caps_free(buf);
-    if (rd_err && is_io_errno(saved)) sd_io_failed();  // 已开始回复，只能断开；下次重挂
+    if (rd_err && sd_is_io_errno(saved)) sd_io_failed();  // 已开始回复，只能断开；真 I/O 错才卸载待重挂
     sd_release();
     if (rd_err || left > 0) return ESP_FAIL;           // 少给了：断开连接，主机按 X-Size 发现不完整
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
@@ -252,11 +294,12 @@ static esp_err_t h_put(httpd_req_t *req)
     char *slash = strrchr(parent, '/');
     if (slash && slash > parent + strlen(BOARD_SD_ROOT)) {
         *slash = 0;
-        esp_err_t e = mkdirs(parent);
-        if (e != ESP_OK) {
+        const int e = mkdirs(parent);
+        if (e != 0) {
             net_body_end(b);
-            if (e == ESP_ERR_INVALID_RESPONSE) return fail(req, 500, "io_error", "建目录时读写出错");
-            return fail(req, 409, "bad_parent", "上级目录建不了（路径上有同名文件）");
+            if (e == -1) return fail(req, 409, "bad_parent", "上级目录建不了（路径上有同名文件）");
+            if (e == -2) return fail(req, 400, "bad_path", "路径太长");
+            return fail_errno(req, e, path, "建上级目录失败");
         }
     }
     // 续传：偏移必须等于临时文件现在的大小
@@ -274,12 +317,17 @@ static esp_err_t h_put(httpd_req_t *req)
             return net_reply_cjson(req, 409, o);
         }
     }
-    FILE *f = fopen(tmp, off == 0 ? "wb" : "ab");
-    char *buf = f ? heap_caps_malloc(CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : NULL;
+    char *buf = chunk_alloc();
     if (!buf) {
-        if (f) fclose(f);
         net_body_end(b);
-        return fail(req, 500, "io_error", "建不了临时文件");
+        return fail(req, 500, "no_memory", "");
+    }
+    FILE *f = fopen(tmp, off == 0 ? "wb" : "ab");
+    if (!f) {
+        const int e = errno;
+        heap_caps_free(buf);
+        net_body_end(b);
+        return fail_errno(req, e, path, "建不了临时文件");
     }
     uint64_t written = 0;
     bool write_err = false, recv_err = false;
@@ -306,7 +354,7 @@ static esp_err_t h_put(httpd_req_t *req)
     }
     esp_err_t err = net_body_end(b);
     if (write_err) {
-        if (is_io_errno(werrno)) return fail(req, 500, "io_error", "写卡出错");
+        if (sd_is_io_errno(werrno)) return fail_errno(req, werrno, path, "写卡出错");   // 卸载待重挂
         unlink(tmp);
         return fail(req, 507, "no_space", "写入失败（卡满了？）");
     }
@@ -321,7 +369,7 @@ static esp_err_t h_put(httpd_req_t *req)
     if (final) {
         if (rename(tmp, full) != 0) {
             unlink(full);
-            if (rename(tmp, full) != 0) return fail(req, 500, "io_error", "改名失败");
+            if (rename(tmp, full) != 0) return fail_errno(req, errno, path, "改名失败");
         }
         ESP_LOGI(TAG, "写入 %s（%llu 字节）", path, (unsigned long long)total);
     }
@@ -336,38 +384,47 @@ static esp_err_t h_put(httpd_req_t *req)
 
 // ---------------- DELETE /v1/sd ----------------
 
-static bool first_entry(const char *dir, char *name, size_t len)
+// 目录里第一个条目名。返回 1 = 有（名字放 name；太长放不下也算有，name 为空串），0 = 空目录，
+// < 0 = 打不开（-errno）
+static int first_entry(const char *dir, char *name, size_t len)
 {
+    errno = 0;
     DIR *d = opendir(dir);
-    if (!d) return false;
-    bool found = false;
+    if (!d) return -(errno ? errno : EINVAL);
+    int found = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        found = strlcpy(name, e->d_name, len) < len;
+        if (strlcpy(name, e->d_name, len) >= len) name[0] = 0;
+        found = 1;
         break;
     }
     closedir(d);
     return found;
 }
 
-static esp_err_t rmrf_at(char *path, size_t cap, int depth)
+#define RMRF_TOO_DEEP (-1)
+
+// 递归删。返回 0 = 删完，RMRF_TOO_DEEP = 超过 DEPTH_MAX 层或路径放不下，> 0 = 出错时的 errno
+static int rmrf_at(char *path, size_t cap, int depth)
 {
     struct stat st;
-    if (stat(path, &st) != 0) return ESP_ERR_NOT_FOUND;
-    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0 ? ESP_OK : ESP_FAIL;
-    if (depth >= DEPTH_MAX) return ESP_ERR_INVALID_SIZE;
+    if (stat(path, &st) != 0) return errno ? errno : ENOENT;
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0 ? 0 : (errno ? errno : EINVAL);
+    if (depth >= DEPTH_MAX) return RMRF_TOO_DEEP;
     const size_t base = strlen(path);
     char *name = path + cap - 260;            // 末尾 260 字节放条目名
-    while (first_entry(path, name, 256)) {
-        if (base + 1 + strlen(name) >= cap - 260) return ESP_ERR_INVALID_SIZE;
+    int fe;
+    while ((fe = first_entry(path, name, 256)) > 0) {
+        if (!name[0] || base + 1 + strlen(name) >= cap - 260) return RMRF_TOO_DEEP;
         path[base] = '/';
         memmove(path + base + 1, name, strlen(name) + 1);
-        esp_err_t err = rmrf_at(path, cap, depth + 1);
+        const int err = rmrf_at(path, cap, depth + 1);
         path[base] = 0;
-        if (err != ESP_OK) return err;
+        if (err != 0) return err;
     }
-    return rmdir(path) == 0 ? ESP_OK : ESP_FAIL;
+    if (fe < 0) return -fe;
+    return rmdir(path) == 0 ? 0 : (errno ? errno : EINVAL);
 }
 
 static esp_err_t h_delete(httpd_req_t *req)
@@ -379,24 +436,24 @@ static esp_err_t h_delete(httpd_req_t *req)
     if (!need_card(req)) return ESP_OK;
     path_full(path, full, sizeof(full));
     struct stat st;
-    if (stat(full, &st) != 0) {
-        if (is_io_errno(errno)) return fail(req, 500, "io_error", "读卡出错");
-        return fail(req, 404, "not_found", path);
-    }
+    if (stat(full, &st) != 0) return fail_errno(req, lookup_errno(), path, "读卡出错");
     if (!S_ISDIR(st.st_mode)) {
-        if (unlink(full) != 0) return fail(req, 500, "io_error", "删除失败");
+        if (unlink(full) != 0) return fail_errno(req, errno, path, "删除失败");   // 只读文件：409 read_only
     } else if (recursive) {
         char *p = heap_caps_malloc(WALK_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!p) return fail(req, 500, "no_memory", "");
         strlcpy(p, full, WALK_CAP);
-        esp_err_t err = rmrf_at(p, WALK_CAP, 0);
+        const int err = rmrf_at(p, WALK_CAP, 0);
         heap_caps_free(p);
-        if (err != ESP_OK) return fail(req, 500, "io_error", "删除目录失败（太深或出错）");
+        if (err == RMRF_TOO_DEEP) return fail(req, 409, "too_deep", "目录超过 16 层或路径太长，先删里面深处的");
+        if (err != 0) return fail_errno(req, err, path, "删除目录失败");
     } else if (rmdir(full) != 0) {
+        const int e = errno;   // 先取：first_entry 会改 errno
         char name[8];
-        if (first_entry(full, name, sizeof(name)) || errno == ENOTEMPTY || errno == EEXIST || errno == EACCES)
+        // FatFs 删不空的目录回 FR_DENIED（EACCES），所以先看里面有没有东西，再按 errno 分
+        if (first_entry(full, name, sizeof(name)) > 0 || e == ENOTEMPTY || e == EEXIST)
             return fail(req, 409, "not_empty", "目录不空，加 recursive=1");
-        return fail(req, 500, "io_error", "删除目录失败");
+        return fail_errno(req, e, path, "删除目录失败");
     }
     ESP_LOGI(TAG, "删除 %s", path);
     sd_release();
@@ -412,15 +469,17 @@ static esp_err_t h_list(httpd_req_t *req)
     if (!need_card(req)) return ESP_OK;
     path_full(path, full, sizeof(full));
     struct stat st;
-    if (stat(full, &st) != 0) {
-        if (is_io_errno(errno)) return fail(req, 500, "io_error", "读卡出错");
-        return fail(req, 404, "not_found", path);
-    }
+    if (stat(full, &st) != 0) return fail_errno(req, lookup_errno(), path, "读卡出错");
     if (!S_ISDIR(st.st_mode)) return fail(req, 400, "not_dir", "不是目录");
-    DIR *d = opendir(full);
-    if (!d) return fail(req, 500, "io_error", "打不开目录");
     const size_t cap = FULL_MAX + 260;
     char *p = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) return fail(req, 500, "no_memory", "");   // 以前借不到时回空列表
+    DIR *d = opendir(full);
+    if (!d) {
+        const int e = errno;
+        heap_caps_free(p);
+        return fail_errno(req, e, path, "打不开目录");
+    }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "ok", true);
     cJSON_AddStringToObject(o, "path", path);

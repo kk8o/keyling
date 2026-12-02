@@ -75,6 +75,21 @@ static bool s_fresh = true, s_fresh2 = true;   // 第一次 update / finish：�
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// 32 位毫秒截止时刻：0 = 没有。算出 0 时取 1（差 1 ms 无妨）；过期由 ui_model_update 在锁内清零，
+// 否则约 24.8 天（2^31 ms）后「(int32_t)(now - until) < 0」又会成立，旧事件复活
+static uint32_t deadline(uint32_t now, uint32_t ms)
+{
+    const uint32_t u = now + ms;
+    return u ? u : 1;
+}
+static void expire(uint32_t *until, uint32_t now)
+{
+    if (*until && (int32_t)(now - *until) >= 0) *until = 0;
+}
+
+// 空闲计时的上限：比最长的调暗 / 关屏设置多一分钟。封顶后空闲不再长，永远到不了 2^31 ms 而回绕
+#define IDLE_CAP_MS ((UI_DISPLAY_IDLE_MAX_S + 60u) * 1000u)
+
 static void on_status(const status_msg_t *m, void *ctx)
 {
     (void)ctx;
@@ -93,8 +108,8 @@ static void on_status(const status_msg_t *m, void *ctx)
         s_st[m->id].on = false;
     } else {
         ev_t *e = &s_ev[m->id];
-        e->page_until = in->view == STATUS_VIEW_PAGE ? now + event_page_ms(m->id) : 0;
-        e->led_until = ui_model_led_of(m->id) != UI_MODEL_LED_NONE ? now + event_led_ms(m->id) : 0;
+        e->page_until = in->view == STATUS_VIEW_PAGE ? deadline(now, event_page_ms(m->id)) : 0;
+        e->led_until = ui_model_led_of(m->id) != UI_MODEL_LED_NONE ? deadline(now, event_led_ms(m->id)) : 0;
         e->value = m->value;
         memcpy(e->detail, m->detail, sizeof(e->detail));
         e->seq = seq;
@@ -122,7 +137,13 @@ void ui_model_init(void)
 
 esp_err_t ui_model_subscribe(void) { return status_subscribe(on_status, NULL); }
 
-void ui_model_activity(void) { s_last_activity = now_ms(); }
+void ui_model_activity(void)
+{
+    const uint32_t now = now_ms();
+    taskENTER_CRITICAL(&s_mux);   // 与 ui_model_finish 的封顶互斥：封顶不会盖掉刚记下的活动
+    s_last_activity = now;
+    taskEXIT_CRITICAL(&s_mux);
+}
 
 void ui_model_home_want(bool want) { s_home_want = want; }
 
@@ -147,7 +168,7 @@ static void commit(void *seg, const void *v, size_t n, bool fresh)
         (seg).f = v_;                              \
     } while (0)
 
-// 某状态现在算不算「在」：持续状态看置位，事件看停留期限（until 为 0 = 不停留）
+// 某状态现在算不算「在」：持续状态看置位，事件看停留期限（until 为 0 = 不停留或已过期，过期的在取快照时清零）
 static bool snap_on(int i, uint32_t now, bool led, uint32_t *seq)
 {
     if (status_info(i)->kind == STATUS_KIND_STATE) {
@@ -184,6 +205,10 @@ const ui_model_t *ui_model_update(uint32_t now)
     s_fresh = false;
     m->now_ms = now;
     taskENTER_CRITICAL(&s_mux);
+    for (int i = 0; i < STATUS__COUNT; i++) {   // 过期的停留期限在源数据上清零（每个刷新周期都查，远不到回绕）
+        expire(&s_ev[i].page_until, now);
+        expire(&s_ev[i].led_until, now);
+    }
     memcpy(s_st_snap, s_st, sizeof(s_st));
     memcpy(s_ev_snap, s_ev, sizeof(s_ev));
     taskEXIT_CRITICAL(&s_mux);
@@ -321,8 +346,13 @@ const ui_model_t *ui_model_finish(uint32_t now, bool mon_visible, uint32_t toast
         if (fresh || m->toast.phase != ph || m->toast.n != n) m->toast.seq++;
     }
     // 闲暇：只认 ui_activity（BOOT、监视页设置、样张预览）与系统页、提示条、安全描边在显示
-    if (m->page.id >= 0 || m->toast.phase != UI_TOAST_NONE || m->hid.border) s_last_activity = now;
-    const uint32_t last = s_last_activity;
+    const bool busy = m->page.id >= 0 || m->toast.phase != UI_TOAST_NONE || m->hid.border;
+    taskENTER_CRITICAL(&s_mux);
+    if (busy) s_last_activity = now;
+    uint32_t last = s_last_activity;
+    // 封顶：空闲超过 IDLE_CAP_MS 就把起点挪到 now - IDLE_CAP_MS（写回源数据），差值永远到不了 2^31 而回绕成「刚有动静」
+    if ((int32_t)(now - last) > 0 && now - last > IDLE_CAP_MS) s_last_activity = last = now - IDLE_CAP_MS;
+    taskEXIT_CRITICAL(&s_mux);
     // 别的任务在本 tick 取 now 之后调了 ui_activity：last 比 now 新，按「刚有动静」算（不然减出个大数，背光闪一下）
     const uint32_t idle = (int32_t)(now - last) < 0 ? 0 : now - last;
     ui_display_cfg_t cfg;

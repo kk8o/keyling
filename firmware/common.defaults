@@ -58,5 +58,9 @@ CONFIG_LV_LABEL_WAIT_CHAR_COUNT=7
 # mDNS 自带的控制台命令不用（我们有 stick_console）；最小构建下不关会因缺 console 组件报错
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
 
+# cJSON 嵌套上限：默认 1000 层，解析是递归的（每层约 64 字节栈），开放接口 POST /v1/pair 的 256 字节体
+# 写满 [ 就能撑爆 8 KB 的 HTTP 任务栈。合法数据最深十来层（宏 repeat 最多 4 层），32 与 Lua json 的上限一致
+CONFIG_CJSON_NESTING_LIMIT=32
+
 # 栈溢出当场报出是哪个任务（硬件监视点），不再先写坏别处
 CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y

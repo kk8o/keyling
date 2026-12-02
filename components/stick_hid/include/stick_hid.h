@@ -75,6 +75,11 @@ void hid_app_allow(bool allow);
 // 急停：清队列、松开全部键、解除解锁、关应用来源；发 HID_STOPPED。why 写进日志与事件 detail。
 // 应用来源原来开着的话记为「暂停」：之后实体按 BOOT（不是急停的那一按）由 hid_app_resume 重新打开
 void hid_stop(const char *why);
+// 正常收尾上锁（POST /v1/hid/lock）：同租约到期，清掉网络来源的项、松开全部、上锁；但不算急停：
+// 不记 stopped、不发 HID_STOPPED，不碰应用来源。没解锁时照样松开网络项（幂等）
+void hid_lock(void);
+// 应用来源是不是被急停暂停着（等实体按 BOOT 恢复）
+bool hid_app_paused(void);
 // 急停暂停的应用来源重新打开（只该在实体按键的手势里调）；没暂停返回 false
 bool hid_app_resume(void);
 // 最近一次按下 BOOT 是不是急停（按下时网络来源已解锁或在输出）

@@ -819,14 +819,25 @@ extern const uint8_t prov_gz_start[] asm("_binary_prov_html_gz_start");
 extern const uint8_t prov_gz_end[] asm("_binary_prov_html_gz_end");
 
 // 不在配网期间：交给静态网页（内核的 /fs/www）；没有就只回设备编号
+// 配网页与 /prov/* 只给连在设备热点上的人：联网时按住 BOOT 进配网、配网连上后的几秒里，
+// 局域网里的人不经鉴权就能忘掉记住的网络、让设备去连别的网（docs/interfaces.md 第 2 节）
+static bool prov_here(httpd_req_t *req) { return s_prov && net_portal_via_ap(req); }
+
+static esp_err_t prov_refuse(httpd_req_t *req)
+{
+    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
+    return net_reply_error(req, 403, "not_ap", "配网接口只能从设备热点上用");
+}
+
 static esp_err_t h_root(httpd_req_t *req)
 {
     if (net_portal_redirect(req, true)) return ESP_OK;   // 手机的联网探测打到别的域名的 /：跳配网页，不算配网页的动静
-    s_prov_seen_ms = now_ms();
+    const bool prov = prov_here(req);                     // 局域网里来的照常给设备网页，配网页只给热点上的人
+    if (prov) s_prov_seen_ms = now_ms();
     const net_handler_t www = net_static_handler();
-    if (!s_prov && www) return www(req);
+    if (!prov && www) return www(req);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    if (!s_prov) {
+    if (!prov) {
         char buf[96];
         snprintf(buf, sizeof(buf), "<!doctype html><meta charset=utf-8><title>%s</title>%s", net_device_id(), net_device_id());
         return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
@@ -843,8 +854,8 @@ static int cmp_rssi(const void *a, const void *b)
 
 static esp_err_t h_scan(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     wifi_scan_config_t sc = {.show_hidden = false};
     esp_err_t err = esp_wifi_scan_start(&sc, true);
     if (err != ESP_OK) return net_reply_error(req, 503, "scan_busy", "设备正在连接网络，稍后再扫描");
@@ -878,8 +889,8 @@ static esp_err_t h_scan(httpd_req_t *req)
 // 配网页轮询：候选这次的结果优先；没有候选就看连没连着
 static esp_err_t h_prov_status(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "id", net_device_id());
@@ -961,8 +972,8 @@ static bool form_get(const char *body, const char *key, char *out, size_t len)
 
 static esp_err_t h_prov_wifi(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     char *body;
     if (net_body_read_all(req, 512, &body, NULL) != ESP_OK) return ESP_OK;
     char ssid[33] = {0}, pass[65] = {0};
@@ -978,8 +989,8 @@ static esp_err_t h_prov_wifi(httpd_req_t *req)
 
 static esp_err_t h_prov_forget(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     char *body;
     if (net_body_read_all(req, 128, &body, NULL) != ESP_OK) return ESP_OK;
     char ssid[33] = {0};
@@ -995,8 +1006,8 @@ static esp_err_t h_prov_forget(httpd_req_t *req)
 // 「放弃，回到记住的网络」：丢掉候选，连着就 1.5 秒后关热点，没连着就马上去连记住的（手机会被踢下热点）
 static esp_err_t h_prov_leave(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     char *body;
     if (net_body_read_all(req, 64, &body, NULL) != ESP_OK) return ESP_OK;
     free(body);
@@ -1014,8 +1025,8 @@ static esp_err_t h_prov_leave(httpd_req_t *req)
 // 配网页设界面语言（表单 lang=zh|en）：页面按手机语言先设一次、人点切换时再设；设备屏幕立即换
 static esp_err_t h_prov_lang(httpd_req_t *req)
 {
+    if (!prov_here(req)) return prov_refuse(req);
     s_prov_seen_ms = now_ms();
-    if (!s_prov) return net_reply_error(req, 404, "not_found", "不在配网状态");
     char *body;
     if (net_body_read_all(req, 64, &body, NULL) != ESP_OK) return ESP_OK;
     char lang[8] = {0};

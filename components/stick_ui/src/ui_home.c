@@ -405,9 +405,12 @@ static void colon_update(const ui_model_t *m)
     lv_obj_set_style_text_color(s_colon, ph ? UI_C_T3 : UI_C_T1, 0);
 }
 
+// 没到期 = 下一刻在 (now, now + 1000] 里。只看这 1 秒的窗口：0（刚复位）、主页藏了很久留下的旧值都算到期，
+// 不会像「(int32_t)(now - next) < 0」那样开机 24.8 天后把 0 或旧值当成将来、停走 24.8 天
 static bool second_due(uint32_t now)
 {
-    if ((int32_t)(now - s_home_next) < 0) return false;
+    const uint32_t left = s_home_next - now;
+    if (s_home_next && left != 0 && left <= 1000) return false;
     s_home_next = now + 1000;
     return true;
 }

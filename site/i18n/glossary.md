@@ -55,7 +55,8 @@
 | 设置（页） | Settings |
 | 实时控制 | live control |
 | 网络来源 / 应用来源 | network source / app source |
-| 解锁 / 上锁 | arm / disarm（HID 输出）; unlock 仅指一般意义 |
+| 解锁 / 上锁 | arm / disarm（HID 输出）; unlock 仅指一般意义。命令与接口里的 disarm（`hid-disarm`、`stick_hid_disarm`、`POST /v1/hid/disarm`）是急停（含上锁）；正常收尾上锁是 lock（`hid-lock`、`stick_hid_lock`、`POST /v1/hid/lock`，不急停） |
+| 续期（租约） | renew（不说「续租」） |
 | 租约 | lease |
 | 急停 | emergency stop |
 | 动作 | action |
@@ -94,6 +95,25 @@
 | 副屏 | secondary display |
 | 主屏 | primary display |
 | 前台窗口 | foreground window |
+| 巡检 / 巡检间隔（checkpoint_ms） | checkpoint / checkpoint interval（不说「校验点」：校验指格式校验，核对指 verify） |
+| 坐标系（计划的 frame） | coordinate frame（与 HID 的「帧」分开） |
+| 帧（HID 报告） | frame |
+| 单位坐标 | unit coordinates |
+| 客户区 | client area |
+| 窗口条件 | window query |
+| 只编译（dry_run） | dry run |
+| 规划时长 | planned duration |
+| 同步点 | sync point |
+| 闭环指向 | closed-loop pointing |
+| 设备在本机（device_local） | device is local（插在跑工具的这台电脑上） |
+| 配对码（4 位数字） | pairing code |
+| 批次 / 批次标签 | batch / batch tag |
+| 停播 | stop playback |
+| 应用来源暂停 | app source paused |
+| 键集 / 扩展键 | key set / extended keys（F13–F24、NUMLOCK） |
+| 点按（tap）/ 点击（click） | tap / click（「单击」只指 BOOT 手势） |
+| 试运行（宏） | test run（设备屏幕的徽章仍写「试跑」） |
+| 修订号（宏的 rev） | revision（不叫「版本号」：宏不带版本字段） |
 | 黑匣子（日志） | black-box log |
 | 开机原因 | reset reason |
 | 崩溃转储 | crash dump |

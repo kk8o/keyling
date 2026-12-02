@@ -142,14 +142,36 @@ static esp_err_t h_crash(httpd_req_t *req)
 // 界面调试：注入一条状态，叫出某个系统页 / 提示条 / 状态栏图标来看。
 // {"id":"PROVISIONING","op":"set"|"clear"|"event","value":n,"detail":"..","seconds":1–120}；set 的在 seconds（省略 10）后自动清掉。
 // 状态总线只有界面订阅；BOOT 键按 HID 状态判断急停，注入 HID_* 的那几秒里单击 BOOT 会当急停。
-static int s_inject_id = -1;
+// 注入前记下这条状态原来的样子，到期或 clear 时还原；只改界面看到的，不动设备实际状态
+// （以前到期直接 clear：注入 WIFI_UP 会把真的 WIFI_UP 一起清掉，屏幕不再显示地址，直到下次重连）。
+static struct {
+    int id;                              // -1 = 没有注入着的
+    bool had;                            // 注入前这条持续状态是不是置着
+    int32_t old_v, inj_v;
+    char old_d[STATUS_DETAIL_MAX], inj_d[STATUS_DETAIL_MAX];
+} s_inj = {.id = -1};
+static portMUX_TYPE s_inj_mux = portMUX_INITIALIZER_UNLOCKED;   // httpd 任务与 esp_timer 任务
 static esp_timer_handle_t s_inject_t;
+
+// 撤掉注入：这条状态还是注入的值就还原成注入前的样子；已被真的来源改写过就不动
+static void inject_undo(void)
+{
+    taskENTER_CRITICAL(&s_inj_mux);
+    const int id = s_inj.id;
+    s_inj.id = -1;
+    taskEXIT_CRITICAL(&s_inj_mux);
+    if (id < 0) return;
+    int32_t v;
+    char d[STATUS_DETAIL_MAX];
+    if (!status_get((status_id_t)id, &v, d, sizeof(d)) || v != s_inj.inj_v || strcmp(d, s_inj.inj_d) != 0) return;
+    if (s_inj.had) status_set((status_id_t)id, s_inj.old_v, s_inj.old_d);
+    else status_clear((status_id_t)id);
+}
 
 static void inject_clear_cb(void *arg)
 {
     (void)arg;
-    if (s_inject_id >= 0) status_clear((status_id_t)s_inject_id);
-    s_inject_id = -1;
+    inject_undo();
 }
 
 static esp_err_t h_status_inject(httpd_req_t *req)
@@ -180,16 +202,25 @@ static esp_err_t h_status_inject(httpd_req_t *req)
     if (kind == 3) {
         status_event((status_id_t)id, value, detail);
     } else if (kind == 2) {
-        status_clear((status_id_t)id);
+        if (s_inject_t) esp_timer_stop(s_inject_t);
+        if (s_inj.id == id) inject_undo();   // 只撤自己注入的；别的状态是设备实际状态，不动
     } else {
         if (!s_inject_t) {
             esp_timer_create_args_t a = {.callback = inject_clear_cb, .name = "inject"};
             if (esp_timer_create(&a, &s_inject_t) != ESP_OK) return net_reply_error(req, 500, "no_memory", "");
         }
         esp_timer_stop(s_inject_t);
-        if (s_inject_id >= 0 && s_inject_id != id) status_clear((status_id_t)s_inject_id);
+        if (s_inj.id >= 0 && s_inj.id != id) inject_undo();   // 同一时间只留最近注入的一条
+        if (s_inj.id != id) {   // 同一条再注入：原来的样子早记下了
+            s_inj.had = status_get((status_id_t)id, &s_inj.old_v, s_inj.old_d, sizeof(s_inj.old_d));
+            if (!s_inj.had) s_inj.old_d[0] = 0;
+        }
+        s_inj.inj_v = value;
+        snprintf(s_inj.inj_d, sizeof(s_inj.inj_d), "%s", detail);
+        taskENTER_CRITICAL(&s_inj_mux);
+        s_inj.id = id;
+        taskEXIT_CRITICAL(&s_inj_mux);
         status_set((status_id_t)id, value, detail);
-        s_inject_id = id;
         esp_timer_start_once(s_inject_t, (uint64_t)seconds * 1000000);
     }
     return net_reply_ok(req);

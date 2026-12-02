@@ -101,56 +101,59 @@ static void done_file(void)
 }
 
 // 读 [off, off + n) 条；返回读到的条数，-1 = 读卡出错或卡不在，-2 = 卡被占着（稍后再试），
-// -3 = 文件被删或大小变了（开着的旧句柄读被删的文件会报错，这时不当读卡出错、不卸载卡）
-static int read_recs(uint32_t off_rec, uint8_t *dst, int n)
+// -3 = 文件被删或大小变了（开着的旧句柄读被删的文件会报错，这时不当读卡出错、不卸载卡）。
+// check_size：读满后在同一次持锁里再 stat 一次，大小变了或文件没了回 -3（播放时用：旧句柄读被删 / 改过的
+// 文件不一定报错）；stat 本身出别的错算「这次没查到」，数据照用，下一块再查。卡被占着整体回 -2，不当文件变了。
+// 只有 errno 是真 I/O 错（sd_is_io_errno）才卸载卡；内存不够、打开的文件太多等只停这次播放。
+static int read_recs(uint32_t off_rec, uint8_t *dst, int n, bool check_size)
 {
     const sd_state_t st = sd_acquire_wait(200);
     if (st == SD_BUSY) return -2;
     if (st != SD_OK) return -4;
+    char full[sizeof(BOARD_SD_ROOT) + SD_PATH_MAX + 1];
+    full_path(full, sizeof(full));
     if (!s_f) {
-        char full[sizeof(BOARD_SD_ROOT) + SD_PATH_MAX + 1];
-        full_path(full, sizeof(full));
         s_f = fopen(full, "rb");
         s_f_pos = 0;
         if (!s_f) {
-            const int got = errno == ENOENT ? -3 : -1;   // 文件没了
-            if (got == -1) sd_io_failed();
+            const int e = errno;
+            const int got = e == ENOENT ? -3 : -1;   // 文件没了
+            if (sd_is_io_errno(e)) sd_io_failed();
             sd_release();
             return got;
         }
     }
-    int got = -1;
+    int got = -1, rerr = 0;
+    errno = 0;
     if (s_f_pos == off_rec || fseek(s_f, (long)off_rec * REC, SEEK_SET) == 0) {
         size_t r = fread(dst, REC, (size_t)n, s_f);
         got = ferror(s_f) ? -1 : (int)r;
         s_f_pos = off_rec + (uint32_t)(got > 0 ? got : 0);
     }
+    if (got != n) rerr = errno;
+    struct stat fst;
     if (got != n) {   // 读不满或出错：先看文件是不是被删 / 改了
-        char full[sizeof(BOARD_SD_ROOT) + SD_PATH_MAX + 1];
-        full_path(full, sizeof(full));
-        struct stat fst;
+        errno = 0;
         const int sr = stat(full, &fst);
+        const int serr = sr != 0 ? errno : 0;
         play_drop_file();
-        if ((sr != 0 && errno == ENOENT) || (sr == 0 && (uint32_t)fst.st_size != s_size)) got = -3;
-        else if (got != -1) got = -1;   // 文件没变却读不满：按读卡出错
-        if (got == -1) sd_io_failed();
+        if ((sr != 0 && serr == ENOENT) || (sr == 0 && (uint32_t)fst.st_size != s_size)) got = -3;
+        else got = -1;   // 文件没变却读不满：按读卡出错（停播）；真 I/O 错才卸载
+        if (got == -1 && (sd_is_io_errno(rerr) || sd_is_io_errno(serr))) sd_io_failed();
+    } else if (check_size) {
+        errno = 0;
+        if (stat(full, &fst) == 0) {
+            if ((uint32_t)fst.st_size != s_size) got = -3;
+        } else if (errno == ENOENT) {
+            got = -3;
+        }
+        if (got == -3) play_drop_file();
     }
     sd_release();
     return got;
 }
 
 #define READ_FAILED(g) ((g) == -1 || (g) == -3 || (g) == -4)
-
-static uint32_t file_size_now(void)
-{
-    if (sd_acquire_wait(200) != SD_OK) return UINT32_MAX;
-    char full[sizeof(BOARD_SD_ROOT) + SD_PATH_MAX + 1];
-    full_path(full, sizeof(full));
-    struct stat st;
-    uint32_t n = stat(full, &st) == 0 ? (uint32_t)st.st_size : 0;
-    sd_release();
-    return n;
-}
 
 static void do_check(void)
 {
@@ -168,7 +171,7 @@ static void do_check(void)
     for (uint32_t off = 0; off < total && !why;) {
         int want = (int)(total - off < (uint32_t)chunk ? total - off : (uint32_t)chunk);
         const int64_t t0 = esp_timer_get_time();
-        int got = read_recs(off, buf, want);
+        int got = read_recs(off, buf, want, false);
         const int64_t t1 = esp_timer_get_time();
         t_read += t1 - t0;
         if (got == -2) {   // 卡被占着：稍后再读
@@ -255,7 +258,8 @@ static void play(void)
             int room = BUF_RECS - buf_n;
             int want = (int)(s_records - next_read < (uint32_t)room ? s_records - next_read : (uint32_t)room);
             if (want > READ_RECS) want = READ_RECS;
-            int got = read_recs(next_read, s_buf + buf_n * REC, want);
+            // 读与查大小在同一次持锁里；卡被占着（-2）就下个 tick 再读，手上的约 8 千条照常送
+            int got = read_recs(next_read, s_buf + buf_n * REC, want, true);
             if (got >= 0 && got != want) got = -1;
             if (READ_FAILED(got)) {
                 hid_cancel(src);
@@ -264,12 +268,6 @@ static void play(void)
                 break;
             }
             if (got > 0) {
-                if (file_size_now() != s_size) {
-                    hid_cancel(src);
-                    why = "file_changed";
-                    msg = "播放中文件大小变了";
-                    break;
-                }
                 buf_n += got;
                 next_read += (uint32_t)got;
             }

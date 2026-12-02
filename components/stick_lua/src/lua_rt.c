@@ -18,6 +18,7 @@
 #include "stick_button.h"
 #include "stick_display.h"
 #include "stick_hid.h"
+#include "stick_sd.h"
 #include "stick_status.h"
 #include "stick_ui.h"
 #include "lua_priv.h"
@@ -451,6 +452,12 @@ static void app_fail(lrt_app_t *a)
 {
     ESP_LOGE(a->tag, "%s", s_errfull);
     lrt_timers_cancel(a);
+    // 出错（含超时）当场关应用来源：清队列、松开全部、停卡上播放（docs/lua.md「出错时松开」）。
+    // 超时后钩子每条指令都抛，应用自己的松键代码跑不到，只能在这里兜底。perm_hid 留着，重启应用时再打开
+    if (a->perm_hid) {
+        hid_app_allow(false);
+        sd_play_stop(true);
+    }
     info_set(ST_ERROR, NULL, s_errmsg);
     status_event(STATUS_APP_ERROR, -1, a->id);
 }
