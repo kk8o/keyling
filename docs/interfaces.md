@@ -218,7 +218,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - 「有动静」（空闲计时从头算）：按 BOOT；系统页、提示条、HID 安全描边在显示；`monitor.set` / `POST /v1/monitor`；整屏样张预览；改屏幕设置。前台应用改界面、主机调其它接口不算（以后的闲暇模式再细分，见 docs/ui-arch.md 第 2.8 节）。
 - 背光变化 400 ms 渐变。代码：`stick_ui/include/ui_display.h`、`src/ui_display.c`，闲暇与目标亮度在 `src/ui_model.c` 算。
 - **界面风格**（2026-12-02，docs/ui-arch.md 第 0.1 节）：系统界面（主页、监视页、系统页、状态栏、提示条、安全描边）的样子。`GET /v1/display` 回 `style`（当前风格的 id）与 `styles`（可选的，按登记顺序、默认的在最前，每项 `{"id","name","name_en"}`）；`POST` 带 `style` 就换，不认识的 id 回 400 `bad_display`（message 列出可选值），先校验全部字段、都合规才改。
-  - 现有两种：`b` 柔光（默认、出厂）；`classic` 水晶（12-02 之前的样式，先当第二套测切换；以后加 `a` 极简、`c` 仪器，`classic` 留不留由站长定）。
+  - 三种：`b` 柔光（默认、出厂）、`a` 极简、`c` 仪器（站长 12-02 定；样张 `tools/ui_styles.py`、`tools/ui_directions.py`）。12-02 之前的水晶样式只留作令牌默认值，不再给人选。
   - 存 NVS `ui` 命名空间的 `style`；开机按它选，没存过或存的 id 不认识都用 `b`。**恢复固件永远用 `b`**，不读这个设置（风格登记表 `stick_ui/src/ui_theme_reg.c` 与水晶主题都只在内核链接）。
   - 换风格**不重启**：设备持 LVGL 锁把整套系统界面按新风格拆掉重建（`ui_rebuild(UI_REBUILD_THEME)`，docs/ui-arch.md 第 2.4 节）——背景、状态栏、提示条、安全描边、主页，正在显示的系统页立即重建（不放入场动画），监视页拆掉、下次要显示时按新风格再建，样张预览撤掉。**应用画的界面（应用区）不动**。2 秒拿不到 LVGL 锁时已存、下次开机生效，回复里的 `style` 是眼下实际在用的（同 `/v1/lang`）。
   - 显示名（中英）只在接口里（`stick_apps/apps_display.c`），不上设备屏幕，不进系统界面的内置字库。

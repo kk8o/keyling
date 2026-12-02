@@ -1,0 +1,28 @@
+// 主题 C「仪器」（站长 2026-12-02 定稿；docs/ui-arch.md 第 0.1 节）：只写与 ui_tokens.def 默认值（水晶）不同的令牌。
+// 近黑点阵底、薄荷绿主色、1 px 线框不填充、方角、等宽数字。样张：tools/ui_styles.py --style C（out/ui/styles/C/）、
+// tools/ui_directions.py 的 c1–c3（主屏）。
+//   UI_SET(名字, 值)
+UI_SET(bg_top,   0x050807)
+UI_SET(bg_bot,   0x050807)
+UI_SET(bg_dot,   0x0E1813)
+UI_SET(bg_dot_step, 8)
+UI_SET(surf,     0x0A110E)
+UI_SET(surf2,    0x101A15)
+UI_SET(line,     0x1C2A23)
+UI_SET(card,     0x0A110E)
+UI_SET(toast,    0x101A15)
+UI_SET(t1,       0xE4F1EA)
+UI_SET(t2,       0x7E978A)
+UI_SET(t3,       0x5E7569)   // 系统页上调亮过（主屏样张原值 0x3E5247 太暗）
+UI_SET(ink,      0x050807)
+UI_SET(accent,   0x6EF2B0)   // 薄荷绿
+UI_SET(accent2,  0x6EF2B0)
+
+UI_SET(r_card,   3)          // 样张面板 r=3
+UI_SET(r_small,  2)
+UI_SET(surface,  3)          // 线描
+// 线描：面板框 = C_LINE 提亮（样张 0x1C2A23 + 0x0C140F），中性胶囊框 0x3A5246，语义色框 200/255；刻度暗格 0x22332A
+UI_SET(frame,    0x283E32)
+UI_SET(frame_hi, 0x3A5246)
+UI_SET(frame_opa, 200)
+UI_SET(track,    0x22332A)

@@ -16,7 +16,7 @@
 // ---------- 界面语言 ----------
 // 系统界面里的文字一律写成 L("中文", "English")（stick_ui.h 的 UI_TR）；英文名照 site/i18n/glossary.md「界面文字」。
 #define L(zh, en) UI_TR(zh, en)
-// 换语言后重画：ui_view.h 的 ui_rebuild(UI_REBUILD_LANG)（ui_lang.c 持 display_lock 时调）
+// 换语言后重画：ui_view.h 的 ui_rebuild(UI_REBUILD_LANG)（ui_lang.c 持 display_lock 时调）；换风格同样走 ui_rebuild（THEME）
 
 // ---------- 设计令牌（ui_tokens.def 是唯一来源；ui_mockup.py、gen_tokens.mjs 也读它） ----------
 // 下面的宏都在运行时读当前主题（ui_theme()），不是编译期常量：不能用在 static 初始化、case 标签、数组长度里。
@@ -52,6 +52,7 @@ lv_color_t ui_on_color(lv_color_t bg);                      // 水晶色块上�
 
 // 底色：obj 设成竖向渐变底。y0、h 是它在整屏里的纵向位置与高度，渐变按整屏 0–172 截取，上下拼接无缝。
 void ui_bg(lv_obj_t *obj, int32_t y0, int32_t h);
+void ui_bg_reset(void);   // 换主题：背景缓存作废（之后用到背景的对象都要重新 ui_bg）
 
 // ---------- 水晶部件 ----------
 // 本体上亮下深（color 混白 16% → 混黑 42%）+ 1 px 亮边 + 上半截镜面高光（白，透明度上 150 → 下 22）。
@@ -60,6 +61,7 @@ void ui_bg(lv_obj_t *obj, int32_t y0, int32_t h);
 #define UI_XTL_GLOW     0x01u   // 同色投光（阴影；动画中的部件慎用，按次计算）
 #define UI_XTL_REFRACT  0x02u   // 底部回光
 #define UI_XTL_SOFT     0x04u   // 面板：高光、亮边都淡（卡片、提示条用）
+#define UI_XTL_SOLID    0x08u   // 扁平、线描：实心本色（状态点、停止钮、进度填充；ui_ball 自带）；水晶、玻璃不看它
 lv_obj_t *ui_crystal(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, lv_color_t color,
                      uint32_t flags);
 void ui_crystal_set_color(lv_obj_t *xtl, lv_color_t color);             // 换本色（本体、亮边、回光、投光一起）
@@ -77,11 +79,64 @@ lv_obj_t *ui_chip(lv_obj_t *parent, int32_t x, int32_t y, lv_color_t color, cons
 void ui_chip_set(lv_obj_t *chip, lv_color_t color, const char *text);  // 只在变了时重画；宽度随字变
 int32_t ui_chip_width(const char *text);
 
-// 进度管：凹槽（深底 + 上沿内阴影 + 淡边）+ 水晶填充，全圆角
+// 扁平（A）、线描（C）下上面这些部件自动换画法（ui_kit.c 的 plain_color）：没有高光、回光、投光；实心 / 小圆点是本色；
+// 面板（SOFT）不填充、一道 frame 细框；有色部件深底 + 本色细框（亮色）或 frame_hi 框（中性色），字用本色（ui_on_color）；
+// ui_crystal_set_rim 的透明度换成风格的 frame_opa。线描是方角：面板 r_card、部件 r_small，r ≥ 8 的 ui_ball 是方块。
+
+// 进度管：凹槽（深底 + 上沿内阴影 + 淡边）+ 水晶填充，全圆角。扁平：贴底的 track 色细线（h ≥ 4 时高 h − 2）+ 实心填充，
+// 主色填充画成白色；线描：分段格子（max(8, w / 8) 格、间隔 2，比槽上下宽出约 1 px），亮格数按百分比
 lv_obj_t *ui_tube(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t color);
 void ui_tube_set(lv_obj_t *tube, int32_t pct, bool anim);   // pct 0–100；< 0 隐藏填充；anim 时宽度 UI_ANIM_VALUE 过渡
 void ui_tube_set_color(lv_obj_t *tube, lv_color_t color);
 lv_obj_t *ui_tube_fill(lv_obj_t *tube);   // 填充本体（水晶，不带回光），可往上挂扫光之类的子对象
+
+// 刻度环（C 仪器的环形进度、转圈，找设备的虚线圈）：n 个记号均分一圈，0° 在 12 点、顺时针。len > 0 是径向刻度
+// （外沿在半径 r、向内 len）；len = 0 是切向短划（半径 r 上、每个 dash 度长）。lw 线宽。从 start 起顺时针 span 度
+// 的记号用 on 色，其余 off 色（默认主色 / track，span 360）；对象 2r + 3 见方、圆心在 (cx, cy)
+lv_obj_t *ui_dial(lv_obj_t *parent, int32_t cx, int32_t cy, int32_t r, int32_t len, int32_t n, int32_t dash, int32_t lw);
+void ui_dial_set(lv_obj_t *dial, int32_t start, int32_t span);              // 变了才重画
+void ui_dial_style(lv_obj_t *dial, lv_color_t on, lv_color_t off, lv_opa_t opa);
+void ui_dial_move(lv_obj_t *dial, int32_t cx, int32_t cy, int32_t r);      // 换圆心、半径（扩散动画）
+// 环形进度（只在内核；系统页经 g_ui_kit_ext->ring）：圆心 cx、cy，半径 r，环宽 w。水晶、玻璃：lv_arc，白色淡槽 + color 弧（宽 w，向内）；扁平：3 px 细弧，
+// track 色槽，主色画成白色；线描：48 格刻度环，刻度长 w、以 r 为中线。ui_ring_set 的角度同 ui_dial（12 点起顺时针）
+lv_obj_t *ui_ring(lv_obj_t *parent, int32_t cx, int32_t cy, int32_t r, int32_t w, lv_color_t color);
+void ui_ring_set(lv_obj_t *ring, int32_t start, int32_t span);
+
+// ---------- 只在内核的画法（A、C）----------
+// 恢复固件永远是 B，A、C 的画法不进恢复固件：系统页与部件（恢复固件也链接）只经 g_ui_kit_ext 调它们。内核的风格登记表
+// （ui_theme_reg.c）开机挂上 &ui_kit_ext；恢复固件里是 NULL，这张表与表里的函数链接时丢掉。主屏视图（只在内核）
+// 可以直接调 ui_dial、ui_font_mono
+typedef struct {
+    void (*color)(lv_obj_t *o, lv_color_t c, uint32_t flags);                  // 扁平 / 线描的 ui_crystal 上色
+    void (*tube)(lv_obj_t *t, int32_t x, int32_t y, int32_t w, int32_t h);     // 扁平细线 / 线描格子进度
+    lv_obj_t *(*dial)(lv_obj_t *parent, int32_t cx, int32_t cy, int32_t r, int32_t len, int32_t n, int32_t dash,
+                      int32_t lw);                                             // = ui_dial
+    const lv_font_t *(*mono)(int size);                                         // = ui_font_mono
+    void (*border)(lv_obj_t *box, bool line);                                   // A 琥珀细框 / C 四角括号
+    void (*band)(int op, int32_t v, lv_obj_t *parent);                         // A、C 提示条的底色带（ui_toast.c 的 BAND_*）
+    lv_obj_t *(*ring)(lv_obj_t *parent, int32_t cx, int32_t cy, int32_t r, int32_t w, lv_color_t color);  // = ui_ring
+    void (*ring_set)(lv_obj_t *ring, int32_t start, int32_t span);              // = ui_ring_set
+    void (*spin)(lv_obj_t *parent, int32_t cx, int32_t cy, int32_t r);          // C 重启页：转动的刻度环
+    void (*id_rings)(lv_obj_t *parent);                                         // C 找设备页：扩散的虚线圈
+    lv_color_t (*badge)(lv_obj_t *ball, lv_color_t c, bool main);              // A、C 的标题徽记（圆 / 方框），返回图标色
+    void (*frame)(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h);  // C：主色 1 px 细框（配网二维码外圈）
+} ui_kit_ext_t;
+extern const ui_kit_ext_t *g_ui_kit_ext;
+extern const ui_kit_ext_t ui_kit_ext;
+
+// ---------- 等宽字体（C 仪器；只在内核，经 g_ui_kit_ext） ----------
+const lv_font_t *ui_font_c(int size);                     // 线描（C）时等宽，否则 ui_font(size)
+// 样张 ui_styles.py 的 tf()：线描（C）里 ≤ 14 字节的纯 ASCII 串，20 号以下或不含字母（纯数字、IP）用等宽；其余 Noto
+const lv_font_t *ui_font_tf(int size, const char *s);
+int32_t ui_font_text_w(const lv_font_t *f, const char *s, int32_t letter_space);   // 单行宽度（指定字体）
+void ui_label_font(lv_obj_t *l, const lv_font_t *f, int32_t x, int32_t base);      // 换字体并按基线重摆
+// 同 ui_label_at，字体按 ui_font_tf(size, txt) 选
+lv_obj_t *ui_label_tf(lv_obj_t *p, int size, lv_color_t c, const char *txt, int32_t x, int32_t base, int32_t w);
+// 站长 12-02：系统界面上单行字放不下不许用「…」截断，一律循环滚动。下面是定宽 w 的跑马灯单行标签（字体按 ui_font_tf），
+// 放得下就静止；换字用 ui_run_text（只在变了时重设，返回改没改）
+lv_obj_t *ui_label_run(lv_obj_t *p, int size, lv_color_t c, const char *txt, int32_t x, int32_t base, int32_t w);
+lv_obj_t *ui_label_run_center(lv_obj_t *p, int size, lv_color_t c, const char *txt, int32_t base);   // 左右留 UI_M、居中
+bool ui_run_text(lv_obj_t *l, const char *s);
 
 // ---------- 图标（tools/gen_icons.py 生成的 A8 线性图标，按 image_recolor 上色） ----------
 typedef enum {
@@ -94,6 +149,7 @@ typedef enum {
 extern const lv_image_dsc_t *const ui_icons_18[UI_IC__COUNT];
 extern const lv_image_dsc_t *const ui_icons_24[UI_IC__COUNT];
 extern const lv_image_dsc_t ui_logo_mark;   // 标志字形（K + 四角星），42×42，与开机页的键帽对齐
+extern const lv_image_dsc_t ui_logo_k, ui_logo_k_thin, ui_logo_star;   // 56 px 键帽里的 K（粗 / C 的细笔）、星芒（只在内核）
 // size 只有 18、24 两档：< 21 取 18，否则 24。UI_IC_NONE 隐藏
 lv_obj_t *ui_icon(lv_obj_t *parent, ui_icon_t ic, int32_t size, lv_color_t color);
 void ui_icon_set(lv_obj_t *img, ui_icon_t ic, lv_color_t color);       // 只在变了时重画

@@ -534,7 +534,7 @@ class Client:
         return self.get_json("/v1/display")
 
     def set_display(self, **fields) -> dict:
-        """只改给了的字段：brightness、dim_s、off_s。"""
+        """只改给了的字段：brightness、dim_s、off_s、style。"""
         return self.post_json("/v1/display", {k: v for k, v in fields.items() if v is not None})
 
 

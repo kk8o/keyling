@@ -7,7 +7,9 @@ from stick.client import StickError
 
 def test_display_defaults(client):
     r = ops.display(client)
-    assert r == {"ok": True, "brightness": 80, "dim_s": 60, "off_s": 300, "dim_pct": 20}
+    assert {k: r[k] for k in ("ok", "brightness", "dim_s", "off_s", "dim_pct", "style")} == \
+        {"ok": True, "brightness": 80, "dim_s": 60, "off_s": 300, "dim_pct": 20, "style": "b"}
+    assert [s["id"] for s in r["styles"]][0] == "b"
 
 
 def test_display_set_partial_keeps_others(client):
@@ -52,5 +54,26 @@ def test_cli_idle_arg():
 
 def test_cli_display_text(client):
     from stick.cli import h_display
-    assert h_display(ops.display(client)) == "亮度 80%  ·  空闲 1 分钟调暗到 20%  ·  空闲 5 分钟关背光"
+    assert h_display(ops.display(client)).split("\n")[0] == "亮度 80%  ·  空闲 1 分钟调暗到 20%  ·  空闲 5 分钟关背光"
     assert "不关背光（常亮）" in h_display(ops.display(client, dim_s=0, off_s=0))
+
+
+def test_display_style_switch(client):
+    r = ops.display(client, style="c")
+    assert r["style"] == "c" and r["changed"] and r["brightness"] == 80
+    assert ops.display(client, style="c")["changed"] is False
+    assert ops.display(client)["style"] == "c"
+
+
+def test_display_style_unknown(client):
+    with pytest.raises(StickError) as e:
+        ops.display(client, style="nope", brightness=50)
+    assert e.value.code == "bad_display" and "b" in e.value.message
+    r = ops.display(client)
+    assert r["style"] == "b" and r["brightness"] == 80   # 先校验全部，什么也没改
+
+
+def test_cli_display_shows_style(client):
+    from stick.cli import h_display
+    txt = h_display(ops.display(client))
+    assert "界面风格 b（柔光）" in txt and "c（仪器）" in txt

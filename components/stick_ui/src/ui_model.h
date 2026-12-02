@@ -80,10 +80,12 @@ typedef struct {
         uint32_t seq;
         bool     synced;     // 对过时（年份 ≥ 2024）；没对时下面几项无意义
         bool     colon_on;   // 冒号亮（每 500 ms 亮暗交替；没对时一直暗）
-        uint8_t  hour, min;
+        uint8_t  hour, min, sec;
         uint8_t  mon;        // 0–11
         uint8_t  mday;       // 1–31
         uint8_t  wday;       // 0 = 星期日
+        uint16_t year;       // 如 2026
+        int16_t  utc_off_min;   // 本地时间比 UTC 快多少分钟（C 风格的 UTC+10 标签）
     } clock;
 
     struct {

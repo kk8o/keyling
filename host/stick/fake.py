@@ -228,6 +228,10 @@ class FakeDevice:
         self.tz, self.zone = "CST-8", "Asia/Shanghai"  # NVS 里的时区，立即生效
         self.lang, self.lang_chosen = "zh", False       # NVS ui/lang（界面语言）
         self.display = {"brightness": 80, "dim_s": 60, "off_s": 300}   # NVS ui/bl、dim、off（屏幕设置）
+        self.style = "b"                                                # NVS ui/style（界面风格）
+        self.styles = [{"id": "b", "name": "柔光", "name_en": "Soft glow"},
+                       {"id": "a", "name": "极简", "name_en": "Minimal"},
+                       {"id": "c", "name": "仪器", "name_en": "Instrument"}]   # 同固件登记表（ui_theme_reg.c）
         self.usb_mode = "hid"
         self.usb_plugged = True       # 电脑是否枚举（测试可改）
         self.armed_until = 0.0
@@ -1716,6 +1720,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._err(400, "bad_json", "请求体要是对象")
         # ---- 屏幕设置（规则同固件 ui_display.c）----
         if route == ("POST", "/v1/display"):
+            ids = [s["id"] for s in dev.styles]
+            if "style" in js and js["style"] not in ids:
+                return self._err(400, "bad_display", "style 要是这几个之一：" + "、".join(ids))
             cfg = dict(dev.display)
             for k in ("brightness", "dim_s", "off_s"):
                 if k in js:
@@ -1732,8 +1739,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._err(400, "bad_display", why)
             dev.display = cfg
             dev.log(f"ui_display: 屏幕设置：亮度 {cfg['brightness']}%，{cfg['dim_s']} 秒调暗，{cfg['off_s']} 秒关")
+            if "style" in js and js["style"] != dev.style:
+                dev.style = js["style"]
+                dev.log(f"ui_theme: 界面风格 {dev.style}")
         if path == "/v1/display":
-            return self._ok(dim_pct=20, **dev.display)
+            return self._ok(dim_pct=20, style=dev.style, styles=[dict(s) for s in dev.styles], **dev.display)
         # ---- HID ----
         if path.startswith("/v1/hid"):
             dev.hid_tick()

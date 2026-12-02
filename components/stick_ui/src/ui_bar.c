@@ -1,6 +1,7 @@
 // 状态栏（layer_top，不铺底，透出背景）：左名字（恢复模式时前面加琥珀徽章），右 18 号图标从右往左排，最高优先级贴右；
 // 待确认倒计时是冰蓝小胶囊。样张 tools/ui_styles.py 的 status_bar（out/ui/styles/B/）。图标由 ui_model 选好（bar 段），这里只摆。
 // 只在系统页、应用、恢复固件主页上显示：内核的主屏（主页、监视页）不要状态栏，联网等信息收在主屏自己的版式里。
+// 三种风格同一版式；徽章、胶囊的画法由 ui_kit 按风格换，C 的名字是短英文时用等宽字体（ui_font_tf）。
 #include <stdio.h>
 #include <string.h>
 #include "ui_priv.h"
@@ -31,7 +32,7 @@ static void bar_build(lv_obj_t *parent)
     lv_obj_set_hidden(s_badge, true);
 
     const char *name = ui_name();
-    s_name_lbl = ui_label(s_bar, ui_font(UI_FONT_SMALL), UI_C_T2, name);
+    s_name_lbl = ui_label(s_bar, ui_font_tf(UI_FONT_SMALL, name), UI_C_T2, name);
     snprintf(s_name_shown, sizeof(s_name_shown), "%s", name);
     ui_label_marquee(s_name_lbl);   // 名字（宏名、应用名）放不下就滚，不加省略号
     ui_marquee_text(s_name_lbl, name);
@@ -48,7 +49,7 @@ static void bar_build(lv_obj_t *parent)
     lv_obj_set_overflow_visible(s_pill, true);
     lv_obj_set_pos(s_pill, 0, 3);
     lv_obj_set_height(s_pill, PILL_H);
-    lv_obj_set_style_radius(s_pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_radius(s_pill, ui_theme()->surface == UI_SURFACE_LINE ? UI_R_SMALL : LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_pill, UI_C_ACCENT, 0);
     lv_obj_set_style_bg_opa(s_pill, 46, 0);
     lv_obj_set_pos(ui_icon(s_pill, UI_IC_REFRESH, BAR_IC, UI_C_ACCENT), 3, 0);
@@ -56,10 +57,17 @@ static void bar_build(lv_obj_t *parent)
     lv_obj_set_hidden(s_pill, true);
 }
 
-// 换语言：只有恢复模式徽标带字（名字、图标不动，跑马灯接着滚）
+// 换主题：layer_top 整层清空后 build 重来（build 不留旧缓存：名字由 build 定，其余每 tick 跟对象本身比）
+static void bar_destroy(void)
+{
+    s_bar = s_badge = s_name_lbl = s_pill = s_pill_lbl = NULL;
+    for (int i = 0; i < BAR_SLOTS; i++) s_slot[i] = NULL;
+}
+
+// 换语言：只有恢复模式徽标带字（名字、图标不动，跑马灯接着滚）。换主题不走这里（整体 destroy → build）
 static void bar_rebuild(ui_rebuild_why_t why)
 {
-    (void)why;   // 换主题时要整体重建，等主题真能换时再补
+    (void)why;
     const char *badge = ui_status_text(STATUS_RESCUE_MODE);
     ui_chip_set(s_badge, UI_C_AMBER, badge);
     s_badge_w = ui_chip_width(badge);
@@ -97,6 +105,12 @@ static void bar_update(const ui_model_t *m, uint32_t now)
     }
     if (strcmp(s_name_shown, name) != 0) {
         snprintf(s_name_shown, sizeof(s_name_shown), "%s", name);
+        const lv_font_t *f = ui_font_tf(UI_FONT_SMALL, s_name_shown);
+        if (lv_obj_get_style_text_font(s_name_lbl, 0) != f) {
+            lv_obj_set_style_text_font(s_name_lbl, f, 0);
+            ui_label_lines(s_name_lbl, 1);
+            ui_label_base(s_name_lbl, UI_M, BAR_BASE);   // x 下面每次重摆
+        }
         ui_marquee_text(s_name_lbl, s_name_shown);
     }
     ui_color_if(s_name_lbl, mon ? UI_C_T1 : UI_C_T2);
@@ -142,5 +156,6 @@ static void bar_update(const ui_model_t *m, uint32_t now)
 }
 
 const ui_view_t ui_view_bar = {
-    .name = "bar", .layer = UI_LAYER_TOP, .build = bar_build, .update = bar_update, .rebuild = bar_rebuild,
+    .name = "bar", .layer = UI_LAYER_TOP, .build = bar_build, .update = bar_update, .destroy = bar_destroy,
+    .rebuild = bar_rebuild,
 };

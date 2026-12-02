@@ -3,7 +3,8 @@
 画法与样张同源（tools/ui_mockup.py 的 Canvas.icon，24 格、圆头线），4 倍超采样，只取亮度 × 透明度当 A8。
 Wi-Fi 分 0–3 格：没亮的弧按 30% 透明度保留，同一种颜色就能表示信号强弱。
 标志字形（K 与星芒）照 tools/ui_brand.py 的 mark()（键帽 + 星芒在 K 上斜笔的延长线上）：开机页的键帽本体用
-LVGL 对象画（ui_page_boot.c），这里只出白色字形的 A8 小图，K 与星芒分开（开机动效里星芒单独弹出、旋转）。
+LVGL 对象画（ui_page_boot.c），这里只出白色字形的 A8 小图，K 与星芒分开（开机动效里星芒单独弹出、旋转）；
+C「仪器」的线描标志另有一张细笔的 K（ui_logo_k_thin）。
 输出 components/stick_ui/icons/ui_icons.c，枚举顺序与 ui_priv.h 的 ui_icon_t 一致（改了这里要同步那里）。
 
 用法（仓库根目录）：uv run --with pillow python tools/gen_icons.py
@@ -54,14 +55,15 @@ def alpha_of(name: str, size: int, level: int) -> Image.Image:
     return ImageChops.lighter(lit, full)
 
 
-def glyph(size: int, k: bool = True, star: bool = True) -> Image.Image:
-    """标志字形的覆盖度（L，size × size，与键帽对齐）。坐标、笔宽与 ui_brand.mark() 同值（48 格设计网格）。"""
+def glyph(size: int, k: bool = True, star: bool = True, thin: bool = False) -> Image.Image:
+    """标志字形的覆盖度（L，size × size，与键帽对齐）。坐标、笔宽与 ui_brand.mark() 同值（48 格设计网格）；
+    thin = C「仪器」线描标志的细笔（3.6u，其它风格 4.4u）。"""
     n = size * ub.SS
     u = n / ub.U
     im = Image.new("L", (n, n), 0)
     d = ImageDraw.Draw(im)
     if k:
-        sw = 4.4 * u
+        sw = (3.6 if thin else 4.4) * u
         for (x0, y0), (x1, y1) in (((16.5, 12.5), (16.5, 33)), ((18, 24.5), (27.5, 15)), ((21.5, 21.5), (30, 33))):
             d.line((x0 * u, y0 * u, x1 * u, y1 * u), fill=255, width=int(sw))
             for x, y in ((x0, y0), (x1, y1)):   # 圆头
@@ -108,6 +110,8 @@ def main() -> None:
     out.append("// 开机页：K 与星芒，56 px 键帽里的位置见 gen_icons.py 的 K_BOX、STAR_BOX")
     total += a8(out, "ui_logo_k", crop(glyph(MARK_S, star=False), K_BOX))
     total += a8(out, "ui_logo_star", crop(glyph(MARK_S, k=False), STAR_BOX))
+    out.append("// C「仪器」的线描标志：K 用细笔（同一裁切框）")
+    total += a8(out, "ui_logo_k_thin", crop(glyph(MARK_S, star=False, thin=True), K_BOX))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
     print(f"{len(ICONS)} 个图标 × {len(SIZES)} 档，像素 {total} 字节 → {OUT}")

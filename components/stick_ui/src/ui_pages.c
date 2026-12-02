@@ -28,6 +28,21 @@ static const ui_page_t *const s_builtin[STATUS__COUNT] = {
     [STATUS_REBOOTING] = &ui_page_reboot,
 };
 
+// A、C 的标题徽记（通用页、配对页；只在内核，经 g_ui_kit_ext->badge 调）：A 深灰实心圆，图标白（语义色时用本色）；
+// C 本色细方框、本色图标。返回图标色
+lv_color_t ui_badge_plain(lv_obj_t *ball, lv_color_t c, bool main)
+{
+    if (ui_theme()->surface == UI_SURFACE_LINE) {
+        lv_obj_set_style_border_width(ball, 1, 0);
+        lv_obj_set_style_border_color(ball, c, 0);
+        return c;
+    }
+    lv_obj_set_style_radius(ball, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ball, UI_C_SURF2, 0);
+    lv_obj_set_style_bg_opa(ball, LV_OPA_COVER, 0);
+    return main ? UI_C_T1 : c;
+}
+
 // ---------- 通用页：渐变圆 + 白色图标、标题、说明（样张 14-generic） ----------
 static lv_obj_t *s_g_detail;
 
@@ -36,30 +51,38 @@ static void generic_build(lv_obj_t *p)
     const status_id_t id = (status_id_t)s_cur;
     const lv_color_t c = ui_color_of(id);
     // 渐变圆：主色是冰蓝 → 靛紫（同官网）、白图标；语义色（琥珀、红、绿）用纯色、深色图标
+    // A、C 见 ui_badge_plain（只在内核）
     const bool main = lv_color_eq(c, UI_C_ACCENT);
     lv_obj_t *ball = ui_box(p);
     lv_obj_set_size(ball, 44, 44);
     lv_obj_set_pos(ball, UI_W / 2 - 22, UI_PAGE_Y(70) - 22);
-    lv_obj_set_style_radius(ball, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(ball, c, 0);
-    lv_obj_set_style_bg_grad_color(ball, main ? UI_C_ACCENT2 : c, 0);
-    lv_obj_set_style_bg_grad_dir(ball, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_bg_opa(ball, LV_OPA_COVER, 0);
-    lv_obj_t *ic = ui_icon(ball, ui_icon_of(id), 24, main ? lv_color_white() : UI_C_INK);
+    lv_color_t ink = main ? lv_color_white() : UI_C_INK;
+    if (ui_theme()->surface >= UI_SURFACE_FLAT && g_ui_kit_ext) {
+        ink = g_ui_kit_ext->badge(ball, c, main);
+    } else {
+        lv_obj_set_style_radius(ball, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(ball, c, 0);
+        lv_obj_set_style_bg_grad_color(ball, main ? UI_C_ACCENT2 : c, 0);
+        lv_obj_set_style_bg_grad_dir(ball, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_opa(ball, LV_OPA_COVER, 0);
+    }
+    lv_obj_t *ic = ui_icon(ball, ui_icon_of(id), 24, ink);
     lv_obj_align(ic, LV_ALIGN_CENTER, 0, 1);
-    ui_label_center(p, UI_FONT_BODY, UI_C_T1, ui_status_text(id), UI_PAGE_Y(122));
-    s_g_detail = ui_label_center(p, UI_FONT_SMALL, UI_C_T2, "", UI_PAGE_Y(150));
+    ui_label_run_center(p, UI_FONT_BODY, UI_C_T1, ui_status_text(id), UI_PAGE_Y(122));
+    s_g_detail = ui_label_run_center(p, UI_FONT_SMALL, UI_C_T2, "", UI_PAGE_Y(150));
 }
 
 static void generic_set(int32_t value, const char *detail, uint32_t now)
 {
     (void)value;
     (void)now;
-    lv_label_set_text(s_g_detail, ui_detail_text((status_id_t)s_cur, detail));
+    ui_run_text(s_g_detail, ui_detail_text((status_id_t)s_cur, detail));
 }
 
+static void generic_gone(void) { s_g_detail = NULL; }
+
 static const ui_page_t s_generic = {
-    .view = {.name = "page", .layer = UI_LAYER_TOP, .build = generic_build},
+    .view = {.name = "page", .layer = UI_LAYER_TOP, .build = generic_build, .destroy = generic_gone},
     .set = generic_set,
 };
 
@@ -136,12 +159,30 @@ void ui_pages_update(const ui_model_t *m, uint32_t now)
     else pages_show(m, (status_id_t)m->page.id, m->page.value, m->page.detail, now);
 }
 
-// 换语言：正在显示的系统页按新语言立即重建（不放入场动画）
-void ui_pages_rebuild(uint32_t now)
+// 当前页（s_cur）立即重建：同一页，pages_show 当安静重建
+static void rebuild_cur(uint32_t now)
 {
-    if (!s_visible || s_cur < 0) return;
     char detail[STATUS_DETAIL_MAX];
     snprintf(detail, sizeof(detail), "%s", s_detail);   // pages_show 会改写 s_detail，先拷出来
     s_built_lang = -1;
     pages_show(ui_model_get(), (status_id_t)s_cur, s_value, detail, now);
+}
+
+// 换语言：正在显示的系统页按新语言立即重建（不放入场动画）
+void ui_pages_rebuild(uint32_t now)
+{
+    if (s_visible && s_cur >= 0) rebuild_cur(now);
+}
+
+// 换主题：layer_top 已整层清空（页面容器与当前页的对象都没了）。按新主题建容器（底色），正在显示的页同换语言一样
+// 立即重建：同一页算「安静重建」，不放入场动画、开机页倒计时接着走
+void ui_pages_theme(uint32_t now)
+{
+    if (s_cur_page && s_cur_page->view.destroy) s_cur_page->view.destroy();
+    s_cur_page = NULL;
+    const bool shown = s_visible && s_cur >= 0;
+    s_visible = false;
+    ui_pages_init();
+    if (shown) rebuild_cur(now);
+    else s_cur = -1;
 }

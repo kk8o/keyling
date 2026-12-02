@@ -1,5 +1,8 @@
-// HID 监视页：主屏上的一层，盖住应用区与主页（docs/interfaces.md 第 8 节「监视页」）。B 柔光版式（docs/ui-arch.md 第 0.1 节）：
-// 整屏 320×172、不显示状态栏（由编排隐藏），一张大玻璃卡片按状态换排法——
+// HID 监视页：主屏上的一层，盖住应用区与主页（docs/interfaces.md 第 8 节「监视页」）。整屏 320×172、不显示状态栏
+// （由编排隐藏）。三种界面风格各一套版式（docs/ui-arch.md 第 0.1 节），数据、缓存、显示规则共用，只有搭建与摆放分开：
+// build 时按当前主题的 surface 选一组（mon_layout_t：水晶、玻璃 → B；扁平 → A；线描 → C），换风格 destroy 后再按新风格建。
+//
+// B 柔光版式：一张大玻璃卡片按状态换排法——
 //   就绪（样张 out/ui/directions/B2.png，tools/ui_directions.py 的 b2()）：渐变播放圆、大字名字、模式 · line1、分隔线
 //     （有进度时换成进度条）、BOOT 键帽 + line2（应用设的就绪状态才带键帽：BOOT 手势归应用）；
 //   输出中（B3.png，b3()）：进度环与百分比（没有进度时是状态圆 + 键盘 / 鼠标图标）、名字、line1、输入回显
@@ -7,19 +10,30 @@
 //     HID 在输出时卡片琥珀边。四边琥珀柔光（安全标识）是 ui_border.c 画在 layer_sys 上的，这里不重复；
 //   急停面板（out/ui/styles/B/09-stopped.png，tools/ui_styles.py 的 stopped()）：红边卡片、红色停止圆、标题、原因、
 //     名字在右上、分隔线下两行说明。
+//
+// A 极简、C 仪器（无框留白 / 线框读数；字段安排沿用 B 定下的规则，见 ac_draw_main、ac_draw_stop 前的说明）：
+//   就绪（A2.png / C2.png，a2() / c2()）：A 顶行状态字、32 号大字、模式 · line1、细分隔线（有进度时是细进度线）、
+//     「BOOT」+ line2（按「 · 」拆成左右两半）；C 顶行 READY、细线、32 号大字、MODE / INFO / SRC 三栏读数、细线、
+//     [BOOT] + line2；
+//   输出中（A3.png / C3.png，a3() / c3()）：顶行状态点 + 状态（HID 在输出时琥珀「正在运行」/「LIVE」）与右边
+//     「按 BOOT 停止」/「BOOT = 急停」；line1 里有「数/数」或有进度时是大号步数（A 展示数字、C 等宽 48 号）+ 总数，
+//     A 底部白色细进度线、C 百分比 + 48 格分段进度；都没有时大字是标题、下一行是 line1。回显只用文字：
+//     A「Ctrl + S」在名字行右边，C「> KEY  Ctrl+S」/「> PTR  L-CLICK」在底行；
+//   急停面板：A 红点 + 原因、32 号标题、两行说明、红色细线；C 红点 STOP / ERROR、红线、标题、原因、两行说明。
+//   A、C 的安全标识（琥珀细框 / 四角括号）同样由 ui_border.c 画，这里不画。
+//
 // 线程模型同 stick_ui.c：状态由应用 / 主机经 ui_monitor_set 写进内存（s_mux），输入快照在 LVGL 任务里向 stick_hid 取，
 // 只在 LVGL 任务里画（mon_update，每 50 ms）。只更新变了的部件；动画只让小块区域重画。
-// 只在内核：stick_hid 登记数据源时经 ui_cover_set 挂进 UI_SLOT_MONITOR，第一次刷新时顺带把内核主页（ui_home.c 的
-// ui_view_home_b）换进主页槽；恢复固件不登记，这个文件、内核主页与展示数字字库都不链接。
+// 只在内核：stick_hid 登记数据源时经 ui_cover_set 挂进 UI_SLOT_MONITOR，每次刷新顺带让主页槽跟着当前风格（ui_home.c 的
+// ui_view_home_a / _b / _c，home_follow_theme）；恢复固件不登记，这个文件、内核主页与展示数字、等宽字库都不链接。
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "ui_priv.h"
 #include "ui_view.h"
-
-// 内核主页（ui_home.c）。合并时并进 ui_view.h 的常驻视图声明
 
 #define FLASH_MS        150     // 单击 / 点按后键帽、鼠标键亮多久
 #define RECENT_MS       400     // 最近多久内的鼠标动作算「正在」
@@ -80,6 +94,66 @@
 #define S_W         304
 #define S_H         152
 #define S_R         20
+
+// A 极简（A2、A3）：无框，左边 18–20，右边 300 / 302
+#define XA_L        20
+#define XA_R        300     // 就绪的右边
+#define XA_R3       302     // 输出中、急停的右边
+#define XA_ROOM     150     // 顶行右边的字最宽多少
+#define XA_DOT_CX   26      // 顶行状态点（样张「● 正在运行」的点）
+#define XA_DOT_CY   26
+#define XA_DOT_R    6
+#define XA_KX       44      // 状态点后的字
+#define XA_KICK_B   36      // 就绪：顶行
+#define XA_HEAD_X   18
+#define XA_HEAD_B   86      // 就绪：32 号大字
+#define XA_SUB_B    122
+#define XA_RULE_Y   136
+#define XA_ROW_B    160
+#define XA_K_B      34      // 输出中：顶行
+#define XA_NUM_X    14
+#define XA_NUM_B    112     // 大号步数（展示数字）与「/ 总数」
+#define XA_BIG_B    92      // 没有步数时的 32 号大字
+#define XA_NAME_B   142     // 名字行（右边是回显）
+#define XA_BAR_Y    154     // 底部细进度线
+#define XA_BAR_W    284
+#define XA_BAR_H    3
+// C 仪器（C2、C3）：线框读数，左边 12 / 14，右边 308 / 306
+#define XC_L        12
+#define XC_R        308     // 就绪
+#define XC_L3       14      // 输出中、急停
+#define XC_R3       306
+#define XC_ROOM     150
+#define XC_HEAD_B   24      // 就绪：标签行、细线
+#define XC_RULE_Y   32
+#define XC_TITLE_B  72      // 就绪：32 号大字
+#define XC_COL_DX   100     // 三栏读数：间距、宽、标签与值的基线
+#define XC_COL_W    92
+#define XC_COL_KB   100
+#define XC_COL_VB   124
+#define XC_RULE2_Y  134
+#define XC_ROW_B    160
+#define XC_HINT_X   90      // [BOOT] 后面的提示
+#define XC_DOT_CX   20      // 输出中、急停：顶行状态点（样张「● LIVE」）
+#define XC_DOT_CY   20
+#define XC_DOT_R    5
+#define XC_KX       38
+#define XC_K_B      26
+#define XC_K_RULE_Y 34
+#define XC_NAME_B   62      // 名字（24 号）
+#define XC_NUM_B    112     // 等宽 48 号步数、「/总数」、百分比
+#define XC_SUB_B    100     // 没有步数时的 line1
+#define XC_SEG_N    48      // 分段进度：48 格，每格 4 px、间隔 2 px，在 14–306 里居中
+#define XC_SEG_W    4
+#define XC_SEG_GAP  2
+#define XC_SEG_X    (XC_L3 + (XC_R3 - XC_L3 - (XC_SEG_N * (XC_SEG_W + XC_SEG_GAP) - XC_SEG_GAP)) / 2)
+#define XC_SEG_Y    124
+#define XC_SEG_H    9
+#define XC_ECHO_B   158     // 回显行
+#define XC_S_TITLE_B 70     // 急停：标题、原因、两行说明
+#define XC_S_WHY_B  98
+#define XC_S_L1_B   124
+#define XC_S_L2_B   160
 
 // ---------- 状态（应用 / 主机写，LVGL 任务读） ----------
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -205,6 +279,14 @@ static lv_obj_t *s_ms, *s_m_l, *s_m_r, *s_m_wheel, *s_thumb, *s_dot, *s_trail, *
 static lv_obj_t *s_stop, *s_stop_card, *s_stop_sq, *s_stop_ic, *s_stop_title, *s_stop_corner, *s_stop_sub, *s_stop_l1,
     *s_stop_l2;
 
+// A、C：与 B 同职的对象沿用上面的指针（s_rdy s_act s_stop s_stop_card s_corner s_r_head s_r_sub s_r_rule s_r_boot
+// s_r_hint s_a_head s_a_sub s_a_bot s_pct s_stop_title s_stop_corner s_stop_sub s_stop_l1 s_stop_l2），下面是多出来的
+static lv_obj_t *s_r_kick, *s_r_fill, *s_r_hint2, *s_col[3];                       // 就绪：顶行字、进度、右半提示、C 三栏
+static lv_obj_t *s_k_dot, *s_k_txt, *s_k_right, *s_num, *s_tot, *s_big, *s_echo;   // 输出中：顶行、步数、回显
+static lv_obj_t *s_bar, *s_bar_fill, *s_segs;                                      // A 细进度线、C 分段进度（48 个子对象）
+static lv_obj_t *s_stop_dot, *s_stop_tag;                                          // 急停：顶行红点与字
+static char s_style = 'b';       // 当前这套对象是哪种版式：'a' 'b' 'c'（build 时按主题的 surface 定）
+
 static int32_t s_press;          // 键帽当前画着的按下程度 0–255
 static int32_t s_boot_w;         // 就绪排法 BOOT 键帽宽
 static int32_t s_ring_to = -1;   // 进度环的目标值（0–1000），-1 = 没显示
@@ -232,17 +314,22 @@ static lv_obj_t *glass_box(lv_obj_t *p, int x, int y, int w, int h, int radius, 
     return o;
 }
 
-// 单行标签，按基线摆；w > 0 时定宽、放不下加省略号
-static lv_obj_t *text(lv_obj_t *p, int size, lv_color_t c, int x, int base, int w)
+// 单行标签，按基线摆；w > 0 时定宽。text_f 用指定字体（展示数字、等宽）。
+// 主屏上的单行字放不下一律循环滚动、不加省略号（站长 12-02）：都设成跑马灯（ui_label_marquee），改字一律走
+// ui_marquee_text（按字宽算时长）；放得下就不动。宽度随字的标签（w = 0）也设成跑马灯，以后定了宽照样会滚
+static lv_obj_t *text_f(lv_obj_t *p, const lv_font_t *f, lv_color_t c, int x, int base, int w)
 {
-    lv_obj_t *l = ui_label(p, ui_font(size), c, "");
-    if (w > 0) {
-        lv_obj_set_width(l, w);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-    }
+    lv_obj_t *l = ui_label(p, f, c, "");
+    if (w > 0) lv_obj_set_width(l, w);
+    ui_label_marquee(l);
     ui_label_lines(l, 1);
     ui_label_base(l, x, base);
     return l;
+}
+
+static lv_obj_t *text(lv_obj_t *p, int size, lv_color_t c, int x, int base, int w)
+{
+    return text_f(p, ui_font(size), c, x, base, w);
 }
 
 // ---------- 动效 ----------
@@ -449,26 +536,17 @@ static void build_stop(void)
 #undef SY
 }
 
-static void build(void)
+// B 的整套对象（s_root、s_main 已建好）
+static void b_build(void)
 {
-    // 整屏：主屏不显示状态栏，底同屏幕（柔光背景切片与 screen 共用一张）
-    s_root = ui_box(ui_screen_area());
-    lv_obj_set_size(s_root, UI_W, UI_H);
-    ui_bg(s_root, 0, UI_H);
-
-    s_main = ui_box(s_root);
-    lv_obj_set_size(s_main, UI_W, UI_H);
     s_card = ui_crystal(s_main, CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R, UI_C_CARD, UI_XTL_SOFT);
     s_corner = text(s_main, UI_FONT_SMALL, UI_C_T3, IN_R - CORNER_MAX, CORNER_B, CORNER_MAX);
     lv_obj_set_style_text_align(s_corner, LV_TEXT_ALIGN_RIGHT, 0);
     build_ready();
     build_active();
     build_stop();
-
     lv_obj_set_hidden(s_act, true);
     lv_obj_set_hidden(s_ms, true);
-    lv_obj_set_hidden(s_stop, true);
-    lv_obj_set_hidden(s_root, true);
 }
 
 // ---------- 小工具：只在变了时改 ----------
@@ -480,7 +558,7 @@ static bool set_txt(lv_obj_t *l, txt_cache_t *c, const char *t)
 {
     if (strcmp(c->s, t) == 0) return false;
     snprintf(c->s, sizeof(c->s), "%s", t);
-    lv_label_set_text(l, t);
+    ui_marquee_text(l, t);
     return true;
 }
 
@@ -533,7 +611,7 @@ static bool held(const ui_hid_snap_t *h, uint8_t code)
     return false;
 }
 
-// 用「 · 」把几段连起来：必需段总放（放不下靠标签的省略号），可选段放得下 room 才加、已经出现过的不加
+// 用「 · 」把几段连起来：必需段总放（放不下靠跑马灯滚动），可选段放得下 room 才加、已经出现过的不加
 #define SUB_MAX (UI_MON_MODE_MAX + UI_MON_LINE_MAX + UI_MON_SOURCE_MAX + 44)   // 四段 + 分隔
 typedef struct {
     const char *s;
@@ -590,6 +668,68 @@ static int s_trail_n;
 static uint32_t s_trail_seq;
 static float s_vx, s_vy;
 
+// 「只在变了时改」的缓存：都对着当前这套对象，build（第一次显示、换主题后再显示）时整体复位成 cache_reset 的样子，
+// 新对象才会被刷新。初值对应 build 刚建好时对象的样子（藏着的部件记成 hidden = true）
+static struct {
+    // draw_keys：键帽字、尾巴字与颜色、修饰键帽亮暗、排过的内容
+    txt_cache_t kcap_c, tail_c;
+    uint32_t tail_col, mod_look[4];
+    int shown_code, shown_mods, cap_state;
+    int32_t tail_x;
+    bool tail_hidden;
+    // draw_mouse
+    uint32_t c_l, c_r, c_w, m_txt_col;
+    txt_cache_t m_txt_c;
+    bool m_dot_hidden, trail_hidden, arrow_hidden;
+    // corner_set：右上角字宽
+    int32_t w_main, w_stop;
+    // draw_main
+    txt_cache_t corner_c, rh_c, rhint_c, ah_c, abot_c, pct_c;
+    uint32_t ah_col, abot_col, medal_col, sub_key;
+    int layout, rim, boot_on, medal_ic;
+    int32_t head_r, head_x;
+    bool rule_hidden, tube_hidden, ring_hidden, pct_hidden, medal_hidden, a_dot_hidden, kb_hidden, ms_hidden;
+    // draw_stop
+    txt_cache_t st_t_c, st_s_c, st_l1_c, st_l2_c, st_corner_c;
+    int32_t title_r;
+    int err;
+    // mon_update：停止面板与主卡片谁在显示（三种版式共用）
+    bool stop_hidden, main_hidden;
+} s_mc;
+
+// A、C 的「只在变了时改」：文字按指纹记（0 = 还没设过），省内部内存。-2 = 还没设过的数值
+static struct {
+    uint32_t r_kick, corner, r_head, r_sub, r_hint, col[3];
+    int r_pct;
+    uint32_t k_txt, k_right, k_col, k_dot, num, tot, big, big_col, a_head, a_head_col, a_sub, echo, echo_col, a_bot, pct;
+    int mode, bar_pct, seg_on;
+    int32_t corner_w, k_right_w, echo_w, a_bot_w, st_corner_w, name_res;
+    uint32_t st_tag, st_corner, st_title, st_sub, st_l1, st_l2;
+} s_ac;
+
+static void cache_reset(void)
+{
+    memset(&s_mc, 0, sizeof(s_mc));
+    s_mc.shown_code = s_mc.shown_mods = s_mc.cap_state = -1;
+    s_mc.tail_x = A_X;
+    s_mc.m_dot_hidden = true;
+    s_mc.w_main = s_mc.w_stop = -1;
+    s_mc.layout = s_mc.rim = s_mc.boot_on = s_mc.medal_ic = -1;
+    s_mc.head_r = s_mc.head_x = -1;
+    s_mc.tube_hidden = s_mc.medal_hidden = s_mc.a_dot_hidden = s_mc.ms_hidden = true;
+    s_mc.title_r = s_mc.err = -1;
+    s_mc.stop_hidden = true;
+    memset(&s_ac, 0, sizeof(s_ac));
+    s_ac.r_pct = s_ac.mode = s_ac.bar_pct = -2;   // seg_on 0：分段建好时全暗
+    s_ac.echo_w = s_ac.st_corner_w = s_ac.name_res = -1;
+    // 文件里其它跟着对象走的状态
+    s_press = 0;
+    s_ring_to = -1;
+    s_breath = false;
+    s_trail_n = 0;
+    s_trail_seq = 0;
+}
+
 // 右边要显示的内容：应用 / 主机设的状态，或网络来源的「实时控制」（这时字段由这里合成）
 typedef struct {
     const char *name, *mode, *source, *title, *line1, *line2;
@@ -640,12 +780,6 @@ static void ticker(const ui_hid_snap_t *h, char *line, size_t n, int32_t room)
 // 键盘回显：修饰键帽（按住或刚点按时冰蓝）+ 最后一个键（按下冰蓝、下沉，松开回弹）；后面接 alt（输出中的 line2）或最近按键
 static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
 {
-    static txt_cache_t kcap_c, tail_c;
-    static uint32_t tail_col, mod_look[4];
-    static int shown_code = -1, shown_mods = -1, cap_state = -1;
-    static int32_t tail_x = A_X;
-    static bool tail_hidden;
-
     const uint8_t code = h->nrecent ? h->recent_code[h->nrecent - 1] : 0;
     const uint8_t mods = h->nrecent ? h->recent_mods[h->nrecent - 1] : 0;
     const bool flash = recent(h->key_ms, now, FLASH_MS);
@@ -662,9 +796,9 @@ static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
     if (code >= 0xE0 && code <= 0xE7) show &= ~(1 << ((code - 0xE0) & 3));   // 最后一个键就是修饰键：不重复
 
     // 内容变了才重排：从左往右排，放不下先丢最左边的修饰键（最后一个键总留着）
-    if (code != shown_code || show != shown_mods) {
-        shown_code = code;
-        shown_mods = show;
+    if (code != s_mc.shown_code || show != s_mc.shown_mods) {
+        s_mc.shown_code = code;
+        s_mc.shown_mods = show;
         char lbl[16] = "";
         if (code) key_label(code, lbl, sizeof(lbl));
         const int32_t kw = code ? ui_text_w(lbl, UI_FONT_SMALL) + 2 * CAP_PAD : 0;
@@ -685,26 +819,26 @@ static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
         }
         lv_obj_set_hidden(s_kcap, !code);
         if (code) {
-            set_txt(lv_obj_get_child(s_kcap, 0), &kcap_c, lbl);
+            set_txt(lv_obj_get_child(s_kcap, 0), &s_mc.kcap_c, lbl);
             lv_obj_set_width(s_kcap, kw);
             lv_obj_set_x(s_kcap, x);
             x += kw + CAP_GAP;
         }
-        tail_x = x > A_X ? x + 10 - CAP_GAP : A_X;
-        lv_obj_set_x(s_tail, tail_x);
-        set_w(s_tail, IN_R - tail_x);
+        s_mc.tail_x = x > A_X ? x + 10 - CAP_GAP : A_X;
+        lv_obj_set_x(s_tail, s_mc.tail_x);
+        set_w(s_tail, IN_R - s_mc.tail_x);
     }
     for (int i = 0; i < 4; i++) {
         const int on = (lit >> i) & 1;
-        if (mod_look[i] == (uint32_t)on + 1) continue;
-        mod_look[i] = (uint32_t)on + 1;
+        if (s_mc.mod_look[i] == (uint32_t)on + 1) continue;
+        s_mc.mod_look[i] = (uint32_t)on + 1;
         cap_look(s_mcap[i], on ? 255 : 0);
     }
 
     // 最后一个键：按下立即到位，松开回弹
     const int pressed = code && (flash || held(h, code)) ? 1 : 0;
-    if (pressed != cap_state) {
-        cap_state = pressed;
+    if (pressed != s_mc.cap_state) {
+        s_mc.cap_state = pressed;
         lv_anim_delete(s_kcap, cap_press);
         if (pressed || s_press == 0) {
             s_press = -1;   // 强制重画（键帽可能刚换了字）
@@ -715,28 +849,69 @@ static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt)
     }
 
     // 尾巴：输出中的 line2，或最近按键（还没按过键时「等待按键」）
-    const int32_t room = IN_R - tail_x;
-    set_hidden(s_tail, &tail_hidden, room < 24);
+    const int32_t room = IN_R - s_mc.tail_x;
+    set_hidden(s_tail, &s_mc.tail_hidden, room < 24);
     char line[128];
     if (alt && alt[0]) snprintf(line, sizeof(line), "%s", alt);
     else if (!h->nrecent) snprintf(line, sizeof(line), "%s", L(UI_T20("等待按键"), "No keys yet"));
     else ticker(h, line, sizeof(line), room);
-    set_txt(s_tail, &tail_c, line);
-    set_txt_color(s_tail, &tail_col, h->nrecent && !(alt && alt[0]) ? UI_C_T2 : UI_C_T3);
+    set_txt(s_tail, &s_mc.tail_c, line);
+    set_txt_color(s_tail, &s_mc.tail_col, h->nrecent && !(alt && alt[0]) ? UI_C_T2 : UI_C_T3);
+}
+
+// 鼠标正在做什么（三种版式的动作说明共用）
+typedef enum { MA_NONE, MA_DRAG, MA_LEFT, MA_RIGHT, MA_MID, MA_SIDE, MA_WHEEL_UP, MA_WHEEL_DOWN, MA_ABS, MA_MOVE } mouse_act_t;
+
+static mouse_act_t mouse_act(const ui_hid_snap_t *h, uint32_t now)
+{
+    const uint8_t btn = h->btn | (recent(h->btn_ms, now, FLASH_MS) ? h->btn_last : 0);
+    const bool moving = recent(h->rel_ms, now, RECENT_MS) || recent(h->abs_ms, now, RECENT_MS);
+    if (h->btn && moving) return MA_DRAG;
+    if (btn & 0x01) return MA_LEFT;
+    if (btn & 0x02) return MA_RIGHT;
+    if (btn & 0x04) return MA_MID;
+    if (btn & 0x18) return MA_SIDE;
+    if (recent(h->wheel_ms, now, RECENT_MS)) return h->wheel_sum >= s_prev.wheel_sum ? MA_WHEEL_UP : MA_WHEEL_DOWN;
+    if (recent(h->abs_ms, now, RECENT_MS)) return MA_ABS;
+    if (recent(h->rel_ms, now, RECENT_MS)) return MA_MOVE;
+    return MA_NONE;
+}
+
+// B、A 的说明（中英）
+static const char *mouse_act_text(mouse_act_t a)
+{
+    switch (a) {
+    case MA_DRAG: return L(UI_T20("拖动中"), "Dragging");
+    case MA_LEFT: return L(UI_T20("左键"), "Left click");
+    case MA_RIGHT: return L(UI_T20("右键"), "Right click");
+    case MA_MID: return L(UI_T20("中键"), "Middle click");
+    case MA_SIDE: return L(UI_T20("侧键"), "Side click");
+    case MA_WHEEL_UP: return L(UI_T20("滚轮 上"), "Wheel up");
+    case MA_WHEEL_DOWN: return L(UI_T20("滚轮 下"), "Wheel down");
+    case MA_ABS: return L(UI_T20("绝对定位"), "Absolute");
+    case MA_MOVE: return L(UI_T20("移动"), "Moving");
+    default: return "";
+    }
+}
+
+// 最后一个输入是鼠标（不是键盘）
+static bool mouse_last(const ui_hid_snap_t *h)
+{
+    uint32_t ms = h->btn_ms;
+    if (h->wheel_ms > ms) ms = h->wheel_ms;
+    if (h->rel_ms > ms) ms = h->rel_ms;
+    if (h->abs_ms > ms) ms = h->abs_ms;
+    return ms > h->key_ms;
 }
 
 static void draw_mouse(const ui_hid_snap_t *h, uint32_t now, const char *alt)
 {
-    static uint32_t c_l, c_r, c_w, txt_col;
-    static txt_cache_t txt_c;
-    static bool dot_hidden = true, trail_hidden, arrow_hidden;
-
     const uint8_t btn = h->btn | (recent(h->btn_ms, now, FLASH_MS) ? h->btn_last : 0);
-    set_fill(s_m_l, &c_l, (btn & 0x01) ? UI_C_ACCENT : lv_color_white(), (btn & 0x01) ? LV_OPA_COVER : 50);
-    set_fill(s_m_r, &c_r, (btn & 0x02) ? UI_C_ACCENT : lv_color_white(), (btn & 0x02) ? LV_OPA_COVER : 50);
+    set_fill(s_m_l, &s_mc.c_l, (btn & 0x01) ? UI_C_ACCENT : lv_color_white(), (btn & 0x01) ? LV_OPA_COVER : 50);
+    set_fill(s_m_r, &s_mc.c_r, (btn & 0x02) ? UI_C_ACCENT : lv_color_white(), (btn & 0x02) ? LV_OPA_COVER : 50);
     const bool wheel = recent(h->wheel_ms, now, RECENT_MS);
     const bool w_on = wheel || (btn & 0x04);
-    set_fill(s_m_wheel, &c_w, w_on ? UI_C_AMBER : lv_color_white(), w_on ? LV_OPA_COVER : 70);
+    set_fill(s_m_wheel, &s_mc.c_w, w_on ? UI_C_AMBER : lv_color_white(), w_on ? LV_OPA_COVER : 70);
 
     // 绝对：缩略图里的点与最近轨迹；相对：从中心指向最近的移动方向
     const bool abs_mode = h->abs_ms && h->abs_ms >= h->rel_ms;
@@ -755,9 +930,9 @@ static void draw_mouse(const ui_hid_snap_t *h, uint32_t now, const char *alt)
             lv_line_set_points(s_trail, s_trail_pts, s_trail_n);
             lv_obj_set_pos(s_dot, (int32_t)x - 2, (int32_t)y - 2);
         }
-        set_hidden(s_dot, &dot_hidden, false);
-        set_hidden(s_trail, &trail_hidden, s_trail_n < 2);
-        set_hidden(s_arrow, &arrow_hidden, true);
+        set_hidden(s_dot, &s_mc.m_dot_hidden, false);
+        set_hidden(s_trail, &s_mc.trail_hidden, s_trail_n < 2);
+        set_hidden(s_arrow, &s_mc.arrow_hidden, true);
     } else {
         const float dx = (float)(h->rel_x - s_prev.rel_x), dy = (float)(h->rel_y - s_prev.rel_y);
         s_vx = s_vx * 0.6f + dx;
@@ -775,56 +950,39 @@ static void draw_mouse(const ui_hid_snap_t *h, uint32_t now, const char *alt)
             lv_line_set_points(s_arrow, arrow, 2);
             lv_obj_set_pos(s_dot, (int32_t)arrow[1].x - 2, (int32_t)arrow[1].y - 2);
         }
-        set_hidden(s_arrow, &arrow_hidden, !show);
-        set_hidden(s_dot, &dot_hidden, !show);
-        set_hidden(s_trail, &trail_hidden, true);
+        set_hidden(s_arrow, &s_mc.arrow_hidden, !show);
+        set_hidden(s_dot, &s_mc.m_dot_hidden, !show);
+        set_hidden(s_trail, &s_mc.trail_hidden, true);
     }
 
-    const bool moving = recent(h->rel_ms, now, RECENT_MS) || recent(h->abs_ms, now, RECENT_MS);
-    const char *t = "";
-    if (h->btn && moving) t = L(UI_T20("拖动中"), "Dragging");
-    else if (btn & 0x01) t = L(UI_T20("左键"), "Left click");
-    else if (btn & 0x02) t = L(UI_T20("右键"), "Right click");
-    else if (btn & 0x04) t = L(UI_T20("中键"), "Middle click");
-    else if (btn & 0x18) t = L(UI_T20("侧键"), "Side click");
-    else if (wheel) t = h->wheel_sum >= s_prev.wheel_sum ? L(UI_T20("滚轮 上"), "Wheel up") : L(UI_T20("滚轮 下"), "Wheel down");
-    else if (recent(h->abs_ms, now, RECENT_MS)) t = L(UI_T20("绝对定位"), "Absolute");
-    else if (recent(h->rel_ms, now, RECENT_MS)) t = L(UI_T20("移动"), "Moving");
+    const char *t = mouse_act_text(mouse_act(h, now));
     const bool act = t[0];
     if (!act && alt) t = alt;   // 没在动作时显示输出中的 line2
-    set_txt(s_m_txt, &txt_c, t);
-    set_txt_color(s_m_txt, &txt_col, act ? UI_C_T2 : UI_C_T3);
+    set_txt(s_m_txt, &s_mc.m_txt_c, t);
+    set_txt_color(s_m_txt, &s_mc.m_txt_col, act ? UI_C_T2 : UI_C_T3);
 }
 
 // 卡片右上角小字与标题宽度：有右上角字时标题让开
 static int32_t corner_set(lv_obj_t *l, txt_cache_t *c, const char *t)
 {
-    static int32_t w_main = -1, w_stop = -1;
-    int32_t *w = l == s_corner ? &w_main : &w_stop;
+    int32_t *w = l == s_corner ? &s_mc.w_main : &s_mc.w_stop;
     if (set_txt(l, c, t) || *w < 0) *w = t[0] ? LV_MIN(ui_text_w(t, UI_FONT_SMALL), CORNER_MAX) : 0;
     return *w ? IN_R - *w - 10 : IN_R;
 }
 
 static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_model_t *m, bool active, uint32_t now)
 {
-    static txt_cache_t corner_c, rh_c, rhint_c, ah_c, abot_c, pct_c;
-    static uint32_t ah_col, abot_col, medal_col, sub_key;
-    static int layout = -1, rim = -1, boot_on = -1, medal_ic = -1;
-    static int32_t head_r = -1, head_x = -1;
-    static bool rule_hidden, tube_hidden = true, ring_hidden, pct_hidden, medal_hidden = true, dot_hidden = true;
-    static bool kb_hidden, ms_hidden = true;
-
-    if (layout != (int)active) {
-        layout = active;
+    if (s_mc.layout != (int)active) {
+        s_mc.layout = active;
         lv_obj_set_hidden(s_rdy, active);
         lv_obj_set_hidden(s_act, !active);
-        head_r = -1;
-        sub_key = 0;   // 副标题按新排法重拼
+        s_mc.head_r = -1;
+        s_mc.sub_key = 0;   // 副标题按新排法重拼
     }
     // HID 在输出：卡片琥珀边（四边柔光由 ui_border.c 画）
     const int r = m->hid.border ? 1 : 0;
-    if (r != rim) {
-        rim = r;
+    if (r != s_mc.rim) {
+        s_mc.rim = r;
         if (r) ui_crystal_set_rim(s_card, UI_C_AMBER, 90);
         else ui_crystal_set_rim(s_card, lv_color_white(), ui_theme()->glass_rim);
     }
@@ -833,15 +991,15 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
     // 右上角：标题不是名字时放名字，否则（输出中排法）放模式
     const bool name_corner = v->name[0] && strcmp(head, v->name) != 0;
     const char *corner = name_corner ? v->name : active ? v->mode : "";
-    const int32_t right = corner_set(s_corner, &corner_c, corner);
+    const int32_t right = corner_set(s_corner, &s_mc.corner_c, corner);
 
     // 副标题：就绪 = 模式 · line1（· 来源 · 状态，放得下才加）；输出中 = （模式 ·）line1（· 来源）
     const char *in[] = {v->mode, v->line1, v->source, head, ui_lang() == UI_LANG_EN ? "en" : "zh"};
     const uint32_t key = hash_strs(in, 5) | 1u;   // 0 留给「要重拼」
     char sub[SUB_MAX];
-    const bool sub_changed = key != sub_key;
+    const bool sub_changed = key != s_mc.sub_key;
     if (sub_changed) {
-        sub_key = key;
+        s_mc.sub_key = key;
         const char *word = state_word(v->state);
         const piece_t rp[] = {{v->mode, false}, {v->line1, false}, {v->source, true}, {strcmp(head, word) ? word : "", true}};
         const piece_t ap[] = {{corner == v->mode ? "" : v->mode, false}, {v->line1, false}, {v->source, true}};
@@ -851,131 +1009,646 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
 
     if (!active) {
         // 就绪（B2）
-        if (right != head_r) {
-            head_r = right;
+        if (right != s_mc.head_r) {
+            s_mc.head_r = right;
             set_w(s_r_head, right - R_HEAD_X);
         }
-        set_mq(s_r_head, &rh_c, head);
-        if (sub_changed) lv_label_set_text(s_r_sub, sub);
-        set_hidden(s_r_rule, &rule_hidden, v->progress >= 0);
-        set_hidden(s_r_tube, &tube_hidden, v->progress < 0);
+        set_mq(s_r_head, &s_mc.rh_c, head);
+        if (sub_changed) ui_marquee_text(s_r_sub, sub);
+        set_hidden(s_r_rule, &s_mc.rule_hidden, v->progress >= 0);
+        set_hidden(s_r_tube, &s_mc.tube_hidden, v->progress < 0);
         ui_tube_set(s_r_tube, v->progress, true);
         // 应用设的就绪状态：BOOT 键帽 + line2（BOOT 手势归应用）；其它只有 line2
         const int b = v->app && v->line2[0] ? 1 : 0;
-        if (b != boot_on) {
-            boot_on = b;
+        if (b != s_mc.boot_on) {
+            s_mc.boot_on = b;
             lv_obj_set_hidden(s_r_boot, !b);
             const int32_t x = b ? R_ROW_X + s_boot_w + 10 : R_ROW_X;
             lv_obj_set_x(s_r_hint, x);
             set_w(s_r_hint, IN_R - x);
         }
-        set_txt(s_r_hint, &rhint_c, v->line2);
+        set_txt(s_r_hint, &s_mc.rhint_c, v->line2);
         breath_set(false);
         return;
     }
 
     // 输出中（B3）：进度环 + 百分比，没有进度时状态圆 + 键盘 / 鼠标图标
     const bool prog = v->progress >= 0;
-    set_hidden(s_ring, &ring_hidden, !prog);
-    set_hidden(s_pct, &pct_hidden, !prog);
-    set_hidden(s_medal, &medal_hidden, prog);
+    set_hidden(s_ring, &s_mc.ring_hidden, !prog);
+    set_hidden(s_pct, &s_mc.pct_hidden, !prog);
+    set_hidden(s_medal, &s_mc.medal_hidden, prog);
     if (prog) {
         ring_set(v->progress);
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", v->progress);
-        set_txt(s_pct, &pct_c, pct);
+        set_txt(s_pct, &s_mc.pct_c, pct);
     } else {
         lv_anim_delete(s_ring, ring_exec);
         s_ring_to = -1;
     }
-    uint32_t mouse_ms = h->btn_ms;
-    if (h->wheel_ms > mouse_ms) mouse_ms = h->wheel_ms;
-    if (h->rel_ms > mouse_ms) mouse_ms = h->rel_ms;
-    if (h->abs_ms > mouse_ms) mouse_ms = h->abs_ms;
-    const bool mouse = mouse_ms > h->key_ms;
+    const bool mouse = mouse_last(h);
     if (!prog) {
         const lv_color_t c = v->live ? (v->live_on ? UI_C_AMBER : UI_C_T3)
                              : v->state == UI_MON_RUNNING ? UI_C_OK : UI_C_T2;
         const uint32_t cu = lv_color_to_u32(c);
-        if (cu != medal_col) {
-            medal_col = cu;
+        if (cu != s_mc.medal_col) {
+            s_mc.medal_col = cu;
             lv_obj_set_style_bg_color(s_medal, c, 0);
             lv_obj_set_style_border_color(s_medal, c, 0);
-            medal_ic = -1;
+            s_mc.medal_ic = -1;
         }
-        if (medal_ic != (int)mouse) {
-            medal_ic = mouse;
+        if (s_mc.medal_ic != (int)mouse) {
+            s_mc.medal_ic = mouse;
             ui_icon_set(s_medal_ic, mouse ? UI_IC_MOUSE : UI_IC_KEYBOARD, ui_mix(c, lv_color_white(), 120));
         }
     }
 
     // 运行中：标题前呼吸的绿点；实时控制的标题琥珀（解锁、执行中）或灰（已上锁）
     const bool running = !v->live && v->state == UI_MON_RUNNING;
-    if (dot_hidden == running) {
-        dot_hidden = !running;
-        lv_obj_set_hidden(s_halo, dot_hidden);
-        lv_obj_set_hidden(s_ball, dot_hidden);
+    if (s_mc.a_dot_hidden == running) {
+        s_mc.a_dot_hidden = !running;
+        lv_obj_set_hidden(s_halo, s_mc.a_dot_hidden);
+        lv_obj_set_hidden(s_ball, s_mc.a_dot_hidden);
     }
     breath_set(running);
     const int32_t hx = running ? A_DOT_X : A_HEAD_X;
-    if (hx != head_x || right != head_r) {
-        head_x = hx;
-        head_r = right;
+    if (hx != s_mc.head_x || right != s_mc.head_r) {
+        s_mc.head_x = hx;
+        s_mc.head_r = right;
         lv_obj_set_x(s_a_head, hx);
         set_w(s_a_head, right - hx);
     }
-    set_mq(s_a_head, &ah_c, head);
-    set_txt_color(s_a_head, &ah_col, v->live ? (v->live_on ? UI_C_AMBER : UI_C_T2) : UI_C_T1);
-    if (sub_changed) lv_label_set_text(s_a_sub, sub);
+    set_mq(s_a_head, &s_mc.ah_c, head);
+    set_txt_color(s_a_head, &s_mc.ah_col, v->live ? (v->live_on ? UI_C_AMBER : UI_C_T2) : UI_C_T1);
+    if (sub_changed) ui_marquee_text(s_a_sub, sub);
 
     // 回显：键盘或鼠标，跟着最近的输入。HID 在输出时底行是「按 BOOT 急停」，line2 挪到回显后面
     const bool out = m->hid.border;
     const char *alt = out ? v->line2 : "";
-    set_hidden(s_kb, &kb_hidden, mouse);
-    set_hidden(s_ms, &ms_hidden, !mouse);
+    set_hidden(s_kb, &s_mc.kb_hidden, mouse);
+    set_hidden(s_ms, &s_mc.ms_hidden, !mouse);
     if (mouse) draw_mouse(h, now, alt);
     else draw_keys(h, now, alt);
     // 底行放不下（英文「Press BOOT to stop」）就往左伸到进度环下面（环底在 y=124，字顶约 133，不碰）
-    if (set_txt(s_a_bot, &abot_c, out ? L(UI_T20("按 BOOT 急停"), "Press BOOT to stop") : v->line2)) {
-        const int32_t x = LV_MAX(RING_CX - RING_R, LV_MIN(A_X, IN_R - ui_text_w(abot_c.s, UI_FONT_SMALL)));
+    if (set_txt(s_a_bot, &s_mc.abot_c, out ? L(UI_T20("按 BOOT 急停"), "Press BOOT to stop") : v->line2)) {
+        const int32_t x = LV_MAX(RING_CX - RING_R, LV_MIN(A_X, IN_R - ui_text_w(s_mc.abot_c.s, UI_FONT_SMALL)));
         lv_obj_set_x(s_a_bot, x);
         set_w(s_a_bot, IN_R - x);
     }
-    set_txt_color(s_a_bot, &abot_col, out ? UI_C_AMBER : UI_C_T2);
+    set_txt_color(s_a_bot, &s_mc.abot_col, out ? UI_C_AMBER : UI_C_T2);
+}
+
+// 停止面板的字（三种版式共用）：应用说了停止就用它的文字，否则用自动的
+typedef struct {
+    const char *title, *corner, *l1, *l2;
+    char sub[64];   // 原因（30 秒内的急停）：「BOOT 急停 · 键已松开」
+    int err;        // 应用报的是出错
+} stop_txt_t;
+
+static void stop_texts(const ui_mon_status_t *st, bool app_stop, uint32_t now, stop_txt_t *t)
+{
+    const bool why_recent = s_stop_at && (uint32_t)(now - s_stop_at) < STOP_REASON_MS;
+    t->sub[0] = 0;
+    if (why_recent) snprintf(t->sub, sizeof(t->sub), L(UI_T20("%s · 键已松开"), "%s · Keys released"), stop_reason(s_stop_why));
+    const char *stopped = L("已停止", "Stopped");
+    t->title = stopped;
+    t->err = app_stop && st->state == UI_MON_ERROR;
+    if (app_stop) {
+        t->title = st->title[0] ? st->title : t->err ? L("出错", "Error") : stopped;
+        t->l1 = st->line1;
+        t->l2 = st->line2;
+    } else {
+        t->l1 = L(UI_T20("队列已清空"), "Queue cleared");
+        t->l2 = strcmp(s_stop_why, "lease") == 0 ? L(UI_T20("主机没有续租约"), "Host didn't renew lease") : "";
+    }
+    // 名字（宏名；网络来源是「实时控制」），和标题一样就不放
+    t->corner = strcmp(s_bar_name, t->title) ? s_bar_name : "";
 }
 
 static void draw_stop(const ui_mon_status_t *st, bool app_stop, uint32_t now)
 {
-    static txt_cache_t t_c, s_c, l1_c, l2_c, corner_c;
-    static int32_t title_r = -1;
-    static int err = -1;
-    const bool why_recent = s_stop_at && (uint32_t)(now - s_stop_at) < STOP_REASON_MS;
-    char sub[64] = "";
-    if (why_recent) snprintf(sub, sizeof(sub), L(UI_T20("%s · 键已松开"), "%s · Keys released"), stop_reason(s_stop_why));
-    const char *stopped = L("已停止", "Stopped");
-    const char *title = stopped, *name = s_bar_name;
-    const int e = app_stop && st->state == UI_MON_ERROR;
-    if (app_stop) {
-        title = st->title[0] ? st->title : e ? L("出错", "Error") : stopped;
-        set_txt(s_stop_l1, &l1_c, st->line1);
-        set_txt(s_stop_l2, &l2_c, st->line2);
-    } else {
-        set_txt(s_stop_l1, &l1_c, L(UI_T20("队列已清空"), "Queue cleared"));
-        set_txt(s_stop_l2, &l2_c, strcmp(s_stop_why, "lease") == 0 ? L(UI_T20("主机没有续租约"), "Host didn't renew lease") : "");
-    }
-    // 右上角放名字（宏名；网络来源是「实时控制」），和标题一样就不放
-    const int32_t right = corner_set(s_stop_corner, &corner_c, strcmp(name, title) ? name : "");
-    if (right != title_r) {
-        title_r = right;
+    stop_txt_t t;
+    stop_texts(st, app_stop, now, &t);
+    const int e = t.err;
+    set_txt(s_stop_l1, &s_mc.st_l1_c, t.l1);
+    set_txt(s_stop_l2, &s_mc.st_l2_c, t.l2);
+    // 右上角放名字
+    const int32_t right = corner_set(s_stop_corner, &s_mc.st_corner_c, t.corner);
+    if (right != s_mc.title_r) {
+        s_mc.title_r = right;
         set_w(s_stop_title, right - 70);
     }
-    set_mq(s_stop_title, &t_c, title);
-    set_txt(s_stop_sub, &s_c, sub);
-    if (e != err) {   // 停止：白色方块；出错：感叹号
-        err = e;
+    set_mq(s_stop_title, &s_mc.st_t_c, t.title);
+    set_txt(s_stop_sub, &s_mc.st_s_c, t.sub);
+    if (e != s_mc.err) {   // 停止：白色方块；出错：感叹号
+        s_mc.err = e;
         lv_obj_set_hidden(s_stop_sq, e);
         lv_obj_set_hidden(s_stop_ic, !e);
     }
+}
+
+// ======================= A 极简、C 仪器 =======================
+// 字段安排沿用 B（上面 draw_main 的说明）：大字 = title，没有用 name，再没有用状态；名字和大字不同时放在一边（就绪的顶行右边、
+// 急停的顶行右边）；HID 在输出时顶行是琥珀的状态与「按 BOOT 停止」，line2 让到回显旁边。A、C 之间只差摆法与字体：
+// A 全用正文字体；C 的标签、数字、回显用等宽（只含 ASCII），带中文的字段（名字、line1、line2、来源）自动换回正文字体。
+
+static bool is_ascii(const char *s)
+{
+    for (; *s; s++)
+        if ((uint8_t)*s >= 0x80) return false;
+    return true;
+}
+
+// C 的字段按内容选字体：纯 ASCII 用等宽（字号取 20 / 24 / 48），带中文用正文字体（等宽字库没有中文）
+static const lv_font_t *c_font(int size, const char *s) { return is_ascii(s) ? ui_font_mono(size) : ui_font(size); }
+
+static int32_t font_w(const char *s, const lv_font_t *f, int32_t track)
+{
+    lv_point_t p;
+    lv_text_get_size(&p, s, f, track, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return p.x;
+}
+
+static int32_t label_w(lv_obj_t *l, const char *s) { return font_w(s, lv_obj_get_style_text_font(l, 0), 0); }
+
+// 换字体、按原来的基线重摆（ui_label_base 摆的；位置读样式值，不等布局刷新）
+static void font_fit(lv_obj_t *l, int size, const char *t)
+{
+    const lv_font_t *f = c_font(size, t), *old = lv_obj_get_style_text_font(l, 0);
+    if (f == old) return;
+    const int32_t base = lv_obj_get_style_y(l, 0) + lv_font_get_line_height(old) - old->base_line;
+    lv_obj_set_style_text_font(l, f, 0);
+    ui_label_lines(l, 1);
+    ui_label_base(l, lv_obj_get_style_x(l, 0), base);
+}
+
+static uint32_t key_of(const char *t) { return hash_strs(&t, 1) | 1u; }
+
+// 改字（按指纹比，不用再存一份长文字）；csize > 0 时按内容换字体（C）。改了返回 true
+static bool ac_set(lv_obj_t *l, uint32_t *key, const char *t, int csize)
+{
+    const uint32_t k = key_of(t);
+    if (*key == k) return false;
+    *key = k;
+    if (csize > 0) font_fit(l, csize, t);
+    ui_marquee_text(l, t);
+    return true;
+}
+
+// 右对齐到 right 的单行字：宽度随字、最宽 room（放不下循环滚动）；*w 记下现在的宽（空字 0）
+static bool ac_right(lv_obj_t *l, uint32_t *key, const char *t, int csize, int32_t right, int32_t room, int32_t *w)
+{
+    if (!ac_set(l, key, t, csize)) return false;
+    *w = t[0] ? LV_MIN(label_w(l, t) + 1, room) : 0;
+    set_w(l, LV_MAX(*w, 1));
+    lv_obj_set_x(l, right - *w);
+    return true;
+}
+
+static void ac_mq(lv_obj_t *l, uint32_t *key, const char *t)   // 跑马灯标签
+{
+    const uint32_t k = key_of(t);
+    if (*key == k) return;
+    *key = k;
+    ui_marquee_text(l, t);
+}
+
+static lv_obj_t *full_box(lv_obj_t *p)
+{
+    lv_obj_t *o = ui_box(p);
+    lv_obj_set_size(o, UI_W, UI_H);
+    return o;
+}
+
+static lv_obj_t *round_dot(lv_obj_t *p, int cx, int cy, int r, lv_color_t c)
+{
+    return box(p, cx - r, cy - r, 2 * r, 2 * r, c, LV_RADIUS_CIRCLE);
+}
+
+// 右对齐的单行字（宽度、位置由 ac_right 定）
+static lv_obj_t *text_r(lv_obj_t *p, const lv_font_t *f, lv_color_t c, int right, int base)
+{
+    return text_f(p, f, c, right - 1, base, 1);
+}
+
+static lv_color_t seg_dim(void) { return ui_mix(UI_C_T3, UI_C_BG_BOT, 90); }   // 分段进度的暗格（同 C 主页的秒刻度）
+
+// line1 里最后一个「数/数」（「第 12/271 步」「第 3 轮 · 第 12/271 步」「批次 3/5」）：输出中的大号步数
+static bool frac_parse(const char *s, unsigned *n, unsigned *d)
+{
+    bool ok = false;
+    for (const char *p = strchr(s, '/'); p; p = strchr(p + 1, '/')) {
+        const char *ae = p;
+        while (ae > s && ae[-1] == ' ') ae--;
+        const char *a = ae;
+        while (a > s && a[-1] >= '0' && a[-1] <= '9') a--;
+        const char *b = p + 1;
+        while (*b == ' ') b++;
+        const char *be = b;
+        while (*be >= '0' && *be <= '9') be++;
+        if (a == ae || b == be || ae - a > 6 || be - b > 6) continue;
+        *n = (unsigned)strtoul(a, NULL, 10);
+        *d = (unsigned)strtoul(b, NULL, 10);
+        ok = true;
+    }
+    return ok;
+}
+
+// line1 末尾的「 · 来源」去掉（C 就绪的 INFO 栏：来源单独一栏）
+static void strip_src(const char *line1, const char *src, char *out, size_t n)
+{
+    static const char sep[] = " · ";
+    snprintf(out, n, "%s", line1);
+    const size_t a = strlen(out), b = strlen(src), k = sizeof(sep) - 1;
+    if (b && a > b + k && strcmp(out + a - b, src) == 0 && strncmp(out + a - b - k, sep, k) == 0) out[a - b - k] = 0;
+}
+
+// 回显（A、C 只用文字）：最后一个键连同它带的与正在按住的修饰键（A「Ctrl + S」，C「> KEY  Ctrl+S」）；
+// 最后的输入是鼠标时是动作说明（C 用英文短词）。lit = 正按着 / 正在动作（字亮一档）
+static void echo_text(const ui_hid_snap_t *h, uint32_t now, bool c, char *out, size_t n, bool *lit)
+{
+    static const char *const ptr[] = {"--", "DRAG", "L-CLICK", "R-CLICK", "M-CLICK", "SIDE", "WHEEL +", "WHEEL -", "ABS", "MOVE"};
+    static const char *const arrows[] = {"Right", "Left", "Down", "Up"};
+    out[0] = 0;
+    *lit = false;
+    if (mouse_last(h)) {
+        const mouse_act_t a = mouse_act(h, now);
+        *lit = a != MA_NONE;
+        if (c) snprintf(out, n, "> PTR  %s", ptr[a]);
+        else snprintf(out, n, "%s", mouse_act_text(a));
+        return;
+    }
+    if (!h->nrecent) {
+        if (c) snprintf(out, n, "> KEY  --");
+        return;
+    }
+    const uint8_t code = h->recent_code[h->nrecent - 1], mods = h->recent_mods[h->nrecent - 1];
+    uint8_t mh = 0;
+    for (int i = 0; i < h->nkeys; i++)
+        if (h->keys[i] >= 0xE0 && h->keys[i] <= 0xE7) mh |= 1u << (h->keys[i] - 0xE0);
+    size_t k = c ? (size_t)snprintf(out, n, "> KEY  ") : 0;
+    for (int i = 0; i < 4 && k < n; i++) {   // Ctrl、Shift、Alt、Win（左右合并）；最后一个键就是修饰键时不重复
+        if (!((mods | mh) & ((1u << i) | (1u << (i + 4))))) continue;
+        if (code >= 0xE0 && code <= 0xE7 && ((code - 0xE0) & 3) == i) continue;
+        k += (size_t)snprintf(out + k, n - k, "%s%s", s_mod_names[i], c ? "+" : " + ");
+    }
+    char lbl[16];
+    if (c && code >= 0x4F && code <= 0x52) snprintf(lbl, sizeof(lbl), "%s", arrows[code - 0x4F]);   // 等宽字库没有箭头图标
+    else key_label(code, lbl, sizeof(lbl));
+    if (k < n) snprintf(out + k, n - k, "%s", lbl);
+    *lit = recent(h->key_ms, now, FLASH_MS) || held(h, code);
+}
+
+// ---------- 搭建 ----------
+// A 的大字（宏名、标题）：32 号内置字（站长 12-02 看真机：48 号偏大，且 48 号中文要走完整字库，字顶被裁）
+static const lv_font_t *a_big_font(void) { return ui_font(UI_FONT_TITLE); }
+
+static void a_build(void)
+{
+    const lv_font_t *f20 = ui_font(UI_FONT_SMALL), *f24 = ui_font(UI_FONT_BODY), *big = a_big_font();
+    // 就绪（A2）：顶行状态字、32 号大字、模式 · line1、细分隔线（有进度时换成细进度线）、BOOT + line2
+    s_rdy = full_box(s_main);
+    s_r_kick = text(s_rdy, UI_FONT_SMALL, UI_C_T2, XA_L, XA_KICK_B, XA_ROOM);
+    s_corner = text_r(s_rdy, f20, UI_C_T3, XA_R, XA_KICK_B);
+    s_r_head = text_f(s_rdy, big, UI_C_T1, XA_HEAD_X, XA_HEAD_B, XA_R - XA_HEAD_X);
+    ui_label_marquee(s_r_head);   // 宏名：放不下就滚
+    s_r_sub = text(s_rdy, UI_FONT_SMALL, UI_C_T2, XA_L, XA_SUB_B, XA_R - XA_L);
+    s_r_rule = box(s_rdy, XA_L, XA_RULE_Y, XA_R - XA_L, 1, UI_C_SURF2, 1);
+    s_r_fill = box(s_rdy, XA_L, XA_RULE_Y - 1, 0, XA_BAR_H, UI_C_T1, 1);
+    s_r_boot = text(s_rdy, UI_FONT_SMALL, UI_C_ACCENT, XA_L, XA_ROW_B, 0);
+    lv_label_set_text(s_r_boot, "BOOT");
+    s_r_hint = text(s_rdy, UI_FONT_SMALL, UI_C_T2, XA_L, XA_ROW_B, XA_R - XA_L);
+    s_r_hint2 = text_r(s_rdy, f20, UI_C_T3, XA_R, XA_ROW_B);
+
+    // 输出中（A3）：顶行状态点 + 状态与右边提示、大号步数 / 总数（或 32 号大字）、名字行 + 回显、底部细进度线
+    s_act = full_box(s_main);
+    s_k_dot = round_dot(s_act, XA_DOT_CX, XA_DOT_CY, XA_DOT_R, UI_C_T3);
+    s_k_txt = text(s_act, UI_FONT_SMALL, UI_C_T2, XA_KX, XA_K_B, XA_ROOM);
+    s_k_right = text_r(s_act, f20, UI_C_T2, XA_R3, XA_K_B);
+    s_num = text_f(s_act, ui_font_display(), UI_C_T1, XA_NUM_X, XA_NUM_B, 0);
+    lv_obj_set_style_text_letter_space(s_num, -1, 0);   // 样张 track=-2（92 号）；72 号取 -1，同主页时钟
+    s_tot = text(s_act, UI_FONT_BODY, UI_C_T2, XA_NUM_X, XA_NUM_B, 0);
+    s_big = text_f(s_act, big, UI_C_T1, XA_HEAD_X, XA_BIG_B, XA_R3 - XA_HEAD_X);
+    ui_label_marquee(s_big);
+    s_a_head = text_f(s_act, f24, UI_C_T1, XA_HEAD_X, XA_NAME_B, XA_R3 - XA_HEAD_X);
+    ui_label_marquee(s_a_head);
+    s_echo = text_r(s_act, f20, UI_C_T2, XA_R3, XA_NAME_B);
+    s_bar = box(s_act, XA_HEAD_X, XA_BAR_Y, XA_BAR_W, XA_BAR_H, UI_C_SURF2, 2);
+    s_bar_fill = box(s_bar, 0, 0, 0, XA_BAR_H, UI_C_T1, 2);
+
+    // 急停：红点 + 原因（或「已停止」）、名字在右、32 号标题、line1、红色细线、line2
+    s_stop = s_stop_card = full_box(s_root);
+    s_stop_dot = round_dot(s_stop, XA_DOT_CX, XA_DOT_CY, XA_DOT_R, UI_C_RED);
+    s_stop_tag = text(s_stop, UI_FONT_SMALL, UI_C_RED, XA_KX, XA_K_B, XA_R3 - XA_KX);
+    s_stop_corner = text_r(s_stop, f20, UI_C_T3, XA_R3, XA_K_B);
+    s_stop_title = text_f(s_stop, big, UI_C_T1, XA_HEAD_X, XA_HEAD_B, XA_R3 - XA_HEAD_X);
+    ui_label_marquee(s_stop_title);
+    s_stop_l1 = text(s_stop, UI_FONT_SMALL, UI_C_T2, XA_L, XA_SUB_B, XA_R3 - XA_L);
+    box(s_stop, XA_L, XA_RULE_Y, XA_R3 - XA_L, 1, UI_C_RED, 0);
+    s_stop_l2 = text(s_stop, UI_FONT_SMALL, UI_C_T1, XA_L, XA_ROW_B, XA_R3 - XA_L);
+}
+
+static void c_build(void)
+{
+    const lv_font_t *m20 = ui_font_mono(UI_FONT_SMALL), *m24 = ui_font_mono(UI_FONT_BODY);
+    const lv_color_t dim = seg_dim();
+    // 就绪（C2）：READY + 名字、细线、32 号大字、MODE / INFO / SRC 三栏、细线（有进度时冰蓝填一段）、[BOOT] + line2
+    s_rdy = full_box(s_main);
+    s_r_kick = text_f(s_rdy, m20, UI_C_T2, XC_L, XC_HEAD_B, 0);
+    lv_label_set_text(s_r_kick, "READY");
+    s_corner = text_r(s_rdy, m20, UI_C_T2, XC_R, XC_HEAD_B);
+    box(s_rdy, XC_L, XC_RULE_Y, XC_R - XC_L, 1, UI_C_LINE, 0);
+    s_r_head = text(s_rdy, UI_FONT_TITLE, UI_C_T1, XC_L, XC_TITLE_B, XC_R - XC_L);
+    ui_label_marquee(s_r_head);
+    static const char *const keys[3] = {"MODE", "INFO", "SRC"};
+    for (int i = 0; i < 3; i++) {
+        lv_label_set_text(text_f(s_rdy, m20, UI_C_T3, XC_L + i * XC_COL_DX, XC_COL_KB, 0), keys[i]);
+        s_col[i] = text_f(s_rdy, m20, UI_C_T1, XC_L + i * XC_COL_DX, XC_COL_VB, XC_COL_W);
+    }
+    s_r_rule = box(s_rdy, XC_L, XC_RULE2_Y, XC_R - XC_L, 1, UI_C_LINE, 0);
+    s_r_fill = box(s_rdy, XC_L, XC_RULE2_Y - 1, 0, 2, UI_C_ACCENT, 0);
+    s_r_boot = text_f(s_rdy, m20, UI_C_ACCENT, XC_L, XC_ROW_B, 0);
+    lv_label_set_text(s_r_boot, "[BOOT]");
+    s_r_hint = text_f(s_rdy, m20, UI_C_T2, XC_L, XC_ROW_B, XC_R - XC_L);
+
+    // 输出中（C3）：● LIVE 与「BOOT = 急停」、细线、名字、等宽步数 / 总数与百分比（或 line1）、48 格分段进度、回显 + line2
+    s_act = full_box(s_main);
+    s_k_dot = round_dot(s_act, XC_DOT_CX, XC_DOT_CY, XC_DOT_R, UI_C_T3);
+    s_k_txt = text_f(s_act, m20, UI_C_T2, XC_KX, XC_K_B, XC_ROOM);
+    s_k_right = text_r(s_act, m20, UI_C_T2, XC_R3, XC_K_B);
+    box(s_act, XC_L3, XC_K_RULE_Y, XC_R3 - XC_L3, 1, UI_C_LINE, 0);
+    s_a_head = text(s_act, UI_FONT_BODY, UI_C_T1, XC_L3, XC_NAME_B, XC_R3 - XC_L3);
+    ui_label_marquee(s_a_head);
+    s_num = text_f(s_act, ui_font_mono(UI_FONT_HUGE), UI_C_T1, XC_L3, XC_NUM_B, 0);
+    s_tot = text_f(s_act, m24, UI_C_T2, XC_L3, XC_NUM_B, 0);
+    s_pct = text_r(s_act, m24, UI_C_ACCENT, XC_R3, XC_NUM_B);
+    s_a_sub = text_f(s_act, m24, UI_C_T2, XC_L3, XC_SUB_B, XC_R3 - XC_L3);
+    s_segs = ui_box(s_act);
+    lv_obj_set_pos(s_segs, XC_SEG_X, XC_SEG_Y);
+    lv_obj_set_size(s_segs, XC_SEG_N * (XC_SEG_W + XC_SEG_GAP) - XC_SEG_GAP, XC_SEG_H);
+    for (int i = 0; i < XC_SEG_N; i++) box(s_segs, i * (XC_SEG_W + XC_SEG_GAP), 0, XC_SEG_W, XC_SEG_H, dim, 0);
+    s_echo = text_f(s_act, m20, UI_C_T2, XC_L3, XC_ECHO_B, XC_R3 - XC_L3);
+    s_a_bot = text_r(s_act, m20, UI_C_T3, XC_R3, XC_ECHO_B);
+
+    // 急停：红点 STOP / ERROR、名字在右、红线、标题、原因、line1、细线、line2
+    s_stop = s_stop_card = full_box(s_root);
+    s_stop_dot = round_dot(s_stop, XC_DOT_CX, XC_DOT_CY, XC_DOT_R, UI_C_RED);
+    s_stop_tag = text_f(s_stop, m20, UI_C_RED, XC_KX, XC_K_B, 0);
+    s_stop_corner = text_r(s_stop, m20, UI_C_T2, XC_R3, XC_K_B);
+    box(s_stop, XC_L3, XC_K_RULE_Y, XC_R3 - XC_L3, 1, UI_C_RED, 0);
+    s_stop_title = text(s_stop, UI_FONT_TITLE, UI_C_T1, XC_L3, XC_S_TITLE_B, XC_R3 - XC_L3);
+    ui_label_marquee(s_stop_title);
+    s_stop_sub = text_f(s_stop, m20, ui_mix(UI_C_RED, lv_color_white(), 64), XC_L3, XC_S_WHY_B, XC_R3 - XC_L3);
+    s_stop_l1 = text_f(s_stop, m20, UI_C_T2, XC_L3, XC_S_L1_B, XC_R3 - XC_L3);
+    box(s_stop, XC_L3, XC_RULE2_Y, XC_R3 - XC_L3, 1, UI_C_LINE, 0);
+    s_stop_l2 = text_f(s_stop, m20, UI_C_T1, XC_L3, XC_S_L2_B, XC_R3 - XC_L3);
+}
+
+static void ac_build(void)
+{
+    if (s_style == 'c') c_build();
+    else a_build();
+    lv_obj_set_hidden(s_act, true);
+}
+
+// ---------- 刷新 ----------
+// 就绪：A 顶行状态字（和大字一样就不放）、C 顶行 READY；名字（和大字不同时）在顶行右边
+static void ac_draw_ready(const mon_view_t *v, const char *head, const char *corner)
+{
+    const bool c = s_style == 'c';
+    if (!c) {
+        const char *w = state_word(v->state);
+        ac_set(s_r_kick, &s_ac.r_kick, strcmp(head, w) ? w : "", 0);
+    }
+    ac_right(s_corner, &s_ac.corner, corner, c ? UI_FONT_SMALL : 0, c ? XC_R : XA_R, c ? XC_ROOM : XA_ROOM, &s_ac.corner_w);
+    ac_mq(s_r_head, &s_ac.r_head, head);
+
+    if (c) {   // 三栏读数：模式、line1（去掉重复的来源）、来源；空的写「--」
+        char info[UI_MON_LINE_MAX + 1];
+        strip_src(v->line1, v->source, info, sizeof(info));
+        const char *val[3] = {v->mode[0] ? v->mode : "--", info[0] ? info : "--", v->source[0] ? v->source : "--"};
+        for (int i = 0; i < 3; i++) ac_set(s_col[i], &s_ac.col[i], val[i], UI_FONT_SMALL);
+    } else {   // 模式 · line1（· 来源，放得下才加）；状态字在顶行
+        const char *in[] = {v->mode, v->line1, v->source};
+        const uint32_t key = hash_strs(in, 3) | 1u;
+        if (key != s_ac.r_sub) {
+            s_ac.r_sub = key;
+            char sub[SUB_MAX];
+            const piece_t p[] = {{v->mode, false}, {v->line1, false}, {v->source, true}};
+            join_fit(sub, sizeof(sub), p, 3, XA_R - XA_L);
+            ui_marquee_text(s_r_sub, sub);
+        }
+    }
+
+    // 进度：A 分隔线加粗成 3 px 的细进度线（白色填充），C 细线上冰蓝填一段
+    if (v->progress != s_ac.r_pct) {
+        s_ac.r_pct = v->progress;
+        const bool p = v->progress >= 0;
+        const int32_t w = c ? XC_R - XC_L : XA_R - XA_L;
+        lv_obj_set_hidden(s_r_fill, !p);
+        if (p) lv_obj_set_width(s_r_fill, w * v->progress / 100);
+        if (!c) {
+            lv_obj_set_y(s_r_rule, p ? XA_RULE_Y - 1 : XA_RULE_Y);
+            lv_obj_set_height(s_r_rule, p ? XA_BAR_H : 1);
+        }
+    }
+
+    // 底行：应用设的就绪状态才带 BOOT（BOOT 手势归应用），后面接 line2。
+    // A 把 line2 按第一个「 · 」拆开（「单击运行 · 双击切换」）：左半跟在 BOOT 后，右半靠右、最弱色；放不下就整句放左边
+    const int b = v->app && v->line2[0] ? 1 : 0;
+    const char *in[] = {v->line2, b ? "b" : ""};
+    const uint32_t key = hash_strs(in, 2) | 1u;
+    if (key == s_ac.r_hint) return;
+    s_ac.r_hint = key;
+    lv_obj_set_hidden(s_r_boot, !b);
+    if (c) {
+        const int32_t x = b ? XC_HINT_X : XC_L;
+        font_fit(s_r_hint, UI_FONT_SMALL, v->line2);
+        lv_obj_set_x(s_r_hint, x);
+        set_w(s_r_hint, XC_R - x);
+        ui_marquee_text(s_r_hint, v->line2);
+        return;
+    }
+    const int32_t x = b ? XA_L + ui_text_w("BOOT", UI_FONT_SMALL) + 8 : XA_L;
+    char left[UI_MON_LINE_MAX + 1];
+    snprintf(left, sizeof(left), "%s", v->line2);
+    const char *right = "";
+    char *sp = strstr(left, " · ");
+    if (sp) {
+        right = v->line2 + (sp - left) + strlen(" · ");
+        *sp = 0;
+    }
+    int32_t wr = right[0] ? ui_text_w(right, UI_FONT_SMALL) + 1 : 0;
+    if (wr && x + ui_text_w(left, UI_FONT_SMALL) + 16 + wr > XA_R) {
+        snprintf(left, sizeof(left), "%s", v->line2);
+        right = "";
+        wr = 0;
+    }
+    lv_obj_set_x(s_r_hint, x);
+    set_w(s_r_hint, (wr ? XA_R - wr - 16 : XA_R) - x);
+    ui_marquee_text(s_r_hint, left);
+    ui_marquee_text(s_r_hint2, right);
+    set_w(s_r_hint2, LV_MAX(wr, 1));
+    lv_obj_set_x(s_r_hint2, XA_R - wr);
+}
+
+// C 分段进度点亮前 on 格：只重画变了的那几格
+static void segs_set(int on)
+{
+    if (on == s_ac.seg_on) return;
+    const lv_color_t lit = UI_C_ACCENT, dim = seg_dim();
+    for (int i = LV_MIN(on, s_ac.seg_on); i < LV_MAX(on, s_ac.seg_on); i++)
+        lv_obj_set_style_bg_color(lv_obj_get_child(s_segs, i), i < on ? lit : dim, 0);
+    s_ac.seg_on = on;
+}
+
+// 输出中。顶行：HID 在输出 → 琥珀点与「正在运行」（C「LIVE」）、右边「按 BOOT 停止」（C「BOOT = 急停」）；
+// 不在输出 → 实时控制：点琥珀（已解锁）/ 最弱（已上锁）、A 字是「实时控制」、C 是 ARMED / LOCKED；运行中：绿点「运行中」/ RUN；
+// 其它：灰点状态字 / READY；右边 A 放 line2（没有放模式），C 放模式。
+// 中间：line1 里有「数/数」或有进度 → 大号步数（A「128 / 271」、C「128 /271 … 47%」），名字（大字）在 A 的名字行、
+// C 的上一行，A 底部细进度线、C 48 格分段；都没有 → 大字放 A 的大字位（名字行换成 line1）/ C 照旧在上一行、下面是 line1。
+// 回显：A 在名字行右边（没有回显、HID 在输出时放 line2），C 在底行，右边跟 line2。实时控制的大字琥珀（已解锁、执行中）或灰（已上锁）
+static void ac_draw_active(const mon_view_t *v, const ui_hid_snap_t *h, const ui_model_t *m, const char *head, uint32_t now)
+{
+    const bool c = s_style == 'c', out = m->hid.border;
+    lv_color_t kc = UI_C_T2, dc;
+    const char *kt;
+    if (out) {
+        kc = dc = UI_C_AMBER;
+        kt = c ? "LIVE" : !v->live && v->state == UI_MON_RUNNING ? L(UI_T20("正在运行"), "Running") : L(UI_T20("输出中"), "Sending");
+    } else if (v->live) {
+        dc = v->live_on ? UI_C_AMBER : UI_C_T3;
+        if (c && v->live_on) kc = UI_C_AMBER;
+        kt = c ? (v->live_on ? "ARMED" : "LOCKED") : v->name;
+    } else if (v->state == UI_MON_RUNNING) {
+        dc = UI_C_OK;
+        kt = c ? "RUN" : state_word(v->state);
+    } else {
+        dc = UI_C_T3;
+        kt = c ? "READY" : state_word(v->state);
+    }
+    set_fill(s_k_dot, &s_ac.k_dot, dc, LV_OPA_COVER);
+    ac_set(s_k_txt, &s_ac.k_txt, kt, 0);
+    set_txt_color(s_k_txt, &s_ac.k_col, kc);
+    const char *kr = out ? (c ? L(UI_T20("BOOT = 急停"), "BOOT = STOP") : L(UI_T20("按 BOOT 停止"), "BOOT to stop"))
+                     : c || !v->line2[0] ? v->mode : v->line2;
+    ac_right(s_k_right, &s_ac.k_right, kr, c ? UI_FONT_SMALL : 0, c ? XC_R3 : XA_R3, c ? XC_ROOM : XA_ROOM, &s_ac.k_right_w);
+
+    // 步数与进度
+    unsigned n = 0, d = 0;
+    const bool frac = frac_parse(v->line1, &n, &d);
+    const int pct = v->progress >= 0 ? v->progress : frac && d ? (int)LV_MIN(100u, n * 100u / d) : -1;
+    const int mode = frac || pct >= 0;
+    if (mode != s_ac.mode) {
+        s_ac.mode = mode;
+        lv_obj_set_hidden(s_num, !mode);
+        lv_obj_set_hidden(s_tot, !mode);
+        if (c) {
+            lv_obj_set_hidden(s_pct, !mode);
+            lv_obj_set_hidden(s_a_sub, mode);
+        } else {
+            lv_obj_set_hidden(s_big, mode);
+            s_ac.a_head = s_ac.a_head_col = 0;   // A 的名字行换内容（名字 ↔ line1），宽度从头算
+            s_ac.name_res = -1;
+        }
+        s_ac.num = s_ac.tot = s_ac.pct = s_ac.a_sub = 0;
+    }
+    if (mode) {
+        char nb[16], tb[16], pb[16] = "";   // pb 按 int 最长算（-Wformat-truncation）
+        if (frac) {
+            snprintf(nb, sizeof(nb), "%u", n);
+            snprintf(tb, sizeof(tb), c ? "/%u" : "/ %u", d);
+            if (pct >= 0) snprintf(pb, sizeof(pb), "%d%%", pct);
+        } else {   // 只有进度：大号百分比
+            snprintf(nb, sizeof(nb), "%d%%", pct);
+            tb[0] = 0;
+        }
+        const bool a = ac_set(s_num, &s_ac.num, nb, 0), b = ac_set(s_tot, &s_ac.tot, tb, 0);
+        if (a || b) {
+            const int32_t x0 = c ? XC_L3 : XA_NUM_X;
+            lv_obj_set_x(s_tot, x0 + font_w(nb, lv_obj_get_style_text_font(s_num, 0), c ? 0 : -1) + (c ? 6 : 8));
+        }
+        if (c) {
+            int32_t w;
+            ac_right(s_pct, &s_ac.pct, pb, 0, XC_R3, XC_ROOM, &w);
+        }
+    }
+    // 进度：A 底部细进度线（白色填充），C 48 格分段
+    const int bp = mode ? pct : -1;
+    if (bp != s_ac.bar_pct) {
+        s_ac.bar_pct = bp;
+        if (c) {
+            lv_obj_set_hidden(s_segs, bp < 0);
+            if (bp >= 0) segs_set((XC_SEG_N * bp + 50) / 100);
+        } else {
+            lv_obj_set_hidden(s_bar, bp < 0);
+            if (bp >= 0) lv_obj_set_width(s_bar_fill, XA_BAR_W * bp / 100);
+        }
+    }
+
+    // 大字（名字或标题）：实时控制琥珀（已解锁、执行中）或灰（已上锁）
+    const lv_color_t hc = v->live ? (v->live_on ? UI_C_AMBER : UI_C_T2) : UI_C_T1;
+    if (!c && !mode) {   // A 没有步数：大字在大字位，名字行换成 line1
+        ac_mq(s_big, &s_ac.big, head);
+        set_txt_color(s_big, &s_ac.big_col, hc);
+        ac_mq(s_a_head, &s_ac.a_head, v->line1);
+        set_txt_color(s_a_head, &s_ac.a_head_col, UI_C_T2);
+    } else {
+        ac_mq(s_a_head, &s_ac.a_head, head);
+        set_txt_color(s_a_head, &s_ac.a_head_col, hc);
+        if (c && !mode) ac_set(s_a_sub, &s_ac.a_sub, v->line1, UI_FONT_BODY);
+    }
+
+    // 回显
+    char e[64];
+    bool lit;
+    echo_text(h, now, c, e, sizeof(e), &lit);
+    if (c) {   // 底行左边回显，右边 line2（放得下才放）
+        if (ac_set(s_echo, &s_ac.echo, e, UI_FONT_SMALL)) {
+            s_ac.echo_w = LV_MIN(label_w(s_echo, e), XC_R3 - XC_L3);
+            s_ac.a_bot = 0;   // line2 按新的回显宽度重排
+        }
+        set_txt_color(s_echo, &s_ac.echo_col, lit ? UI_C_T1 : UI_C_T2);
+        const int32_t room = XC_R3 - XC_L3 - s_ac.echo_w - 16;
+        ac_right(s_a_bot, &s_ac.a_bot, room >= 40 ? v->line2 : "", UI_FONT_SMALL, XC_R3, LV_MAX(room, 1), &s_ac.a_bot_w);
+        return;
+    }
+    // A：名字行右边是回显；没有回显、HID 又在输出（line2 让出了顶行）时放 line2。
+    // 名字行的宽只在回显变宽时收窄（跑马灯不至于每按一个键就从头滚），换排法时复原
+    const char *rt = e[0] ? e : out ? v->line2 : "";
+    ac_right(s_echo, &s_ac.echo, rt, 0, XA_R3, XA_ROOM, &s_ac.echo_w);
+    set_txt_color(s_echo, &s_ac.echo_col, lit ? UI_C_T1 : UI_C_T2);
+    const int32_t need = s_ac.echo_w ? s_ac.echo_w + 12 : 0;
+    if (need > s_ac.name_res || s_ac.name_res < 0) {
+        s_ac.name_res = LV_MAX(need, 0);
+        set_w(s_a_head, XA_R3 - XA_HEAD_X - s_ac.name_res);
+    }
+}
+
+// 停止面板（A、C）：A 顶行红点 + 原因（没有原因时「已停止」/「出错」，和标题一样就不放），名字在右；
+// C 顶行红点 STOP / ERROR、名字在右，原因在标题下面。两行说明照 B（应用的 line1 / line2，或「队列已清空」等）
+static void ac_draw_stop(const ui_mon_status_t *st, bool app_stop, uint32_t now)
+{
+    const bool c = s_style == 'c';
+    stop_txt_t t;
+    stop_texts(st, app_stop, now, &t);
+    const int32_t right = c ? XC_R3 : XA_R3, kx = c ? XC_KX : XA_KX;
+    const bool cw = ac_right(s_stop_corner, &s_ac.st_corner, t.corner, c ? UI_FONT_SMALL : 0, right, 120, &s_ac.st_corner_w);
+    const char *tag;
+    if (c) {
+        tag = t.err ? "ERROR" : "STOP";
+        ac_set(s_stop_sub, &s_ac.st_sub, t.sub, UI_FONT_SMALL);
+    } else {
+        const char *w = t.err ? L("出错", "Error") : L("已停止", "Stopped");
+        tag = t.sub[0] ? t.sub : strcmp(w, t.title) ? w : "";
+    }
+    if (ac_set(s_stop_tag, &s_ac.st_tag, tag, 0) || cw) {   // 顶行左边的字让开右边的名字
+        const int32_t room = right - (s_ac.st_corner_w ? s_ac.st_corner_w + 12 : 0) - kx;
+        set_w(s_stop_tag, LV_MIN(label_w(s_stop_tag, tag) + 1, LV_MAX(room, 1)));
+    }
+    ac_mq(s_stop_title, &s_ac.st_title, t.title);
+    ac_set(s_stop_l1, &s_ac.st_l1, t.l1, c ? UI_FONT_SMALL : 0);
+    ac_set(s_stop_l2, &s_ac.st_l2, t.l2, c ? UI_FONT_SMALL : 0);
 }
 
 static void anims_off(void)
@@ -1016,13 +1689,65 @@ static void live_view(mon_view_t *v, const ui_hid_snap_t *h)
     v->app = false;
 }
 
-// 第一次刷新（已登记数据源 = 内核）：把内核主页换进主页槽。别人换过（以后的表盘）就不动
-static void home_swap_once(void)
+// ---------- 版式选择 ----------
+// 一种版式 = 搭建（s_root、s_main 已建好，建 s_main 里的就绪 / 输出中与 s_root 上的急停面板）+ 两个摆放函数
+typedef struct {
+    void (*build)(void);
+    void (*draw_main)(const mon_view_t *v, const ui_hid_snap_t *h, const ui_model_t *m, bool active, uint32_t now);
+    void (*draw_stop)(const ui_mon_status_t *st, bool app_stop, uint32_t now);
+} mon_layout_t;
+
+// A、C 共用一组摆放函数（按 s_style 分开摆法）
+static void ac_draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_model_t *m, bool active, uint32_t now)
 {
-    static bool done;
-    if (done) return;
-    done = true;
-    if (ui_view_get(UI_SLOT_HOME) == &ui_view_home) ui_view_set(UI_SLOT_HOME, &ui_view_home_b);
+    if (s_mc.layout != (int)active) {
+        s_mc.layout = active;
+        lv_obj_set_hidden(s_rdy, active);
+        lv_obj_set_hidden(s_act, !active);
+    }
+    const char *head = v->title[0] ? v->title : v->name[0] ? v->name : state_word(v->state);
+    if (active) ac_draw_active(v, h, m, head, now);
+    else ac_draw_ready(v, head, v->name[0] && strcmp(head, v->name) ? v->name : "");
+}
+
+static const mon_layout_t s_lay_b = {b_build, draw_main, draw_stop};
+static const mon_layout_t s_lay_ac = {ac_build, ac_draw_main, ac_draw_stop};
+static const mon_layout_t *s_lay = &s_lay_b;
+
+// 主题的表面画法 → 版式：扁平 A、线描 C，其它（水晶、玻璃）B
+static char style_of_theme(void)
+{
+    const int sf = ui_theme()->surface;
+    return sf == UI_SURFACE_FLAT ? 'a' : sf == UI_SURFACE_LINE ? 'c' : 'b';
+}
+
+// 第一次要显示时、换风格后再要显示时建：按当前风格选版式，「只在变了时改」的缓存整体复位
+static void build(void)
+{
+    cache_reset();
+    s_style = style_of_theme();
+    s_lay = s_style == 'b' ? &s_lay_b : &s_lay_ac;
+    // 整屏：主屏不显示状态栏，底同屏幕（柔光背景切片、点阵与 screen 共用画法）
+    s_root = ui_box(ui_screen_area());
+    lv_obj_set_size(s_root, UI_W, UI_H);
+    ui_bg(s_root, 0, UI_H);
+    s_main = ui_box(s_root);
+    lv_obj_set_size(s_main, UI_W, UI_H);
+    s_lay->build();
+    lv_obj_set_hidden(s_stop, true);
+    lv_obj_set_hidden(s_root, true);
+}
+
+// 主页槽跟着风格：恢复固件主页（开机过渡）或某种风格的内核主页在槽里时，换成当前风格的那个。每个刷新周期看一次
+// （只比指针）：第一次刷新（已登记数据源 = 内核）换掉开机过渡用的恢复主页；换风格后 stick_ui.c 先按旧视图重建主页槽，
+// 紧接着的这一轮（刷新定时器在重画之前先跑）换成新风格的，不露出来。别人换过（以后的表盘）就不动
+static void home_follow_theme(void)
+{
+    const ui_view_t *cur = ui_view_get(UI_SLOT_HOME);
+    if (cur != &ui_view_home && cur != &ui_view_home_a && cur != &ui_view_home_b && cur != &ui_view_home_c) return;
+    const char s = style_of_theme();
+    const ui_view_t *want = s == 'a' ? &ui_view_home_a : s == 'c' ? &ui_view_home_c : &ui_view_home_b;
+    if (cur != want) ui_view_set(UI_SLOT_HOME, want);
 }
 
 // 每个刷新周期（stick_ui.c 在 ui_model_update 之后、ui_model_finish 之前调）：急停事件取这一轮快照里的
@@ -1031,7 +1756,7 @@ static void mon_update(const ui_model_t *m, uint32_t now)
     const bool stopped_new = m->hid.stop_new;
     const char *stop_why = m->hid.stop_why;
     if (!s_src) return;
-    home_swap_once();
+    home_follow_theme();
     s_prev = s_h;
     s_src(&s_h);
     const ui_hid_snap_t *h = &s_h;
@@ -1071,14 +1796,13 @@ static void mon_update(const ui_model_t *m, uint32_t now)
         return;
     }
 
-    static bool stop_hidden = true, main_hidden;
     const bool stop = auto_stop || app_stop;
-    if (stop && stop_hidden) ui_anim_enter(s_stop_card, -10, 0);   // 停止面板从上方滑入
-    set_hidden(s_stop, &stop_hidden, !stop);
-    set_hidden(s_main, &main_hidden, stop);
+    if (stop && s_mc.stop_hidden) ui_anim_enter(s_stop_card, -10, 0);   // 停止面板从上方滑入
+    set_hidden(s_stop, &s_mc.stop_hidden, !stop);
+    set_hidden(s_main, &s_mc.main_hidden, stop);
     if (stop) {
         anims_off();
-        draw_stop(&st, app_stop, now);   // 应用说了停止就用它的文字，否则用自动的
+        s_lay->draw_stop(&st, app_stop, now);   // 应用说了停止就用它的文字，否则用自动的
         return;
     }
 
@@ -1094,15 +1818,35 @@ static void mon_update(const ui_model_t *m, uint32_t now)
     if (m->hid.border) s_out_until = now + ACTIVE_MS;
     const bool out_recent = m->hid.border || (s_out_until && (int32_t)(now - s_out_until) < 0);
     const bool active = !have || st.state == UI_MON_RUNNING || out_recent;
-    draw_main(&v, h, m, active, now);
+    s_lay->draw_main(&v, h, m, active, now);
 }
 
 static bool mon_visible(void) { return s_visible; }
 static const char *mon_bar_name(void) { return s_bar_name; }
 
-// 第一次要显示时才建对象（build 空），文字每个周期按语言重算（rebuild 空）
+// 换主题（stick_ui.c 的 theme_rebuild）：整层建在 screen 上、编排不替它删，这里自己删，下次要显示时按新主题再建。
+// 状态（应用 / 主机设的、急停原因、批次标签）不动，只丢对象指针；缓存由 build 复位
+static void mon_destroy(void)
+{
+    if (s_root) lv_obj_delete(s_root);   // 动画跟着对象一起删
+    s_root = s_main = s_card = s_corner = NULL;
+    s_rdy = s_r_head = s_r_sub = s_r_rule = s_r_tube = s_r_boot = s_r_hint = NULL;
+    s_act = s_ring = s_pct = s_medal = s_medal_ic = s_halo = s_ball = s_a_head = s_a_sub = s_a_bot = NULL;
+    s_kb = s_kcap = s_tail = NULL;
+    for (int i = 0; i < 4; i++) s_mcap[i] = NULL;
+    s_ms = s_m_l = s_m_r = s_m_wheel = s_thumb = s_dot = s_trail = s_arrow = s_m_txt = NULL;
+    s_stop = s_stop_card = s_stop_sq = s_stop_ic = s_stop_title = s_stop_corner = s_stop_sub = s_stop_l1 = s_stop_l2 = NULL;
+    s_r_kick = s_r_fill = s_r_hint2 = s_col[0] = s_col[1] = s_col[2] = NULL;
+    s_k_dot = s_k_txt = s_k_right = s_num = s_tot = s_big = s_echo = NULL;
+    s_bar = s_bar_fill = s_segs = s_stop_dot = s_stop_tag = NULL;
+    s_built = s_visible = false;
+    s_breath = false;
+    s_ring_to = -1;
+}
+
+// 第一次要显示时才建对象（build 空），文字每个周期按语言重算（rebuild 空）；换主题 destroy，下次显示再建
 static const ui_cover_t s_view = {
-    .view = {.name = "monitor", .layer = UI_LAYER_SCREEN, .update = mon_update},
+    .view = {.name = "monitor", .layer = UI_LAYER_SCREEN, .update = mon_update, .destroy = mon_destroy},
     .shown = mon_visible,
     .bar_name = mon_bar_name,
 };

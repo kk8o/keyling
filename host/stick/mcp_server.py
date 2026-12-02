@@ -641,11 +641,13 @@ def stick_lang(lang: Annotated[Optional[Literal["zh", "en"]], Field(description=
 def stick_display(brightness: Annotated[Optional[int], Field(description="常亮亮度 10–100（%）")] = None,
                   dim_s: Annotated[Optional[int], Field(description="空闲多少秒调暗；0 = 不调暗；否则 10–86400")] = None,
                   off_s: Annotated[Optional[int], Field(description="空闲多少秒关背光；0 = 不关（常亮）；否则 10–86400 且大于 dim_s")] = None,
+                  style: Annotated[Optional[str], Field(description="界面风格 id（如 b 柔光）；可选的见回复的 styles")] = None,
                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """屏幕设置（只在内核）：常亮亮度、空闲多久调暗（到 20%）、多久关背光。只关背光，设备照常运行。
+    """屏幕设置（只在内核）：常亮亮度、空闲多久调暗（到 20%）、多久关背光、界面风格。只关背光，设备照常运行。
     都不给只看；给了的才改，存进设备、立即生效，内核与恢复固件都照它点背光。出厂 80% / 60 秒 / 300 秒。
-    要设备一直亮着当小屏幕用：dim_s=0、off_s=0。不合规回 bad_display（见 message）。"""
-    return _do(lambda: ops.display(_client(device, url, key), brightness, dim_s, off_s))
+    要设备一直亮着当小屏幕用：dim_s=0、off_s=0。换 style 不重启：系统界面立即按新风格重建，应用画的界面不动；
+    恢复固件的风格固定是 b。不合规回 bad_display（见 message）。"""
+    return _do(lambda: ops.display(_client(device, url, key), brightness, dim_s, off_s, style))
 
 
 # ==== 文件 ====

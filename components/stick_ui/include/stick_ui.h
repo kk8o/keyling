@@ -39,6 +39,18 @@ esp_err_t ui_lang_set_code(const char *code);
 // 按当前语言取一句：UI_TR("恢复模式", "Rescue mode")。两句都要是常量（字库子集按字面量收字）。
 #define UI_TR(zh, en) (ui_lang() == UI_LANG_EN ? (en) : (zh))
 
+// ---- 界面风格（docs/interfaces.md 第 4 节「屏幕设置」；docs/ui-arch.md 第 0.1 节） ----
+// 只在内核：存 NVS ui/style，开机按它选；没存过或存的不认识用默认 b（B 柔光）。恢复固件永远用 b，这一组函数不链接进去。
+// 风格的 id 只用小写 ASCII；显示名（中英）在接口层（stick_apps 的 /v1/display），不进系统界面的内置字库。
+#define UI_THEME_DEFAULT_ID "b"
+int ui_theme_count(void);
+const char *ui_theme_id_at(int i);   // 第 i 个风格的 id（登记顺序，默认的在最前）；越界 NULL
+const char *ui_theme_id(void);       // 当前风格
+bool ui_theme_known(const char *id);
+// 存 NVS 并立即按新风格重建整套系统界面（不重启；应用区 ui_app_root 及其子对象不动）。内部拿 display_lock，别先持锁。
+// 返回 ESP_ERR_INVALID_ARG（不认识的 id）、NVS 错误、ESP_ERR_TIMEOUT（2 秒拿不到 LVGL 锁：已存，下次开机生效）
+esp_err_t ui_theme_set_id(const char *id);
+
 // 字号阶梯（1.47 寸屏约 247 ppi，按一臂远可读定）
 #define UI_FONT_SMALL 20  // 次要：标签、提示、状态栏
 #define UI_FONT_BODY  24  // 正文
@@ -48,6 +60,10 @@ esp_err_t ui_lang_set_code(const char *code);
 // 中文字体（含 ASCII；图标回落到 Montserrat 符号）：size 取 20、24、32、48；其它值取不大于它的最近一档（小于 20 取 20）
 const lv_font_t *ui_font(int size);
 const lv_font_t *ui_font_display(void);  // 展示数字（约 72 号，只含 0–9 : / % - 空格）：只在内核的主屏用，恢复固件不链接
+// C「仪器」风格的等宽字体（Cascadia Mono 子集：可打印 ASCII；只在内核，恢复固件不链接）。size 取 20、24、32、48，
+// 其它值取不大于它的最近一档；中文不在里面（中文照旧用 ui_font）
+const lv_font_t *ui_font_mono(int size);
+const lv_font_t *ui_font_display_mono(void);   // C 风格的大号等宽数字（约 78 号，字符同 ui_font_display），只在内核
 
 // 给某一档挂上完整字库（如存储区 TTF 用 tiny_ttf 建的同号字体），补内置子集没有的字；NULL 撤掉。
 // size 必须是 20、24、32、48 之一。要先 display_lock。

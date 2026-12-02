@@ -130,8 +130,18 @@ function Display() {
   const setOff = v => save(v && d.dim_s && v <= d.dim_s ? { off_s: v, dim_s: [...DIM_OPTS].reverse().find(o => o && o < v) || 0 } : { off_s: v });
   const opts = (list, cur) => [...new Set([...list, cur])].map(v => html`<option value=${v} selected=${v === cur}>${durTxt(v)}</option>`);
   const preset = (txt, p) => html`<button class="btn sm ghost" onClick=${() => save(p)}>${txt}</button>`;
+  // 界面风格：设备屏幕的样子，换了立即生效（不重启）；色块示意每种风格（与设备上的主题令牌同色）
+  const SWATCH = {
+    b: 'linear-gradient(135deg,#5CCBFF,#A397FF)', a: 'linear-gradient(135deg,#F4F4F2 50%,#0A0A0B 50%)',
+    c: 'repeating-linear-gradient(90deg,#6EF2B0 0 3px,#050807 3px 6px)',
+  };
+  const styleBtn = s => html`<button class=${'btn sm' + (s.id === d.style ? '' : ' ghost')} title=${s.id}
+      onClick=${() => s.id !== d.style && save({ style: s.id })}>
+    <span style=${`display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;vertical-align:-2px;border:1px solid var(--line);background:${SWATCH[s.id] || 'var(--surface-2)'}`}></span>${L(s.name, s.name_en)}</button>`;
   return html`<div class="card"><div class="row"><${Icon} n="screen" /><h2 class="grow">${L('屏幕', 'Screen')}</h2></div>
     ${!d ? html`<div class="empty">${L('读取中…', 'Loading…')}</div>` : html`
+      ${d.styles && d.styles.length > 1 && html`<div class="kv" style="margin-top:8px"><span>${L('界面风格', 'Style')}</span>
+        <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${d.styles.map(styleBtn)}</div></div>`}
       <div class="kv" style="margin-top:8px"><span>${L('亮度', 'Brightness')} ${bl}%</span>
         <input type="range" min="10" max="100" step="5" value=${bl} style="max-width:220px"
           onInput=${e => setBl(+e.target.value)} onChange=${e => save({ brightness: +e.target.value })} /></div>

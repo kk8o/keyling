@@ -252,9 +252,16 @@ const ui_model_t *ui_model_update(uint32_t now)
             v.synced = tm.tm_year + 1900 >= 2024;   // 还没对时：时钟停在 1970 年
             v.hour = (uint8_t)tm.tm_hour;
             v.min = (uint8_t)tm.tm_min;
+            v.sec = (uint8_t)tm.tm_sec;
             v.mon = (uint8_t)tm.tm_mon;
             v.mday = (uint8_t)tm.tm_mday;
             v.wday = (uint8_t)tm.tm_wday;
+            v.year = (uint16_t)(tm.tm_year + 1900);
+            // 时区偏移：本地与 UTC 的分钟差，跨日按年内天数差（跨年时 ±1）
+            struct tm g;
+            gmtime_r(&t, &g);
+            int dd = tm.tm_year != g.tm_year ? (tm.tm_year > g.tm_year ? 1 : -1) : tm.tm_yday - g.tm_yday;
+            v.utc_off_min = (int16_t)(dd * 1440 + (tm.tm_hour - g.tm_hour) * 60 + (tm.tm_min - g.tm_min));
         }
         v.colon_on = v.synced && now / 500 % 2 == 0;
         COMMIT(m->clock, v, fresh);

@@ -8,7 +8,7 @@
 
 文字不小于 20 px（站长 11-30 定的可读下限）。形状 4 倍超采样再缩小，文字原尺寸直接画（近似设备）。
 用法（仓库根目录）：uv run --with pillow python tools/ui_directions.py
-输出 out/ui/directions/：A1.png … C3.png（原尺寸，推设备用）、sheet.png（2 倍拼版）。
+输出 out/ui/directions/：A1.png … C3.png（原尺寸，推设备用）、sheet.png（2 倍拼版）；英文版在 out/ui/directions/en/。
 """
 from __future__ import annotations
 
@@ -31,6 +31,16 @@ AMBER = 0xFFB020                                          # 安全色：三个�
 TIME, DATE_ZH, DATE_ISO = "14:32", "12月2日 星期三", "2026-12-02"
 MACRO, MODE, STEPS = "画图测试", "单次", 271
 DONE = 128
+EN = False   # 英文版（main 里第二遍跑）
+
+
+def T(zh: str, en: str) -> str:
+    return en if EN else zh
+
+
+def mac() -> str:
+    """宏名是用户内容：英文样张用英文名。"""
+    return T(MACRO, "Paint test")
 
 
 def rgb(c: int, a: int = 255) -> tuple:
@@ -116,8 +126,9 @@ class Canvas:
         return sum(font.getlength(ch) for ch in s) + track * (len(s) - 1) if track else font.getlength(s)
 
     def save(self, name: str):
-        OUT.mkdir(parents=True, exist_ok=True)
-        self.im.convert("RGB").save(OUT / f"{name}.png")
+        out = OUT / "en" if EN else OUT
+        out.mkdir(parents=True, exist_ok=True)
+        self.im.convert("RGB").save(out / f"{name}.png")
         return self.im
 
 
@@ -129,38 +140,39 @@ def a1():
     c = Canvas(A_BG)
     f = sans(92, 300)
     c.text(16, 108, TIME, f, A_T1, track=-2)
-    c.text(20, 146, DATE_ZH, sans(20, 400), A_T2)
+    c.text(20, 146, T(DATE_ZH, "Wednesday, Dec 2"), sans(20, 400), A_T2)
     c.shape(lambda d, s: d.ellipse((298 * s, 14 * s, 304 * s, 20 * s), fill=rgb(A_ACC)))   # 在线：一个点
     return c.save("A1")
 
 
 def a2():
     c = Canvas(A_BG)
-    c.text(20, 36, "就绪", sans(20, 400), A_T2)
-    c.text(18, 92, MACRO, sans(48, 500), A_T1)
-    c.text(20, 122, f"{MODE} · {STEPS} 步", sans(20, 400), A_T2)
+    c.text(20, 36, T("就绪", "Ready"), sans(20, 400), A_T2)
+    c.text(18, 92, mac(), sans(48, 500), A_T1)
+    c.text(20, 122, T(f"{MODE} · {STEPS} 步", f"Once · {STEPS} steps"), sans(20, 400), A_T2)
     c.shape(lambda d, s: d.rectangle((20 * s, 136 * s, 300 * s, 137 * s - 1), fill=rgb(0x1E1E1E)))
     f = sans(20, 500)
     x = 20
-    c.text(x, 160, "单击", f, A_T2)
-    x += c.width("单击 ", f)
+    pre, post = T("单击", "Click"), T("运行", "to run")
+    c.text(x, 160, pre, f, A_T2)
+    x += c.width(pre + " ", f)
     c.text(x, 160, "BOOT", f, A_ACC)
     x += c.width("BOOT ", f)
-    c.text(x, 160, "运行", f, A_T2)
-    c.text(300, 160, "双击换下一个", f, A_T3, anchor="rs")
+    c.text(x, 160, post, f, A_T2)
+    c.text(300, 160, T("双击换下一个", "2× next"), f, A_T3, anchor="rs")
     return c.save("A2")
 
 
 def a3():
     c = Canvas(A_BG)
     c.rrect(1, 1, W - 2, H - 2, 12, outline=rgb(AMBER), width=2)          # 安全标识：琥珀细框
-    c.text(18, 34, "● 正在运行", sans(20, 500), AMBER)
-    c.text(302, 34, "按 BOOT 停止", sans(20, 400), A_T2, anchor="rs")
+    c.text(18, 34, T("● 正在运行", "● Running"), sans(20, 500), AMBER)
+    c.text(302, 34, T("按 BOOT 停止", "BOOT to stop"), sans(20, 400), A_T2, anchor="rs")
     f = sans(76, 300)
     c.text(14, 112, str(DONE), f, A_T1, track=-2)
     w = c.width(str(DONE), f, -2)
     c.text(14 + w + 8, 112, f"/ {STEPS}", sans(24, 400), A_T2)
-    c.text(18, 142, MACRO, sans(24, 500), A_T1)
+    c.text(18, 142, mac(), sans(24, 500), A_T1)
     c.text(302, 142, "Ctrl + S", sans(20, 400), A_T2, anchor="rs")
     pct = DONE / STEPS
     c.shape(lambda d, s: d.rounded_rectangle((18 * s, 154 * s, 302 * s, 157 * s), 2 * s, fill=rgb(0x222222)))
@@ -238,9 +250,9 @@ def b_grad_circle(c: Canvas, cx, cy, r):
 def b1():
     c = b_bg()
     c.text(160, 98, TIME, sans(72, 500), B_T1, anchor="ms", track=-1)
-    c.text(160, 128, DATE_ZH, sans(20, 400), B_T2, anchor="ms")
+    c.text(160, 128, T(DATE_ZH, "Wednesday, Dec 2"), sans(20, 400), B_T2, anchor="ms")
     f = sans(20, 500)
-    label = f"▶  {MACRO}"
+    label = f"▶  {mac()}"
     w = c.width(label, f) + 28
     x = 160 - w / 2
     c.rrect(x, 140, w, 26, 13, fill=rgb(0xFFFFFF, 26))
@@ -254,8 +266,8 @@ def b2():
     b_card(c, 12, 12, 296, 148)
     b_grad_circle(c, 52, 58, 24)
     c.shape(lambda d, s: d.polygon([(46 * s, 47 * s), (46 * s, 69 * s), (64 * s, 58 * s)], fill=rgb(0xFFFFFF)))
-    c.text(90, 56, MACRO, sans(32, 600), B_T1)
-    c.text(91, 82, f"{MODE} · {STEPS} 步 · 就绪", sans(20, 400), B_T2)
+    c.text(90, 56, mac(), sans(32, 600), B_T1)
+    c.text(91, 82, T(f"{MODE} · {STEPS} 步 · 就绪", f"Once · {STEPS} steps"), sans(20, 400), B_T2)
     c.shape(lambda d, s: d.rectangle((28 * s, 104 * s, 292 * s, 105 * s - 1), fill=rgb(0xFFFFFF, 30)))
     # BOOT 键帽 + 提示
     f = sans(20, 600)
@@ -263,7 +275,7 @@ def b2():
     c.rrect(28, 116, kw, 28, 9, fill=rgb(0xFFFFFF, 30))
     c.rrect(28, 116, kw, 28, 9, outline=rgb(0xFFFFFF, 70), width=1)
     c.text(28 + kw / 2, 137, "BOOT", f, B_T1, anchor="ms")
-    c.text(28 + kw + 10, 137, "单击运行 · 双击切换", sans(20, 400), B_T2)
+    c.text(28 + kw + 10, 137, T("单击运行 · 双击切换", "1× run · 2× next"), sans(20, 400), B_T2)
     return c.save("B2")
 
 
@@ -280,8 +292,8 @@ def b3():
     c.shape(lambda d, s: d.arc(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), -90, -90 + 360 * pct,
                                fill=rgb(B_ACC0), width=wdt * s))
     c.text(cx, cy + 8, f"{round(pct * 100)}%", sans(24, 600), B_T1, anchor="ms")
-    c.text(120, 54, MACRO, sans(24, 600), B_T1)
-    c.text(121, 80, f"第 {DONE} / {STEPS} 步", sans(20, 400), B_T2)
+    c.text(120, 54, mac(), sans(24, 600), B_T1)
+    c.text(121, 80, T(f"第 {DONE} / {STEPS} 步", f"Step {DONE} / {STEPS}"), sans(20, 400), B_T2)
     f = sans(20, 600)
     x = 121
     for k in ("Ctrl", "S"):
@@ -290,7 +302,7 @@ def b3():
         c.rrect(x, 92, kw, 28, 8, outline=rgb(0xFFFFFF, 60), width=1)
         c.text(x + kw / 2, 113, k, f, B_T1, anchor="ms")
         x += kw + 6
-    c.text(121, 148, "按 BOOT 急停", sans(20, 500), AMBER)
+    c.text(121, 148, T("按 BOOT 急停", "BOOT to stop"), sans(20, 500), AMBER)
     return c.save("B3")
 
 
@@ -324,7 +336,8 @@ def c1():
     hline(c, 32)
     c.text(10, 106, TIME, mono(78, 300), C_T1)
     c.text(12, 132, DATE_ISO, mono(20), C_T2)
-    c.text(12 + c.width(DATE_ISO, m20) + 12, 132, "周三", sans(20, 400), C_T2)
+    wd = T("周三", "Wed")
+    c.text(12 + c.width(DATE_ISO, m20) + 12, 132, wd, m20 if EN else sans(20, 400), C_T2)
     # 秒刻度：60 格，走到 37 秒
     sec = 37
 
@@ -344,14 +357,14 @@ def c2():
     c.text(12, 24, "MACRO", m20, C_T2)
     c.text(308, 24, "01/03", m20, C_T2, anchor="rs")
     hline(c, 32)
-    c.text(12, 72, MACRO, sans(32, 500), C_T1)
-    cols = [(12, "MODE", MODE), (112, "STEPS", str(STEPS)), (212, "SRC", "设备")]
+    c.text(12, 72, mac(), sans(32, 500), C_T1)
+    cols = [(12, "MODE", T(MODE, "Once")), (112, "STEPS", str(STEPS)), (212, "SRC", T("设备", "Device"))]
     for x, k, v in cols:
         c.text(x, 100, k, m20, C_T3)
-        c.text(x, 124, v, sans(20, 500) if not v.isdigit() else mono(20), C_T1)
+        c.text(x, 124, v, mono(20) if v.isascii() else sans(20, 500), C_T1)
     hline(c, 134)
     c.text(12, 160, "[BOOT]", m20, C_ACC)
-    c.text(90, 160, "单击 RUN · 双击 NEXT", sans(20, 400), C_T2)
+    c.text(90, 160, T("单击 RUN · 双击 NEXT", "1× RUN  2× NEXT"), m20 if EN else sans(20, 400), C_T2)
     return c.save("C2")
 
 
@@ -369,9 +382,9 @@ def c3():
     c.shape(corners)
     m20 = mono(20)
     c.text(14, 26, "● LIVE", m20, AMBER)
-    c.text(306, 26, "BOOT = 急停", sans(20, 400), C_T2, anchor="rs")
+    c.text(306, 26, T("BOOT = 急停", "BOOT = STOP"), m20 if EN else sans(20, 400), C_T2, anchor="rs")
     hline(c, 34, 14, W - 14)
-    c.text(14, 62, MACRO, sans(24, 500), C_T1)
+    c.text(14, 62, mac(), sans(24, 500), C_T1)
     f = mono(48, 300)
     c.text(14, 112, f"{DONE}", f, C_T1)
     w = c.width(f"{DONE}", f)
@@ -390,7 +403,7 @@ def c3():
     return c.save("C3")
 
 
-def sheet(ims: list, labels: list):
+def sheet(ims: list, labels: list, out: Path = OUT):
     """2 倍拼版：三行（方向）× 三列（屏），带标题。"""
     sc, pad, top = 2, 16, 34
     cols, rows = 3, 3
@@ -405,7 +418,7 @@ def sheet(ims: list, labels: list):
         y = pad + r * (H * sc + top + pad)
         d.text((x, y + 24), lab, font=f, fill=(230, 230, 230), anchor="ls")
         S.paste(im.convert("RGB").resize((W * sc, H * sc), Image.NEAREST), (x, y + top))
-    S.save(OUT / "sheet.png")
+    S.save(out / "sheet.png")
 
 
 def main():
@@ -413,9 +426,12 @@ def main():
     names = ["A1 极简 · 闲时", "A2 极简 · 宏就绪", "A3 极简 · 输出中",
              "B1 柔光 · 闲时", "B2 柔光 · 宏就绪", "B3 柔光 · 输出中",
              "C1 仪器 · 闲时", "C2 仪器 · 宏就绪", "C3 仪器 · 输出中"]
-    ims = [fn() for fn in fns]
-    sheet(ims, names)
-    print("样张：", OUT)
+    global EN
+    EN = False
+    sheet([fn() for fn in fns], names)
+    EN = True
+    sheet([fn() for fn in fns], names, OUT / "en")
+    print("样张：", OUT, "与", OUT / "en")
 
 
 if __name__ == "__main__":

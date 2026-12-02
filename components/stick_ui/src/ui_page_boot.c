@@ -1,5 +1,6 @@
 // 系统页：开机提示（整屏，盖住状态栏）。键帽标志 + 字标，底行提示与渐变倒计时条，版本号在右上。
-// 样张 tools/ui_styles.py 的 boot()（out/ui/styles/B/03-boot），标志与动效照 tools/ui_brand.py 的 mark()、boot()；整屏坐标。
+// 样张 tools/ui_styles.py 的 boot()（out/ui/styles/{B,A,C}/03-boot），标志与动效照 tools/ui_brand.py 的 mark()、boot()；
+// 整屏坐标。三种风格同一版式：B 渐变键帽；A 白键帽深字、白色细线进度；C 薄荷绿线描键帽、字标「键灵 KEYLING」、格子进度。
 // 只在内核：恢复固件不显示开机提示，ui_pages.c 里对本页是弱引用，内核经 ui_pair_page_enable 的强引用才把它
 // （连同 ui_icons.c 里的 K、星芒小图）链接进来，恢复固件里整个丢掉。
 #include <stdio.h>
@@ -22,7 +23,7 @@
 #define STAR_PIV 7      // 星芒中心在小图里的位置（旋转、缩放绕它）
 #define PRESS_DY 3      // 按下：顶面下沉 2.2u
 #define GLOW_OPA 60     // 键帽下面的靛紫柔光
-extern const lv_image_dsc_t ui_logo_k, ui_logo_star;
+#define A_SKIRT  0x3A3A3C   // A：键帽侧裙（ui_brand.py 的 mark('A')）
 
 static lv_obj_t *s_mark, *s_glow, *s_face, *s_k, *s_star;
 static lv_obj_t *s_bar;     // 倒计时条
@@ -82,11 +83,39 @@ static lv_obj_t *mark_img(lv_obj_t *p, const lv_image_dsc_t *src, int32_t x, int
     return m;
 }
 
-// 标志：渐变键帽（侧裙深、顶面亮，冰蓝 → 靛紫）+ 顶面上沿一道细亮边 + 白色 K 与星芒，底下一团靛紫柔光
+// A：侧裙深灰、顶面白（主文字色）、K 与星芒深色（INK）；C：外框 2 px、顶面 1 px 淡框（线描），K（细笔）与星芒主色
+static void style_mark(lv_obj_t *m, lv_obj_t *f, bool line)
+{
+    lv_obj_set_style_bg_grad_dir(m, LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_style_bg_grad_dir(f, LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_hidden(lv_obj_get_child(f, 0), true);   // 没有上沿亮边
+    if (!line) {
+        lv_obj_set_style_bg_color(m, lv_color_hex(A_SKIRT), 0);
+        lv_obj_set_style_bg_color(f, UI_C_T1, 0);
+        return;
+    }
+    lv_obj_set_style_bg_opa(m, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(f, LV_OPA_TRANSP, 0);
+    lv_obj_t *rim = ui_box(m);   // 外框：样张 (1u, 1u)–(47u, 47u)，宽 2u
+    lv_obj_set_pos(rim, 1, 1);
+    lv_obj_set_size(rim, MARK_S - 2, MARK_S - 2);
+    lv_obj_set_style_radius(rim, 14, 0);
+    lv_obj_set_style_border_width(rim, 2, 0);
+    lv_obj_set_style_border_color(rim, UI_C_ACCENT, 0);
+    lv_obj_move_to_index(rim, 0);
+    lv_obj_set_style_border_width(f, 1, 0);   // 顶面：宽 1.3u、110/255 的淡框
+    lv_obj_set_style_border_color(f, UI_C_ACCENT, 0);
+    lv_obj_set_style_border_opa(f, 140, 0);
+}
+
+// 标志：渐变键帽（侧裙深、顶面亮，冰蓝 → 靛紫）+ 顶面上沿一道细亮边 + 白色 K 与星芒，底下一团靛紫柔光（B）；A、C 见 style_mark
 static void build_mark(lv_obj_t *p)
 {
     const lv_color_t c0 = UI_C_ACCENT, c1 = UI_C_ACCENT2;
-    s_glow = ui_box(p);   // 柔光：样张是半径 34、模糊 16 的圆，这里用圆的投影近似
+    const uint8_t sf = ui_theme()->surface;
+    const bool plain = sf >= UI_SURFACE_FLAT, line = sf == UI_SURFACE_LINE;
+    s_glow = ui_box(p);   // 柔光：样张是半径 34、模糊 16 的圆，这里用圆的投影近似（A、C 没有）
+    lv_obj_set_hidden(s_glow, plain);
     lv_obj_set_size(s_glow, 40, 40);
     lv_obj_set_pos(s_glow, MARK_CX - 20, MARK_CY + 18 - 20);
     lv_obj_set_style_radius(s_glow, LV_RADIUS_CIRCLE, 0);
@@ -120,10 +149,28 @@ static void build_mark(lv_obj_t *p)
     lv_obj_set_style_bg_color(hl, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(hl, 110, 0);
 
-    s_k = mark_img(m, &ui_logo_k, K_X, K_Y);
+    s_k = mark_img(m, line ? &ui_logo_k_thin : &ui_logo_k, K_X, K_Y);
     s_star = mark_img(m, &ui_logo_star, STAR_X, STAR_Y);
     lv_obj_set_style_transform_pivot_x(s_star, STAR_PIV, 0);
     lv_obj_set_style_transform_pivot_y(s_star, STAR_PIV, 0);
+    if (!plain) return;
+    style_mark(m, f, line);
+    const lv_color_t ink = line ? UI_C_ACCENT : UI_C_INK;
+    lv_obj_set_style_image_recolor(s_k, ink, 0);
+    lv_obj_set_style_image_recolor(s_star, ink, 0);
+}
+
+// C 的字标：中文「键灵」24 + 「KEYLING」等宽 24 主色、字距 3；英文只有「KEYLING」（ui_styles.py 的 boot）
+static void word_c(lv_obj_t *word)
+{
+    const lv_font_t *mf = ui_font_c(UI_FONT_BODY);
+    const bool en = ui_lang() == UI_LANG_EN;
+    const int32_t w1 = en ? -12 : ui_text_w("键灵", UI_FONT_BODY), w2 = ui_font_text_w(mf, "KEYLING", 3);
+    const int32_t x0 = UI_W / 2 - (w1 + 12 + w2) / 2;
+    if (!en) ui_label_at(word, UI_FONT_BODY, UI_C_T1, "键灵", x0, 116 - 76, 0);
+    lv_obj_t *k = ui_label(word, mf, UI_C_ACCENT, "KEYLING");
+    lv_obj_set_style_text_letter_space(k, 3, 0);
+    ui_label_base(k, x0 + w1 + 12, 116 - 76);
 }
 
 static void boot_build(lv_obj_t *p)
@@ -134,8 +181,11 @@ static void boot_build(lv_obj_t *p)
     lv_obj_t *word = ui_box(p);
     lv_obj_set_pos(word, 0, 76);
     lv_obj_set_size(word, UI_W, 56);
-    if (ui_lang() == UI_LANG_EN) {
-        ui_label_center(word, UI_FONT_TITLE, UI_C_T1, "Keyling", 116 - 76);
+    const bool line = ui_theme()->surface == UI_SURFACE_LINE;
+    if (line) {
+        word_c(word);
+    } else if (ui_lang() == UI_LANG_EN) {
+        ui_label_run_center(word, UI_FONT_TITLE, UI_C_T1, "Keyling", 116 - 76);
     } else {
         const int32_t w1 = ui_text_w("键灵", UI_FONT_TITLE), w2 = ui_text_w("Keyling", UI_FONT_BODY);
         const int32_t x0 = UI_W / 2 - (w1 + 10 + w2) / 2;
@@ -143,12 +193,16 @@ static void boot_build(lv_obj_t *p)
         ui_label_at(word, UI_FONT_BODY, UI_C_T2, "Keyling", x0 + w1 + 10, 116 - 76, 0);
     }
 
-    // 版本号在右上（开机页整屏，没有状态栏）；底行只放提示，英文长句也放得下
+    // 版本号在右上（开机页整屏，没有状态栏）；底行只放提示，英文长句也放得下。C：「v0.1.0」「[BOOT] 进入恢复」，短英文等宽
     char ver[48];
-    snprintf(ver, sizeof(ver), "%s %s", L(UI_T20("内核"), "Kernel"), esp_app_get_description()->version);
-    lv_obj_t *v = ui_label_at(p, UI_FONT_SMALL, UI_C_T3, ver, 306 - 200, 20, 200);
+    const char *ver_s = esp_app_get_description()->version;
+    if (line) snprintf(ver, sizeof(ver), "v%s", ver_s);
+    else snprintf(ver, sizeof(ver), "%s %s", L(UI_T20("内核"), "Kernel"), ver_s);
+    lv_obj_t *v = ui_label_run(p, UI_FONT_SMALL, UI_C_T3, ver, 306 - 200, 20, 200);
     lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_t *hint = ui_label_center(p, UI_FONT_SMALL, UI_C_T2, ui_status_text(STATUS_BOOT_HINT), 150);
+    const char *hs = line ? L(UI_T20("[BOOT] 进入恢复"), "[BOOT] rescue") : ui_status_text(STATUS_BOOT_HINT);
+    lv_obj_t *hint = ui_label_run(p, UI_FONT_SMALL, UI_C_T2, hs, UI_M, 150, UI_W - 2 * UI_M);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     s_bar = ui_tube(p, 16, 160, UI_W - 32, 4, UI_C_ACCENT);
     if (ui_pages_quiet()) return;   // 换语言重建：倒计时接着走，不再放入场
     s_total = 0;
@@ -174,7 +228,9 @@ static void boot_set(int32_t value, const char *detail, uint32_t now)
     ui_tube_set(s_bar, value < 0 || s_total <= 0 ? -1 : value * 100 / s_total, true);
 }
 
+static void boot_gone(void) { s_mark = s_glow = s_face = s_k = s_star = s_bar = NULL; }
+
 const ui_page_t ui_page_boot = {
-    .view = {.name = "page.boot", .layer = UI_LAYER_TOP, .build = boot_build},
+    .view = {.name = "page.boot", .layer = UI_LAYER_TOP, .build = boot_build, .destroy = boot_gone},
     .set = boot_set,
 };

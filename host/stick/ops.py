@@ -353,14 +353,14 @@ DISPLAY_DEFAULT = {"brightness": 80, "dim_s": 60, "off_s": 300}
 
 
 def display(c: Client, brightness: Optional[int] = None, dim_s: Optional[int] = None,
-            off_s: Optional[int] = None) -> dict:
-    """屏幕设置（interfaces.md 第 4 节「屏幕设置」）：常亮亮度、多久调暗、多久关背光；0 = 不调暗 / 不关。
-    都不给只看；给了的才改，设备校验（不合规 400 bad_display）。"""
-    if brightness is None and dim_s is None and off_s is None:
+            off_s: Optional[int] = None, style: Optional[str] = None) -> dict:
+    """屏幕设置（interfaces.md 第 4 节「屏幕设置」）：常亮亮度、多久调暗、多久关背光（0 = 不调暗 / 不关）、
+    界面风格 style（id，可选的见回复的 styles；立即重建、不重启）。都不给只看；给了的才改，设备校验（不合规 400 bad_display）。"""
+    if brightness is None and dim_s is None and off_s is None and style is None:
         return _ok(c.display())
     before = _ok(c.display())
-    r = _ok(c.set_display(brightness=brightness, dim_s=dim_s, off_s=off_s))
-    r["changed"] = any(before.get(k) != r.get(k) for k in DISPLAY_DEFAULT)
+    r = _ok(c.set_display(brightness=brightness, dim_s=dim_s, off_s=off_s, style=style))
+    r["changed"] = any(before.get(k) != r.get(k) for k in (*DISPLAY_DEFAULT, "style"))
     return r
 
 

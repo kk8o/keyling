@@ -28,4 +28,11 @@ static void led_update(const ui_model_t *m, uint32_t now)
     }
 }
 
-const ui_view_t ui_view_led = {.name = "led", .layer = UI_LAYER_NONE, .update = led_update};
+// 没有对象，build 只复位缓存：换主题时灯珠按新主题的颜色重设
+static void led_build(lv_obj_t *parent)
+{
+    (void)parent;
+    s_led_cur = -1;
+}
+
+const ui_view_t ui_view_led = {.name = "led", .layer = UI_LAYER_NONE, .build = led_build, .update = led_update};

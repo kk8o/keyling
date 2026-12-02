@@ -6,6 +6,11 @@
 另有一档「展示数字」ui_font_72.c（主屏时钟，docs/ui-arch.md 第 9 节第 2 问）：只含 DISPLAY_CHARS，只在内核用
 （ui_font_display()，只有内核的主屏视图引用它，恢复固件不链接）。
 
+C「仪器」风格的等宽字体（docs/ui-arch.md 第 9 节第 3 问）：Cascadia Mono（SIL OFL 1.1，Windows 自带
+C:/Windows/Fonts/CascadiaMono.ttf，可变字体），ui_font_mono_{20,24,32,48}.c 收可打印 ASCII（字重 400），
+ui_font_mono_78.c 是等宽展示数字（字重 300，字符同 DISPLAY_CHARS）。只在内核：ui_font_mono() 只经风格登记表
+（ui_theme_reg.c）挂上，恢复固件不链接。没有这个字体文件时跳过、留着现有的生成文件。
+
 用法（仓库根目录）：uv run --with fonttools python tools/gen_font.py
 界面加了新文字就重跑一次。
 
@@ -46,6 +51,10 @@ DISPLAY_CHARS = "0123456789:/%- "
 # 只用 20 号字的文件：整个文件的字面量都当 UI_T20 处理（不用逐个标）。
 # 这些文件里的文字一律要用 UI_FONT_SMALL；用别的字号会回落到完整字库（没有时显示方框）。
 SMALL_ONLY_FILES = {"ui_pair.c"}
+# 等宽（C 仪器）：字号 → 字重。32 号给系统页的配网密码、更新百分比、找设备的设备编号（样张 tools/ui_styles.py 的 C）
+MONO_FONT = Path(r"C:\Windows\Fonts\CascadiaMono.ttf")
+MONO_SIZES = {20: 400, 24: 400, 32: 400, 48: 400}
+MONO_DISPLAY = (78, 300)   # 等宽展示数字（样张 tools/ui_directions.py 的 c1：mono(78, 300)）
 LV_FONT_CONV = "lv_font_conv@1.5.3"
 
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
@@ -106,6 +115,37 @@ def make_instance(chars: str, wght: int) -> Path:
     return out
 
 
+def conv(ttf: Path, size: int, name: str, args: list) -> Path:
+    out = OUT_DIR / f"{name}.c"
+    cmd = ["npx", "--yes", LV_FONT_CONV, "--font", str(ttf), "--size", str(size), "--bpp", "4",
+           "--format", "lvgl", "--no-compress", "--lv-font-name", name,
+           "--lv-include", "lvgl.h", "-o", str(out), *args]
+    subprocess.run(cmd, check=True, shell=(sys.platform == "win32"))
+    return out
+
+
+def run_mono() -> None:
+    """Cascadia Mono 子集：可打印 ASCII 各字号 + 等宽展示数字。"""
+    if not MONO_FONT.exists():
+        print(f"没有 {MONO_FONT}，跳过等宽字体（留着现有的 ui_font_mono_*.c）")
+        return
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for size, wght in [*MONO_SIZES.items(), MONO_DISPLAY]:
+        disp = (size, wght) == MONO_DISPLAY
+        ttf = CACHE / f"cascadia-mono-{wght}.ttf"
+        font = TTFont(MONO_FONT)
+        if "fvar" in font:
+            font = instancer.instantiateVariableFont(font, {"wght": wght})
+        font.save(ttf)
+        name = f"ui_font_mono_{size}"
+        out = conv(ttf, size, name, ["--symbols", DISPLAY_CHARS] if disp else ["--range", "0x20-0x7E"])
+        head = (f"// 生成文件，勿手改：uv run --with fonttools python tools/gen_font.py\n"
+                f"// Cascadia Mono（SIL OFL 1.1），{size} px，字重 {wght}，4 bpp，"
+                f"{'等宽展示数字' if disp else '可打印 ASCII'}；C「仪器」风格用，只在内核\n")
+        out.write_text(head + out.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")
+
+
 def run_conv(ttf: Path, size: int, chars: str) -> Path:
     name = f"ui_font_{size}"
     out = OUT_DIR / f"{name}.c"
@@ -145,6 +185,7 @@ def main() -> None:
         ttf = make_instance(sc, wght)
         out = run_conv(ttf, size, sc)
         print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")
+    run_mono()
 
 
 if __name__ == "__main__":

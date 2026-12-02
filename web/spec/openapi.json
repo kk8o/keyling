@@ -10316,7 +10316,9 @@
           "brightness",
           "dim_s",
           "off_s",
-          "dim_pct"
+          "dim_pct",
+          "style",
+          "styles"
         ],
         "properties": {
           "ok": {

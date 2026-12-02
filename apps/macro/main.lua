@@ -210,7 +210,7 @@ local function show_idle(line1)
     show{state = "error", title = "宏有错", line1 = cur.err, line2 = "改好后 reload，或双击换下一个"}
   else
     show{title = cur.name, line1 = line1 or (cur.total .. " 步 · " .. src(cur.where)),
-         line2 = "单击运行 · 双击换下一个"}
+         line2 = "单击运行 · 双击切换"}
   end
 end
 

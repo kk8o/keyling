@@ -16,9 +16,11 @@ typedef enum { UI_REBUILD_LANG, UI_REBUILD_THEME } ui_rebuild_why_t;
 typedef struct {
     const char *name;                                    // "bar" "toast" "home" "page.ota" …（日志、/v1/ui 用）
     ui_layer_t layer;
-    void (*build)(lv_obj_t *parent);                     // 建对象（只读主题与当前语言）；可空
+    void (*build)(lv_obj_t *parent);                     // 建对象（只读主题与当前语言）；可空。换主题时会再调：
+                                                         // 要把自己「只在变了时改」的缓存全部复位，新对象才会被刷新
     void (*update)(const ui_model_t *m, uint32_t now);   // 每 tick；系统页是「页面显示期间每 tick」；可空
-    void (*destroy)(void);                               // 对象已删，清掉自己的指针；可空
+    void (*destroy)(void);                               // 对象已删，清掉自己的指针；可空。盖层（监视页）的对象
+                                                         // 建在 screen 上、编排不替它删：它的 destroy 自己删
     void (*rebuild)(ui_rebuild_why_t why);               // 原地重建（换语言只换字、重排，不重放动画）；空时
                                                          // 有槽位容器的（主页槽）destroy → 清容器 → build，其它不动
 } ui_view_t;
@@ -51,11 +53,15 @@ static inline const ui_cover_t *ui_cover_get(ui_slot_t slot) { return (const ui_
 // 常驻视图（各自一个文件）
 extern const ui_view_t ui_view_bar, ui_view_toast, ui_view_border, ui_view_home, ui_view_led, ui_view_light;
 extern const ui_view_t ui_view_home_b;   // 内核的 B 主页（大号时钟）：监视页登记后换进主页槽，恢复固件不链接
+extern const ui_view_t ui_view_home_a, ui_view_home_c;   // 内核的 A、C 主页：按当前风格换进主页槽（ui_monitor.c）
 
 // ---------- 统一重建 ----------
-// 换语言（ui_lang.c）、以后换主题。持 display_lock 时调。各槽按顺序 rebuild（或清容器重建），
-// 再把正在显示的系统页按新语言 / 主题立即重建（不放入场动画）。图层与叠放次序不变。
-// 不顺带 update：下一个 tick（≤ 50 ms）照常按快照更新，与原来的 ui_lang_apply 一样。
+// 持 display_lock 时调。图层与叠放次序不变，应用区（ui_app_root 及其子对象）不动。
+// LANG（ui_lang.c）：各槽按顺序 rebuild（或清容器重建），再把正在显示的系统页按新语言立即重建（不放入场动画）。
+//   不顺带 update：下一个 tick（≤ 50 ms）照常按快照更新，与原来的 ui_lang_apply 一样。
+// THEME（ui_theme_reg.c，已换好主题）：layer_top、layer_sys 整层清空，各槽 destroy → build（主页槽清容器重建），
+//   背景缓存重画，正在显示的系统页按新主题重建（不放入场动画），样张预览撤掉；监视页拆掉，下次要显示时按新主题再建。
+//   刷新定时器提前到下一次重画之前跑一轮，不露出没摆好的新对象。
 void ui_rebuild(ui_rebuild_why_t why);
 
 // ---------- 系统页（ui_pages.c：查表、换页、入场动画） ----------
@@ -76,4 +82,5 @@ void ui_page_set(status_id_t id, const ui_page_t *p);
 void ui_pages_init(void);                                   // 系统页容器：layer_top 上最先建，压在状态栏、提示条下面
 void ui_pages_update(const ui_model_t *m, uint32_t now);    // 每 tick：按快照显示 / 换页 / 隐藏
 void ui_pages_rebuild(uint32_t now);                        // ui_rebuild 调：当前页按新语言重建，不放入场动画
+void ui_pages_theme(uint32_t now);                          // 换主题（layer_top 已清空）：建新容器，当前页按新主题重建
 bool ui_pages_quiet(void);                                  // 正在做的是同一页的重建（换语言）：开机页据此不重放入场、不重置倒计时

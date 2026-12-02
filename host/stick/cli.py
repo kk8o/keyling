@@ -721,7 +721,13 @@ def h_display(r: dict) -> str:
     dim = f"空闲 {_idle_text(r['dim_s'])}调暗到 {min(r['dim_pct'], r['brightness'])}%" if r["dim_s"] else "不调暗"
     off = f"空闲 {_idle_text(r['off_s'])}关背光" if r["off_s"] else "不关背光（常亮）"
     head = ("已改：" if r.get("changed") else "没变：") if "changed" in r else ""
-    return f"{head}亮度 {r['brightness']}%  ·  {dim}  ·  {off}"
+    line = f"{head}亮度 {r['brightness']}%  ·  {dim}  ·  {off}"
+    if r.get("style"):
+        styles = r.get("styles") or []
+        name = next((s.get("name") for s in styles if s.get("id") == r["style"]), r["style"])
+        others = "、".join(f"{s.get('id')}（{s.get('name')}）" for s in styles if s.get("id") != r["style"])
+        line += f"\n界面风格 {r['style']}（{name}）" + (f"  ·  可选：{others}" if others else "")
+    return line
 
 
 def _idle_arg(v: str) -> int:
@@ -742,7 +748,7 @@ def cmd_display(a, out):
         dim, off = 0, 0
     if a.default:
         b, dim, off = (ops.DISPLAY_DEFAULT[k] for k in ("brightness", "dim_s", "off_s"))
-    return out.emit(ops.display(make_connect(a)(), b, dim, off), h_display)
+    return out.emit(ops.display(make_connect(a)(), b, dim, off, a.style), h_display)
 
 
 def cmd_usb(a, out):
@@ -1189,7 +1195,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dim", type=_idle_arg, metavar="秒|5m|never", help="空闲多久调暗；never = 不调暗")
     s.add_argument("--off", type=_idle_arg, metavar="秒|5m|1h|never", help="空闲多久关背光；never = 不关")
     s.add_argument("--always-on", action="store_true", help="常亮：不调暗也不关")
-    s.add_argument("--default", action="store_true", help="恢复出厂：80%%、1 分钟调暗、5 分钟关")
+    s.add_argument("--default", action="store_true", help="恢复出厂：80%%、1 分钟调暗、5 分钟关（不改风格）")
+    s.add_argument("--style", metavar="ID", help="界面风格：b 柔光（默认）、a 极简、c 仪器，立即换、不重启")
     s = add("tz", cmd_tz, "设备时区设成本机时区（或给 IANA 名）；deploy 确认后也会自动同步")
     s.add_argument("zone", nargs="?", help="IANA 时区名，如 Asia/Shanghai；省略用本机时区")
     s.add_argument("--show", action="store_true", help="只看设备与本机的时区，不改")

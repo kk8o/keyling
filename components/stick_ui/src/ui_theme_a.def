@@ -1,0 +1,25 @@
+// 主题 A「极简」（站长 2026-12-02 定稿；docs/ui-arch.md 第 0.1 节）：只写与 ui_tokens.def 默认值（水晶）不同的令牌。
+// 黑底白字、一个冰蓝点缀，几乎不用框，靠字号与留白分层。样张：tools/ui_styles.py --style A（out/ui/styles/A/）、
+// tools/ui_directions.py 的 a1–a3（主屏）。
+//   UI_SET(名字, 值)
+UI_SET(bg_top,   0x0A0A0B)
+UI_SET(bg_bot,   0x0A0A0B)
+UI_SET(surf,     0x141414)
+UI_SET(surf2,    0x1E1E1E)
+UI_SET(line,     0x262626)   // 面板线：极淡
+UI_SET(card,     0x141414)
+UI_SET(toast,    0x1E1E1E)
+UI_SET(t1,       0xF4F4F2)
+UI_SET(t2,       0x8C8C8A)
+UI_SET(t3,       0x6E6E6C)   // 系统页上调亮过（主屏样张原值 0x4A4A48 太暗）
+UI_SET(ink,      0x0A0A0B)
+UI_SET(accent,   0x4CC9FF)   // 只做点缀：配对码、密码等关键值
+UI_SET(accent2,  0x4CC9FF)
+
+UI_SET(surface,  2)          // 扁平
+UI_SET(r_card,   18)         // 样张配对卡片 r=18（12 → 18，同 B 的大圆角）
+// 扁平：面板只有一道极淡的 1 px 线（样张 A_LINE）；中性胶囊白色 70/255 描边（压在 #141414 上 ≈ #545454）
+UI_SET(frame,    0x262626)
+UI_SET(frame_hi, 0x545454)
+UI_SET(frame_opa, 150)
+UI_SET(track,    0x262626)   // 白色细线进度的槽
