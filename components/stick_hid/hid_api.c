@@ -235,7 +235,7 @@ static bool parse_action(const cJSON *a, hid_action_t *out, char *err, size_t er
 static esp_err_t reply_submit_error(httpd_req_t *req, esp_err_t err)
 {
     switch (err) {
-    case ESP_ERR_INVALID_STATE: return net_reply_error(req, 403, "hid_locked", "没解锁：先 POST /v1/hid/arm");
+    case ESP_ERR_INVALID_STATE: return net_reply_error(req, 403, "hid_locked", "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）");
     case ESP_ERR_NOT_FINISHED:  return net_reply_error(req, 503, "not_mounted", "电脑没枚举（没插、挂起或 serial 模式）");
     case ESP_ERR_NO_MEM:        return net_reply_error(req, 429, "queue_full", "队列满（上限 4096 项，text 按字符计，时间线按记录计）");
     case ESP_ERR_INVALID_ARG:   return net_reply_error(req, 400, "bad_action", "动作非法");

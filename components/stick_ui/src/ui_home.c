@@ -360,7 +360,9 @@ static void date_update(const ui_model_t *m, bool long_en)
     mq_if(s_date, date);
 }
 
-static void net_update(const ui_model_t *m)
+#define NET_HINT_MS 3000   // B 主页连接中：胶囊在「正在连接」与「按住 BOOT 5 秒配网」之间轮换（同配网页底行）
+
+static void net_update(const ui_model_t *m, uint32_t now)
 {
     // 下标即 ui_net_state_t：0 在线、1 连接中、2 配网中、3 未联网（ui_model 判断）
     static const char *const st_zh[4] = {UI_T20("在线"), UI_T20("连接中"), UI_T20("配网中"), UI_T20("未联网")};
@@ -370,6 +372,9 @@ static void net_update(const ui_model_t *m)
                      : st == UI_NET_SETUP      ? L(UI_T24("配网中"), "Wi-Fi setup")
                      : st == UI_NET_CONNECTING ? L(UI_T24("正在连接"), "Connecting")
                                                : L(UI_T24("未联网"), "Not connected");
+    // B 主页（胶囊）连接中：不想等可以直接进配网，每 3 秒提示一次
+    if (s_pill && st == UI_NET_CONNECTING && !m->net.ip[0] && now / NET_HINT_MS % 2)
+        ip = L(UI_T20("按住 BOOT 5 秒配网"), "Hold BOOT 5s for Wi-Fi setup");
     const bool changed = mq_if(s_ip, ip);
     if (s_pill && (changed || st != s_net_st)) pill_place(ip);
     if (st == s_net_st) return;
@@ -422,7 +427,7 @@ static void home_update(const ui_model_t *m, uint32_t now)
     if (!second_due(now)) return;
     clock_hm(m, false);
     date_update(m, s_kind == 'b');
-    net_update(m);
+    net_update(m, now);
 }
 
 // B：提示条（y 130 起，折两行时往上长）落在日期与网络胶囊上，玻璃面透出底下的字。提示条在（入场、显示、淡出）

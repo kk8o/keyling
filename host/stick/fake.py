@@ -1733,7 +1733,7 @@ class _Handler(BaseHTTPRequestHandler):
         with dev.lock:
             dev.hid_tick()
             if not dev.armed:
-                return self._err(403, "hid_locked", "网络来源没解锁：先 POST /v1/hid/arm")
+                return self._err(403, "hid_locked", "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）")
             if not dev.hid_mounted:
                 return self._err(503, "not_mounted", "电脑没有枚举这个 HID 设备")
             if not body or len(body) % hidtl.REC_SIZE:
@@ -1773,7 +1773,7 @@ class _Handler(BaseHTTPRequestHandler):
         if dev.play["state"] == "playing":
             return self._err(409, "busy", f"正在播 {dev.play['path']}")
         if not dev.armed:
-            return self._err(403, "hid_locked", "网络来源没解锁：先 POST /v1/hid/arm")
+            return self._err(403, "hid_locked", "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）")
         if not dev.hid_mounted:
             return self._err(503, "not_mounted", "电脑没有枚举这个 HID 设备")
         why = dev.sd_mount()
@@ -1850,7 +1850,7 @@ class _Handler(BaseHTTPRequestHandler):
             if tag is not None and not (isinstance(tag, str) and TAG_RE.fullmatch(tag)):
                 return self._err(400, "bad_args", f"tag 要是 1–32 字节 [A-Za-z0-9_.:-]：{tag!r}")
             if not dev.armed:
-                return self._err(403, "hid_locked", "网络来源没解锁：先 POST /v1/hid/arm")
+                return self._err(403, "hid_locked", "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）")
             if not dev.hid_mounted:
                 return self._err(503, "not_mounted", "电脑没有枚举这个 HID 设备")
             acts = js.get("actions")

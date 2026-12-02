@@ -87,6 +87,7 @@ static struct { att_t st; char ssid[33]; const char *reason; } s_att;   // 候�
 static char    s_round[ROUND_MAX][33];
 static uint8_t s_round_n, s_round_pos;
 static bool    s_round_fast;         // 按上次的信道快速连（不扫全信道）
+static bool    s_round_near;         // 这一轮有网络不是「找不到」（密码不对、超时、拿不到 IP、连上过）：网络就在附近
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -186,11 +187,34 @@ static bool have_creds(void)
 
 // ---------------- 配网热点 ----------------
 
+// 配网热点的密码：每台设备固定一个 8 位数字，第一次开热点时生成、存 NVS（net/ap_pass），以后一直用，
+// 手机记住的热点密码就一直对（每次换密码时，手机记着同名热点的旧密码，扫码也可能连不上；12-03 站长定）。
+// 全新安装擦了 NVS 才换。读写失败照常开热点，只是这次的密码不保存
+static void ap_pass_load(void)
+{
+    nvs_handle_t h;
+    size_t l = sizeof(s_ap_pass);
+    bool ok = nvs_open("net", NVS_READONLY, &h) == ESP_OK;
+    if (ok) {
+        ok = nvs_get_str(h, "ap_pass", s_ap_pass, &l) == ESP_OK && strlen(s_ap_pass) == 8;
+        nvs_close(h);
+    }
+    for (int i = 0; ok && i < 8; i++)
+        if (s_ap_pass[i] < '0' || s_ap_pass[i] > '9') ok = false;
+    if (ok) return;
+    uint32_t r = esp_random() % 100000000u;
+    snprintf(s_ap_pass, sizeof(s_ap_pass), "%08lu", (unsigned long)r);
+    if (nvs_open("net", NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_str(h, "ap_pass", s_ap_pass) != ESP_OK || nvs_commit(h) != ESP_OK)
+            ESP_LOGW(TAG, "热点密码没存上，下次开热点会换一个");
+        nvs_close(h);
+    }
+}
+
 static void prov_start(void)
 {
     if (s_prov) return;
-    uint32_t r = esp_random() % 100000000u;
-    snprintf(s_ap_pass, sizeof(s_ap_pass), "%08lu", (unsigned long)r);
+    ap_pass_load();
     wifi_config_t ac = {0};
     const char *id = net_device_id();
     strncpy((char *)ac.ap.ssid, id, sizeof(ac.ap.ssid));
@@ -326,6 +350,7 @@ static void round_build(bool scan, bool only_first)
         strcpy(s_round[s_round_n++], names[k]);
     }
     s_round_fast = only_first;
+    s_round_near = false;
 }
 
 // 试下一个；这一轮试完了就重新扫描开新一轮。没有可试的返回 false
@@ -352,6 +377,7 @@ static void round_same(void)
     if (!cur[0]) return;
     for (int i = 0; i < SAME_RETRIES; i++) strcpy(s_round[s_round_n++], cur);
     s_round_fast = true;
+    s_round_near = true;   // 刚连着的网络掉了：它就在附近
 }
 
 // 连上了：进表、排第一、记信道与时间
@@ -452,6 +478,7 @@ static void wifi_task(void *arg)
         }
         if (ev & EV_CONNECTED) {
             assoc_at = now;
+            s_round_near = true;
             LOCK();
             if (s_cur_cand && s_att.st == ATT_CONNECTING) s_att.st = ATT_GOT_AP;
             UNLOCK();
@@ -487,6 +514,13 @@ static void wifi_task(void *arg)
                 next_at = now + backoff;
             } else {
                 on_attempt_failed(reason, no_ip);
+                if (no_ip || strcmp(reason_name(reason, false), "not_found") != 0) s_round_near = true;
+                // 扫全信道的一整轮里记住的网络都「找不到」：这里没有它们（换了地方），马上开配网，
+                // 不等 sta_timeout_s（那是给网络在附近却暂时连不上的，比如路由器在重启）。热点开着照常在后台找
+                if (s_round_pos >= s_round_n && !s_round_fast && !s_round_near && !s_prov && !drop_until) {
+                    ESP_LOGI(TAG, "记住的网络都不在附近，开配网");
+                    prov_start();
+                }
                 if (s_round_pos < s_round_n) {
                     next_at = now + NEXT_DELAY_MS;
                 } else {

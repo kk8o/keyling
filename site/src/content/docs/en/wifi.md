@@ -18,10 +18,10 @@ order: 30
 
 The device opens its setup hotspot in two cases:
 
-- It has no saved networks, or can't connect to any of them within 60 seconds.
+- It has no saved networks; none of its saved networks are nearby (you moved it somewhere new), in which case it opens within a few seconds; or a saved network is nearby but it can't connect to any of them within 60 seconds (for example, the password changed).
 - You **hold BOOT for 5 seconds** on the device.
 
-While the hotspot is open, the screen shows the hotspot name, an 8-digit password, and a Wi-Fi QR code, and the indicator light breathes blue. The hotspot name is the device ID, `stick-xxxxxx`; a new password is generated each time the hotspot opens.
+While the hotspot is open, the screen shows the hotspot name, an 8-digit password, and a Wi-Fi QR code, and the indicator light breathes blue. The hotspot name is the device ID, `stick-xxxxxx`; the password is fixed for each device, so a phone that joined once reconnects automatically the next time; it only changes after a fresh install.
 
 1. Scan the code with your phone, or join the hotspot manually.
 2. Your phone usually opens the setup page automatically; if it doesn't, open `http://192.168.4.1/` in the phone's browser.

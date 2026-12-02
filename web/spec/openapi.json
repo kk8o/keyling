@@ -6631,9 +6631,9 @@
           "done": {
             "type": "integer",
             "minimum": 0,
-            "description": "本次播放实际执行完的条数：开播时取同一来源（net / app）的执行计数作基数，之后的增量，不超过 records。同一来源在播放期间另发的动作也会算进去，所以并发时偏大；被清掉、没执行的不算",
+            "description": "本次播放实际执行完的条数：只算这次播放交给 HID 队列的记录（入队时带标记），不超过 records；同一来源在播放期间另发的动作不算，被清掉、没执行的也不算",
             "x-en": {
-              "description": "Records actually executed in this playback: the growth of the same source's (net / app) execution count since playback started, capped at records. Other actions of the same source during playback count too, so it reads high when they overlap; records cleared before running do not count"
+              "description": "Records of this playback actually executed: only the records this playback queued (they are marked when queued), capped at records. Other actions of the same source during playback do not count, nor do records that were cleared or never ran"
             }
           },
           "duration_ms": {

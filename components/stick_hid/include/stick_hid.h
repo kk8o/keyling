@@ -121,6 +121,9 @@ const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE]);
 esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint32_t *seq, size_t *bad);
 esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                   size_t *bad);
+// 同 hid_submit_timeline_tag，这批的项执行完另记进 hid_exec_mark_count（卡上播放用：同来源别处发的不算进它的 done）
+esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
+                                   size_t *bad);
 // 队列里还有没发完的项，或正在输出
 bool hid_busy(void);
 // 清掉 src 来源队列里的项、中止它正在执行的项、松开全部；不上锁、不关应用来源、不算急停
@@ -130,6 +133,8 @@ uint32_t hid_flush_count(hid_src_t src);
 // src 来源开机以来实际执行完的项数（text 按字符计，wait 也算一项；被清队列中止或执行失败的不算）。
 // 只增不减；要算某一段执行了几项，开始时取一次作基数再相减（同来源别处入队的也会算进去）
 uint32_t hid_exec_count(hid_src_t src);
+// 带 mark 的项（hid_submit_timeline_mark 交的）开机以来实际执行完的项数；只增不减，用法同 hid_exec_count
+uint32_t hid_exec_mark_count(void);
 bool hid_src_open(hid_src_t src); // 网络来源已解锁 / 应用来源开着
 size_t hid_queue_free(void);      // 队列还能放几项
 uint32_t hid_done_seq(void);      // 同 hid_state_json 的 done_seq

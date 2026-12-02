@@ -42,7 +42,7 @@ static char s_path[SD_PATH_MAX + 1];
 static bool s_app;
 static char s_tag[HID_TAG_MAX + 1];
 // sent：已交给 HID 队列的条数（入队，不等于已执行）；done：本次实际执行完的条数
-// （stick_hid 分来源执行计数 − 开播时的基数 s_exec0，不超过 records；被清掉、没执行的不算）
+// （stick_hid 带 mark 的执行计数 − 开播时的基数 s_exec0，不超过 records；被清掉、没执行的不算，同来源别处发的也不算）
 static uint32_t s_records, s_sent, s_done, s_duration;
 static uint32_t s_exec0;
 static uint32_t s_size;
@@ -229,10 +229,11 @@ static void do_check(void)
 
 // ---------------- 送料（播放任务里） ----------------
 
-// 本次播放实际执行了几条：同来源执行计数 − 开播基数（同来源别处入队的也会算进去，所以封顶 records）
-static uint32_t exec_done(hid_src_t src)
+// 本次播放实际执行了几条：带 mark 的执行计数 − 开播基数。播放交的批次都带 mark（hid_submit_timeline_mark），
+// 同来源别处发的不带，不算进来；同一时刻只有一个播放，封顶 records 只是保险
+static uint32_t exec_done(void)
 {
-    const uint32_t n = hid_exec_count(src) - s_exec0;
+    const uint32_t n = hid_exec_mark_count() - s_exec0;
     return n < s_records ? n : s_records;
 }
 
@@ -240,7 +241,7 @@ static void play(void)
 {
     const hid_src_t src = src_of(s_app);
     const uint32_t flush0 = hid_flush_count(src);
-    s_exec0 = hid_exec_count(src);   // 第一批入队之前取
+    s_exec0 = hid_exec_mark_count();   // 第一批入队之前取
     uint32_t next_read = 0;   // 下一条要从卡上读的
     uint32_t processed = 0;   // 已执行完或已丢弃的条数（按 done_seq 算，只用来判断播完）
     int buf_n = 0, buf_pos = 0;
@@ -291,7 +292,7 @@ static void play(void)
             if (hid_queue_free() < (size_t)n) break;
             uint32_t seq = 0;
             size_t bad = 0;
-            esp_err_t err = hid_submit_timeline_tag(s_buf + buf_pos * REC, (size_t)n, src, s_tag, &seq, &bad);
+            esp_err_t err = hid_submit_timeline_mark(s_buf + buf_pos * REC, (size_t)n, src, s_tag, &seq, &bad);
             if (err == ESP_ERR_NO_MEM) break;   // 别的来源刚塞进来，下次再交
             if (err != ESP_OK) {
                 hid_cancel(src);
@@ -315,7 +316,7 @@ static void play(void)
         if (why) break;
         // 执行进度。done_seq 先取：执行计数与 done_seq 在 stick_hid 同一次持锁里更新，后取的计数不会落后
         const uint32_t done_seq = hid_done_seq();
-        const uint32_t done = exec_done(src);
+        const uint32_t done = exec_done();
         MX_LOCK();
         for (int i = 0; i < s_nb; i++)
             if (s_batches[i].seq <= done_seq) processed = s_batches[i].cum;
@@ -326,7 +327,7 @@ static void play(void)
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TICK_MS));
     }
     // 停播时上面已 hid_cancel（或别处清过队列），被中止的项不会再计入；正常播完时全部已处理
-    const uint32_t done = exec_done(src);
+    const uint32_t done = exec_done();
     MX_LOCK();
     s_done = done;
     if (why) finish_locked(P_STOPPED, why, msg);
@@ -384,7 +385,7 @@ bool sd_play_start(const char *path, bool app, const char *tag, uint32_t wait_ms
     }
     if (!hid_src_open(src)) {
         MX_UNLOCK();
-        set_err(err, 403, "hid_locked", app ? "应用来源没开（要 hid 权限，或急停后按 BOOT 恢复）" : "没解锁：先 POST /v1/hid/arm");
+        set_err(err, 403, "hid_locked", app ? "应用来源没开（要 hid 权限，或急停后按 BOOT 恢复）" : "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）");
         return false;
     }
     if (!hid_mounted()) {

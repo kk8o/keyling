@@ -72,6 +72,7 @@ typedef struct {
     uint8_t mods;
     uint8_t src;      // hid_src_t
     bool tl;          // 时间线项：帧间隔下限 TL_FRAME_US，move 恰好发一帧（0,0 也发）
+    bool mark;        // 卡上播放交的项（hid_submit_timeline_mark）：执行完另记 s_exec_mark；放在对齐空隙里，项大小不变
 } hid_item_t;
 
 _Static_assert(HID_TL_MAX <= HID_QUEUE_MAX, "时间线一批要装得进队列");
@@ -103,7 +104,8 @@ static hid_item_t *s_q;
 static uint16_t s_head, s_count;
 static uint32_t s_last_seq, s_done_seq;
 static uint32_t s_sent;                     // 实际执行完的项数，全部来源（text 按字符计，wait 也算一项）= executed
-static uint32_t s_exec[2];                  // 同上，按来源分（hid_exec_count；卡上播放据此算 done）
+static uint32_t s_exec[2];                  // 同上，按来源分（hid_exec_count）
+static uint32_t s_exec_mark;                // 同上，只算带 mark 的项（hid_exec_mark_count；卡上播放据此算 done，同来源别处发的不算）
 // 丢弃计数：每一项要么执行完（s_sent）、要么丢弃（s_dropped），只算一次。
 // 清队列时队列里的项与被中止的当前项算丢弃（记进 last_drop）；没被清却执行失败（帧没发出去）的项也算丢弃，但不改 last_drop
 static uint32_t s_dropped;
@@ -461,8 +463,23 @@ esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint3
     return hid_submit_timeline_tag(rec, n, src, NULL, seq, bad);
 }
 
+static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, bool mark,
+                                 uint32_t *seq, size_t *bad);
+
 esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                   size_t *bad)
+{
+    return submit_timeline(rec, n, src, tag, false, seq, bad);
+}
+
+esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
+                                   size_t *bad)
+{
+    return submit_timeline(rec, n, src, tag, true, seq, bad);
+}
+
+static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, bool mark,
+                                 uint32_t *seq, size_t *bad)
 {
     if (bad) *bad = n;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
@@ -492,7 +509,8 @@ esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, c
     if (src == HID_SRC_NET) s_net_last_us = now_us();
     batch_record_locked(id, n, tag);
     for (size_t i = 0; i < n; i++) {
-        const hid_item_t it = tl_item(rec + i * HID_TL_REC_SIZE, id, src);
+        hid_item_t it = tl_item(rec + i * HID_TL_REC_SIZE, id, src);
+        it.mark = mark;
         push_locked(&it);
     }
     UNLOCK();
@@ -515,6 +533,15 @@ uint32_t hid_flush_count(hid_src_t src)
     if (!s_lock) return 0;
     LOCK();
     const uint32_t n = s_flushes[src];
+    UNLOCK();
+    return n;
+}
+
+uint32_t hid_exec_mark_count(void)
+{
+    if (!s_lock) return 0;
+    LOCK();
+    const uint32_t n = s_exec_mark;
     UNLOCK();
     return n;
 }
@@ -1207,6 +1234,7 @@ static void out_task(void *arg)
                 mon_note_locked(&it);
                 s_sent++;
                 s_exec[it.src]++;
+                if (it.mark) s_exec_mark++;
                 if (s_batch.on && s_batch.seq == it.seq) s_batch.done++;
             } else if (gen == s_gen) {
                 s_dropped++;
