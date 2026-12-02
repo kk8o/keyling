@@ -10,6 +10,10 @@
 #define UI_TT_MIX   uint8_t
 #define UI_TT_PCT   uint8_t
 #define UI_TT_MS    uint16_t
+#define UI_TT_KIND  uint8_t    // 枚举（如 surface）
+
+// surface 令牌的取值
+enum { UI_SURFACE_CRYSTAL = 0, UI_SURFACE_GLASS = 1 };
 
 typedef struct {
 #define UI_TOKEN(name, type, def, desc) UI_TT_##type name;
@@ -17,8 +21,9 @@ typedef struct {
 #undef UI_TOKEN
 } ui_theme_t;
 
-extern const ui_theme_t ui_theme_default;   // 内置默认主题（Flash，const）；恢复固件只用它
-extern const ui_theme_t *g_ui_theme;        // 当前主题；这一轮永远指向 ui_theme_default
+extern const ui_theme_t ui_theme_default;   // 水晶：ui_tokens.def 的默认值（Flash，const）
+extern const ui_theme_t ui_theme_b;         // B 柔光（ui_theme_b.def），默认主题；恢复固件也用它
+extern const ui_theme_t *g_ui_theme;        // 当前主题，指向 ui_theme_b
 
 // 当前主题。预留（不实现）：ui_theme_set(const ui_theme_t *) 换指针后调 ui_rebuild(UI_REBUILD_THEME)
 static inline const ui_theme_t *ui_theme(void) { return g_ui_theme; }

@@ -47,6 +47,7 @@ esp_err_t ui_lang_set_code(const char *code);
 
 // 中文字体（含 ASCII；图标回落到 Montserrat 符号）：size 取 20、24、32、48；其它值取不大于它的最近一档（小于 20 取 20）
 const lv_font_t *ui_font(int size);
+const lv_font_t *ui_font_display(void);  // 展示数字（约 72 号，只含 0–9 : / % - 空格）：只在内核的主屏用，恢复固件不链接
 
 // 给某一档挂上完整字库（如存储区 TTF 用 tiny_ttf 建的同号字体），补内置子集没有的字；NULL 撤掉。
 // size 必须是 20、24、32、48 之一。要先 display_lock。

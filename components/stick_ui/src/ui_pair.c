@@ -1,16 +1,19 @@
-// 配对请求页（docs/web.md 第 6 节；样张 tools/ui_mockup.py --crystal 的 11-pair）：
-// 卡片里左上水晶锁 + 「配对请求」+ 请求方名字，左下「单击 BOOT 允许 / 双击拒绝」，右侧 48 号 4 位数字，底部 30 秒倒计时管。
-// 英文版见样张 out/ui/crystal-en/11-pair（--lang en）。
+// 配对请求页（docs/web.md 第 6 节；样张 tools/ui_styles.py 的 pair()，out/ui/styles/B/11-pair、12-pair-agent，英文 B-en）：
+// 半透明卡片里左上渐变圆 + 锁、「配对请求」与请求方名字，左下「单击 BOOT 允许 / 双击拒绝」，右侧 48 号 4 位数字，底部 30 秒倒计时条。
 // 只在内核：kernel 的 main 调 ui_pair_page_enable() 经 ui_page_set 挂上；恢复固件不调，这个文件链接时整个丢掉（恢复固件没余量）。
+// 开机页（ui_page_boot.c）也只在内核，借这里的强引用链接进来（ui_pages.c 里对它是弱引用）。
 #include <stdio.h>
 #include <string.h>
 #include "ui_priv.h"
 #include "ui_view.h"
 
-#define CARD_X     UI_M
-#define CARD_Y     (UI_BAR_H + 8)
-#define CARD_W     (UI_W - 2 * UI_M)
-#define CARD_H     (UI_H - UI_BAR_H - 16)
+#define CARD_X     10
+#define CARD_Y     30
+#define CARD_W     300
+#define CARD_H     136
+#define TXT_X      24    // 左下两行与倒计时条的左边
+#define HEAD_X     62    // 标题与名字的左边
+#define CODE_R     294   // 配对码右沿
 #define WAIT_MS    30000
 
 static lv_obj_t *s_name, *s_code, *s_tube;
@@ -19,24 +22,29 @@ static int32_t s_last_pct = -1;
 
 static void pair_build(lv_obj_t *p)
 {
-    const int32_t x = CARD_X, y = UI_PAGE_Y(CARD_Y);
-    ui_card(p, x, y, CARD_W, CARD_H);
-    lv_obj_t *lock = ui_crystal(p, x + 12, y + 14, 36, 36, 11, UI_C_ACCENT, UI_XTL_GLOW);
-    lv_obj_t *ic = ui_icon(lock, UI_IC_LOCK, 20, ui_on_color(UI_C_ACCENT));
-    lv_obj_center(ic);
-    ui_label_at(p, UI_FONT_SMALL, UI_C_T1, L("配对请求", "Pairing request"), x + 58, y + 30, CARD_W - 58 - 14);
-    s_name = ui_label_at(p, UI_FONT_SMALL, UI_C_T2, "", x + 58, y + 50, CARD_W - 58 - 14);
-    if (ui_lang() == UI_LANG_EN) {
-        // 英文长：第一行左边只有 150 px（右边是 48 号数字）；第二行放到数字基线下面、可以占满卡片宽，倒计时管下移 6 px
-        ui_label_at(p, UI_FONT_SMALL, UI_C_T1, "Click to allow", x + 14, y + 86, 150);
-        ui_label_at(p, UI_FONT_SMALL, UI_C_T3, "Double-click to deny", x + 14, y + 113, CARD_W - 28);
-    } else {
-        ui_label_at(p, UI_FONT_SMALL, UI_C_T1, "单击 BOOT 允许", x + 14, y + 82, 150);
-        ui_label_at(p, UI_FONT_SMALL, UI_C_T3, "双击拒绝", x + 14, y + 104, 150);
-    }
-    s_code = ui_label_at(p, UI_FONT_HUGE, UI_C_ACCENT, "", x + CARD_W - 14 - 130, y + 96, 130);
+    ui_card(p, CARD_X, UI_PAGE_Y(CARD_Y), CARD_W, CARD_H);
+    // 渐变圆（冰蓝 → 靛紫）+ 白锁
+    lv_obj_t *ball = ui_box(p);
+    lv_obj_set_size(ball, 32, 32);
+    lv_obj_set_pos(ball, 36 - 16, UI_PAGE_Y(58) - 16);
+    lv_obj_set_style_radius(ball, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ball, UI_C_ACCENT, 0);
+    lv_obj_set_style_bg_grad_color(ball, UI_C_ACCENT2, 0);
+    lv_obj_set_style_bg_grad_dir(ball, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(ball, LV_OPA_COVER, 0);
+    lv_obj_t *ic = ui_icon(ball, UI_IC_LOCK, 18, lv_color_white());
+    lv_obj_align(ic, LV_ALIGN_CENTER, 0, 1);
+
+    const int32_t hw = CARD_X + CARD_W - 14 - HEAD_X;
+    ui_label_at(p, UI_FONT_SMALL, UI_C_T1, L("配对请求", "Pairing request"), HEAD_X, UI_PAGE_Y(54), hw);
+    s_name = ui_label_at(p, UI_FONT_SMALL, UI_C_T2, "", HEAD_X, UI_PAGE_Y(78), hw);
+    // 第一行左边到数字前（数字约 100 px 宽）；第二行在数字基线下面，可以占满卡片宽
+    ui_label_at(p, UI_FONT_SMALL, UI_C_T1, L("单击 BOOT 允许", "Click to allow"), TXT_X, UI_PAGE_Y(116), 160);
+    ui_label_at(p, UI_FONT_SMALL, UI_C_T3, L("双击拒绝", "Double-click to deny"), TXT_X, UI_PAGE_Y(144),
+                CODE_R + 2 - TXT_X);
+    s_code = ui_label_at(p, UI_FONT_HUGE, UI_C_ACCENT, "", CODE_R - 130, UI_PAGE_Y(124), 130);
     lv_obj_set_style_text_align(s_code, LV_TEXT_ALIGN_RIGHT, 0);
-    s_tube = ui_tube(p, x + 14, y + CARD_H - (ui_lang() == UI_LANG_EN ? 10 : 16), CARD_W - 28, 6, UI_C_ACCENT);
+    s_tube = ui_tube(p, TXT_X, UI_PAGE_Y(154), CODE_R + 2 - TXT_X, 4, UI_C_ACCENT);
     s_last_pct = -1;
 }
 
@@ -75,4 +83,8 @@ static const ui_page_t s_page = {
     .set = pair_set,
 };
 
-void ui_pair_page_enable(void) { ui_page_set(STATUS_PAIRING, &s_page); }
+void ui_pair_page_enable(void)
+{
+    ui_page_set(STATUS_PAIRING, &s_page);
+    ui_page_set(STATUS_BOOT_HINT, &ui_page_boot);   // 与内置表里的是同一页；这一处强引用把开机页链接进内核
+}

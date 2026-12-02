@@ -15,6 +15,7 @@ void app_main(void)
     ESP_ERROR_CHECK(display_init(DISPLAY_LANDSCAPE));
     ESP_ERROR_CHECK(led_init());
     ESP_ERROR_CHECK(ui_init(UI_MODE_KERNEL, "stick-a1b2c3"));
+    ui_pair_page_enable();   // 内核专用页（配对、开机）经它登记，同内核 main
     ui_home_show(true);
 
     for (;;) {

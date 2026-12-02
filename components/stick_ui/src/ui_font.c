@@ -1,4 +1,4 @@
-// 字体：四档内置子集（tools/gen_font.py 生成）与挂上去的完整字库。
+// 字体：四档内置子集（tools/gen_font.py 生成）与挂上去的完整字库；另有一档展示数字（ui_font_display）。
 #include "esp_log.h"
 #include "ui_priv.h"
 
@@ -8,6 +8,7 @@ LV_FONT_DECLARE(ui_font_20);
 LV_FONT_DECLARE(ui_font_24);
 LV_FONT_DECLARE(ui_font_32);
 LV_FONT_DECLARE(ui_font_48);
+LV_FONT_DECLARE(ui_font_72);
 
 // 内置子集字体的内存副本：完整字库从存储区载入后挂到 fallback 上（子集 → 完整字库 → 基础回落）。
 // 基础回落：20、24 档是同号 Montserrat（图标）；32 档用 Montserrat 24 的图标；
@@ -65,4 +66,17 @@ void ui_font_register(int size, lv_font_t *full)
     if (full && !full->fallback) full->fallback = i == F48 ? ICON_FONT_BIG : s_font_base[i];
     s_font[i].fallback = full ? full : s_font_base[i];
     lv_obj_report_style_change(NULL);  // 已有标签按新字形重排
+}
+
+// 展示数字（主屏时钟）：不在 ui_font(size) 的阶梯里，单独取。只有内核的主屏视图调它，恢复固件里没人引用，
+// 这个函数与 ui_font_72 都被链接器丢掉（分区紧）。子集只有数字与 : / % -，其它字回落到 48 档（再到完整字库）
+const lv_font_t *ui_font_display(void)
+{
+    static lv_font_t f;
+    if (!f.get_glyph_dsc) {
+        fonts_prepare();
+        f = ui_font_72;
+        f.fallback = &s_font[F48];
+    }
+    return &f;
 }

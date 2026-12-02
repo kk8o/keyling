@@ -50,6 +50,7 @@ static inline const ui_cover_t *ui_cover_get(ui_slot_t slot) { return (const ui_
 
 // 常驻视图（各自一个文件）
 extern const ui_view_t ui_view_bar, ui_view_toast, ui_view_border, ui_view_home, ui_view_led, ui_view_light;
+extern const ui_view_t ui_view_home_b;   // 内核的 B 主页（大号时钟）：监视页登记后换进主页槽，恢复固件不链接
 
 // ---------- 统一重建 ----------
 // 换语言（ui_lang.c）、以后换主题。持 display_lock 时调。各槽按顺序 rebuild（或清容器重建），

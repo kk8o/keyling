@@ -1,0 +1,35 @@
+// 主题 B「柔光」（默认，站长 2026-12-02 定；docs/ui-arch.md 第 0.1 节）：只写与 ui_tokens.def 默认值（水晶）不同的令牌。
+// 配色与背景照官网深色主题（site/src/styles/site.css 的 tokens:dark 与 site/src/components/pages/Home.astro 的 hero）；
+// 改官网的这些值时两边一起改。样张：tools/ui_styles.py（out/ui/styles/B/）。
+//   UI_SET(名字, 值)
+UI_SET(bg_top,   0x0A0E15)   // 官网 --bg（纯色底：上下同色）
+UI_SET(bg_bot,   0x0A0E15)
+UI_SET(surf,     0x121823)   // --surface
+UI_SET(surf2,    0x1A2231)   // --surface-2
+UI_SET(line,     0x232D3F)   // --line
+UI_SET(card,     0x121823)
+UI_SET(toast,    0x1A2231)
+UI_SET(t1,       0xF1F4F8)   // --text
+UI_SET(t2,       0xAAB4C5)   // --text-2
+UI_SET(t3,       0x8591A6)   // --text-3
+UI_SET(ink,      0x0A0E15)
+UI_SET(accent,   0x5CCBFF)   // --accent
+UI_SET(accent2,  0xA397FF)   // --accent-2
+
+UI_SET(r_card,   20)
+
+UI_SET(surface,  1)          // 玻璃
+// hero：radial-gradient(48% 60% at 82% 18%, rgba(139,124,255,.16), transparent 70%)
+UI_SET(glow_a,     0x8B7CFF)
+UI_SET(glow_a_opa, 41)       // .16 × 255
+UI_SET(glow_a_x,   82)
+UI_SET(glow_a_y,   18)
+UI_SET(glow_a_rx,  48)
+UI_SET(glow_a_ry,  60)
+//       radial-gradient(40% 50% at 60% 70%, rgba(76,201,255,.14), transparent 70%)
+UI_SET(glow_b,     0x4CC9FF)
+UI_SET(glow_b_opa, 36)       // .14 × 255
+UI_SET(glow_b_x,   60)
+UI_SET(glow_b_y,   70)
+UI_SET(glow_b_rx,  40)
+UI_SET(glow_b_ry,  50)

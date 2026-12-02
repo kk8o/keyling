@@ -1,12 +1,13 @@
 // 系统页的查表与换页：按 status_id 找到页（ui_page_t），换页时重建、放入场动画；其它 PAGE 状态用通用页。
-// 都在 layer_top 上、状态栏下方 320×148（开机页整屏 320×172），只在 LVGL 任务里调用。
+// 底色容器整屏铺在 layer_top 上（状态栏透出背景画在它上面，主屏在 0–24 画了什么都被盖住）；
+// 页内容在状态栏下方 320×148（开机页整屏 320×172），只在 LVGL 任务里调用。
 // 各页在 ui_page_*.c（开机、配网、更新、找设备、重启），配对页在 ui_pair.c（只在内核，经 ui_page_set 挂上）。
 #include <stdio.h>
 #include <string.h>
 #include "ui_priv.h"
 #include "ui_view.h"
 
-static lv_obj_t *s_page;           // 页面容器（底色）
+static lv_obj_t *s_page;           // 页面容器（整屏底色）
 static int s_cur = -1;              // 当前页的状态 id
 static int32_t s_value = -2;
 static char s_detail[STATUS_DETAIL_MAX] = "\x01";
@@ -16,6 +17,10 @@ static int s_built_lang = -1;             // 当前页建的时候的语言（ui
 static bool s_quiet;                      // 换语言重建：不放入场动画、不重置开机倒计时
 static const ui_page_t *s_set[STATUS__COUNT];   // ui_page_set 登记的页（只在内核：配对页）
 
+// 开机页只在内核（ui_page_boot.c 开头）：这里是弱引用，不会把它拉进链接；恢复固件里是 NULL，退回通用页
+// （恢复固件本来不显示开机提示）。内核经 ui_pair_page_enable 的强引用链接进来，从开机第一帧就用它
+extern const ui_page_t ui_page_boot __attribute__((weak));
+
 // 内置页
 static const ui_page_t *const s_builtin[STATUS__COUNT] = {
     [STATUS_BOOT_HINT] = &ui_page_boot,    [STATUS_PROVISIONING] = &ui_page_prov,
@@ -23,17 +28,27 @@ static const ui_page_t *const s_builtin[STATUS__COUNT] = {
     [STATUS_REBOOTING] = &ui_page_reboot,
 };
 
-// ---------- 通用页：水晶球图标 + 标题 + 说明 ----------
+// ---------- 通用页：渐变圆 + 白色图标、标题、说明（样张 14-generic） ----------
 static lv_obj_t *s_g_detail;
 
 static void generic_build(lv_obj_t *p)
 {
     const status_id_t id = (status_id_t)s_cur;
     const lv_color_t c = ui_color_of(id);
-    lv_obj_t *ball = ui_ball(p, UI_W / 2, 36, 20, c, UI_XTL_GLOW);
-    lv_obj_center(ui_icon(ball, ui_icon_of(id), 24, ui_on_color(c)));
-    ui_label_center(p, UI_FONT_TITLE, UI_C_T1, ui_status_text(id), 94);
-    s_g_detail = ui_label_center(p, UI_FONT_BODY, UI_C_T2, "", 128);
+    // 渐变圆：主色是冰蓝 → 靛紫（同官网）、白图标；语义色（琥珀、红、绿）用纯色、深色图标
+    const bool main = lv_color_eq(c, UI_C_ACCENT);
+    lv_obj_t *ball = ui_box(p);
+    lv_obj_set_size(ball, 44, 44);
+    lv_obj_set_pos(ball, UI_W / 2 - 22, UI_PAGE_Y(70) - 22);
+    lv_obj_set_style_radius(ball, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ball, c, 0);
+    lv_obj_set_style_bg_grad_color(ball, main ? UI_C_ACCENT2 : c, 0);
+    lv_obj_set_style_bg_grad_dir(ball, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(ball, LV_OPA_COVER, 0);
+    lv_obj_t *ic = ui_icon(ball, ui_icon_of(id), 24, main ? lv_color_white() : UI_C_INK);
+    lv_obj_align(ic, LV_ALIGN_CENTER, 0, 1);
+    ui_label_center(p, UI_FONT_BODY, UI_C_T1, ui_status_text(id), UI_PAGE_Y(122));
+    s_g_detail = ui_label_center(p, UI_FONT_SMALL, UI_C_T2, "", UI_PAGE_Y(150));
 }
 
 static void generic_set(int32_t value, const char *detail, uint32_t now)
@@ -62,9 +77,8 @@ bool ui_pages_quiet(void) { return s_quiet; }
 void ui_pages_init(void)
 {
     s_page = ui_box(lv_layer_top());
-    lv_obj_set_size(s_page, UI_W, UI_AREA_H);
-    lv_obj_set_pos(s_page, 0, UI_BAR_H);
-    ui_bg(s_page, UI_BAR_H, UI_AREA_H);
+    lv_obj_set_size(s_page, UI_W, UI_H);
+    ui_bg(s_page, 0, UI_H);
     lv_obj_set_hidden(s_page, true);
 }
 
@@ -87,18 +101,16 @@ static void pages_show(const ui_model_t *m, status_id_t id, int32_t value, const
     const int lang = (int)ui_lang() | (ui_lang_chosen() ? 2 : 0);
     if ((int)id != s_cur || lang != s_built_lang) {
         s_quiet = (int)id == s_cur;
-        // 开机页整屏（盖住状态栏位置），其它页在状态栏下方
+        // 开机页整屏（状态栏不显示），其它页在状态栏下方
         const bool full = id == STATUS_BOOT_HINT;
-        const int32_t y0 = full ? 0 : UI_BAR_H, h = full ? UI_H : UI_AREA_H;
+        const int32_t y0 = full ? 0 : UI_BAR_H;
         lv_obj_clean(s_page);
         if (s_cur_page && s_cur_page->view.destroy) s_cur_page->view.destroy();
         s_cur_page = page_of(id);
         s_cur = id;
-        lv_obj_set_pos(s_page, 0, y0);
-        lv_obj_set_size(s_page, UI_W, h);
-        ui_bg(s_page, y0, h);
         lv_obj_t *body = ui_box(s_page);   // 当前页内容，换页时整体滑入
-        lv_obj_set_size(body, UI_W, h);
+        lv_obj_set_pos(body, 0, y0);
+        lv_obj_set_size(body, UI_W, UI_H - y0);
         s_cur_page->view.build(body);
         if (!full && !s_quiet) ui_anim_enter(body, 8, 0);   // 开机页有自己的入场
         s_built_lang = lang;

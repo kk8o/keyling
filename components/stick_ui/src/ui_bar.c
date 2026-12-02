@@ -1,12 +1,15 @@
-// 状态栏（layer_top，不铺底）：左名字，右 18 号图标从右往左排，最高优先级贴右；待确认倒计时是冰蓝小胶囊。
-// 画法照水晶样张（tools/ui_mockup.py --crystal 的 status_bar）。图标由 ui_model 选好（bar 段），这里只摆。
+// 状态栏（layer_top，不铺底，透出背景）：左名字（恢复模式时前面加琥珀徽章），右 18 号图标从右往左排，最高优先级贴右；
+// 待确认倒计时是冰蓝小胶囊。样张 tools/ui_styles.py 的 status_bar（out/ui/styles/B/）。图标由 ui_model 选好（bar 段），这里只摆。
+// 只在系统页、应用、恢复固件主页上显示：内核的主屏（主页、监视页）不要状态栏，联网等信息收在主屏自己的版式里。
 #include <stdio.h>
 #include <string.h>
 #include "ui_priv.h"
 #include "ui_view.h"
 
 #define BAR_SLOTS UI_MODEL_BAR_SLOTS
-#define BAR_BASE  19   // 名字基线
+#define BAR_BASE  18   // 名字基线
+#define BAR_RIGHT 309  // 最右图标的右沿（中心 x = 300）
+#define BADGE_X   10
 #define BAR_IC    18
 #define BAR_GAP   8    // 图标间距（中心距 26）
 #define PILL_H    19
@@ -23,7 +26,7 @@ static void bar_build(lv_obj_t *parent)
     lv_obj_set_overflow_visible(s_bar, true);   // 徽标投光伸到栏外
 
     const char *badge = ui_status_text(STATUS_RESCUE_MODE);
-    s_badge = ui_chip(s_bar, UI_M, 2, UI_C_AMBER, badge);
+    s_badge = ui_chip(s_bar, BADGE_X, 1, UI_C_AMBER, badge);
     s_badge_w = ui_chip_width(badge);
     lv_obj_set_hidden(s_badge, true);
 
@@ -66,7 +69,7 @@ static void bar_rebuild(ui_rebuild_why_t why)
 static ui_icon_t bar_icon(int id, uint32_t now, lv_color_t *c)
 {
     switch (id) {
-    case STATUS_WIFI_UP:         *c = UI_C_ACCENT; return UI_IC_WIFI3;
+    case STATUS_WIFI_UP:         *c = UI_C_T2; return UI_IC_WIFI3;
     case STATUS_WIFI_CONNECTING: *c = UI_C_T2; return (ui_icon_t)(UI_IC_WIFI1 + now / 400 % 3);   // 格数 1→2→3 循环
     case STATUS_WIFI_OFFLINE:    *c = UI_C_T3; return UI_IC_WIFI0;
     case STATUS_HID_ARMED:       *c = UI_C_AMBER; return UI_IC_UNLOCK;
@@ -79,11 +82,14 @@ static ui_icon_t bar_icon(int id, uint32_t now, lv_color_t *c)
 
 static void bar_update(const ui_model_t *m, uint32_t now)
 {
-    lv_obj_set_hidden(s_bar, m->page.fullscreen);   // 开机页整屏时不显示
-
-    // 监视页显示时，名字换成它给的（宏名、「实时控制」）
+    // 不显示：开机页整屏；没有系统页时的内核主屏（监视页、主页槽不是恢复固件那种主页）
     const ui_cover_t *cov = ui_cover_get(UI_SLOT_MONITOR);
     const bool mon = m->mon.visible && cov;
+    const bool main_screen = m->page.id < 0 && (mon || (m->home.want && ui_view_get(UI_SLOT_HOME) != &ui_view_home));
+    lv_obj_set_hidden(s_bar, m->page.fullscreen || main_screen);
+    if (m->page.fullscreen || main_screen) return;
+
+    // 监视页显示时，名字换成它给的（宏名、「实时控制」）
     const char *name = ui_name();
     if (mon) {
         const char *n = cov->bar_name();
@@ -100,7 +106,7 @@ static void bar_update(const ui_model_t *m, uint32_t now)
 
     // 从右往左摆：图标由 ui_model 选好（BAR 类置位状态，prio 高到低），[0] 优先级最高，贴右边
     const int n = m->bar.n;
-    int32_t right = UI_W - UI_M;
+    int32_t right = BAR_RIGHT;
     bool pill = false;
     for (int k = 0; k < BAR_SLOTS; k++) {
         lv_obj_t *ic = s_slot[k];
@@ -130,7 +136,7 @@ static void bar_update(const ui_model_t *m, uint32_t now)
     lv_obj_set_hidden(s_pill, !pill);
 
     // 名字：恢复模式徽标右边 8 px 起，到最左图标前 8 px 止
-    const int32_t nx = badge ? UI_M + s_badge_w + 8 : UI_M;
+    const int32_t nx = badge ? BADGE_X + s_badge_w + 8 : UI_M;
     lv_obj_set_x(s_name_lbl, nx);
     lv_obj_set_width(s_name_lbl, LV_MAX(0, right - nx));
 }

@@ -1,6 +1,8 @@
 // 水晶部件、图标、底色与动效：界面各文件共用的画法（ui_priv.h 有说明）。内核与恢复固件都链接，代码量要省。
 // 只在 LVGL 任务里或持 display_lock 时调用。
+#include <math.h>
 #include <string.h>
+#include "esp_heap_caps.h"
 #include "ui_priv.h"
 
 // user_data 里的旗标：UI_XTL_* 之外
@@ -9,11 +11,15 @@
 #define WHITE lv_color_white()
 #define BLACK lv_color_black()
 
+static bool glass(void) { return ui_theme()->surface == UI_SURFACE_GLASS; }
+
 lv_color_t ui_mix(lv_color_t a, lv_color_t b, uint8_t t) { return lv_color_mix(b, a, t); }
 
 lv_color_t ui_on_color(lv_color_t bg)
 {
     const uint32_t l = 299u * bg.red + 587u * bg.green + 114u * bg.blue;   // 0–255000
+    // 玻璃：半透明面上，有色部件的字用本色（略提亮），暗色 / 中性部件用主文字色
+    if (glass()) return l > 100000u ? ui_mix(bg, WHITE, ui_theme()->glass_ink) : UI_C_T1;
     return l > 140000u ? UI_C_INK : UI_C_T1;
 }
 
@@ -24,8 +30,84 @@ static lv_color_t bg_at(int32_t y)
     return ui_mix(UI_C_BG_TOP, UI_C_BG_BOT, (uint8_t)(y * 255 / (UI_H - 1)));
 }
 
+// ---------- 柔光背景（主题有 glow_* 时）：整屏一张 RGB565 画在 PSRAM，ui_bg 按行切片引用，拼接处天然无缝 ----------
+static uint16_t *s_bg_px;
+static const ui_theme_t *s_bg_for;   // 画的是哪个主题的
+#define BG_SLICES 4
+static struct {
+    int16_t y0, h;
+    lv_image_dsc_t dsc;
+} s_slice[BG_SLICES];
+static int s_nslice;
+
+static bool bg_glowing(const ui_theme_t *t) { return t->glow_a_opa || t->glow_b_opa; }
+
+static void bg_render(const ui_theme_t *t)
+{
+    if (!s_bg_px) s_bg_px = heap_caps_malloc(UI_W * UI_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_bg_px) return;
+    const struct {
+        uint32_t c;
+        uint8_t opa, x, y, rx, ry;
+    } g[2] = {   // 先画下层 B，再画上层 A（CSS 里先写的在上）
+        {t->glow_b, t->glow_b_opa, t->glow_b_x, t->glow_b_y, t->glow_b_rx, t->glow_b_ry},
+        {t->glow_a, t->glow_a_opa, t->glow_a_x, t->glow_a_y, t->glow_a_rx, t->glow_a_ry},
+    };
+    const float fade = t->glow_fade / 100.0f;
+    for (int y = 0; y < UI_H; y++) {
+        const lv_color_t base = bg_at(y);
+        for (int x = 0; x < UI_W; x++) {
+            float r = base.red, gg = base.green, b = base.blue;
+            for (int k = 0; k < 2; k++) {
+                if (!g[k].opa || !g[k].rx || !g[k].ry) continue;
+                const float dx = (x + 0.5f - g[k].x * UI_W / 100.0f) / (g[k].rx * UI_W / 100.0f);
+                const float dy = (y + 0.5f - g[k].y * UI_H / 100.0f) / (g[k].ry * UI_H / 100.0f);
+                const float a = g[k].opa / 255.0f * (1.0f - sqrtf(dx * dx + dy * dy) / fade);
+                if (a <= 0) continue;
+                r += ((g[k].c >> 16 & 255) - r) * a;
+                gg += ((g[k].c >> 8 & 255) - gg) * a;
+                b += ((g[k].c & 255) - b) * a;
+            }
+            const int ri = (int)(r + 0.5f), gi = (int)(gg + 0.5f), bi = (int)(b + 0.5f);
+            s_bg_px[y * UI_W + x] = (uint16_t)((ri >> 3) << 11 | (gi >> 2) << 5 | bi >> 3);
+        }
+    }
+    s_bg_for = t;
+}
+
+static const lv_image_dsc_t *bg_slice(int32_t y0, int32_t h)
+{
+    for (int i = 0; i < s_nslice; i++)
+        if (s_slice[i].y0 == y0 && s_slice[i].h == h) return &s_slice[i].dsc;
+    if (s_nslice == BG_SLICES || y0 < 0 || y0 + h > UI_H) return NULL;
+    lv_image_dsc_t *d = &s_slice[s_nslice].dsc;
+    s_slice[s_nslice].y0 = (int16_t)y0;
+    s_slice[s_nslice].h = (int16_t)h;
+    s_nslice++;
+    memset(d, 0, sizeof(*d));
+    d->header.magic = LV_IMAGE_HEADER_MAGIC;
+    d->header.cf = LV_COLOR_FORMAT_RGB565;
+    d->header.w = UI_W;
+    d->header.h = h;
+    d->header.stride = UI_W * 2;
+    d->data_size = UI_W * h * 2;
+    d->data = (const uint8_t *)(s_bg_px + y0 * UI_W);
+    return d;
+}
+
 void ui_bg(lv_obj_t *obj, int32_t y0, int32_t h)
 {
+    const ui_theme_t *t = ui_theme();
+    if (bg_glowing(t)) {
+        if (s_bg_for != t) bg_render(t);
+        const lv_image_dsc_t *d = s_bg_px ? bg_slice(y0, h) : NULL;
+        if (d) {
+            lv_obj_set_style_bg_color(obj, bg_at(y0), 0);
+            lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_image_src(obj, d, 0);
+            return;
+        }
+    }
     lv_obj_set_style_bg_color(obj, bg_at(y0), 0);
     lv_obj_set_style_bg_grad_color(obj, bg_at(y0 + h - 1), 0);
     lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_VER, 0);
@@ -44,14 +126,28 @@ static uint32_t xtl_flags(lv_obj_t *o) { return (uint32_t)(uintptr_t)lv_obj_get_
 static int32_t xtl_inset(int32_t h) { return h >= 34 ? 2 : 1; }   // 高光离外沿的距离（含 1 px 亮边）
 int32_t ui_crystal_inset(int32_t h) { return xtl_inset(h); }
 
+// 玻璃：圆（状态点、停止球）是实心本色，其它是半透明面
+static bool xtl_round(lv_obj_t *o)
+{
+    return lv_obj_get_style_radius(o, 0) == LV_RADIUS_CIRCLE &&
+           lv_obj_get_style_width(o, 0) == lv_obj_get_style_height(o, 0);
+}
+
 static void xtl_layout(lv_obj_t *o, int32_t h)
 {
     const ui_theme_t *t = ui_theme();
     const uint32_t fl = xtl_flags(o);
     const int32_t gi = xtl_inset(h);
     const int32_t r = lv_obj_get_style_radius(o, 0);
-    lv_obj_set_style_pad_all(o, gi - 1, 0);
+    lv_obj_set_style_pad_all(o, gi - 1, 0);   // 内容区与水晶一致，视图里的子对象坐标不随画法变
     lv_obj_t *gloss = lv_obj_get_child(o, 0);
+    if (glass()) {   // 顶边一道 1 px 高光，只在直边上
+        const int32_t w = lv_obj_get_style_width(o, 0), rr = LV_MIN(r, h / 2);
+        lv_obj_set_pos(gloss, rr - (gi - 1), 2 - gi);
+        lv_obj_set_size(gloss, LV_MAX(0, w - 2 * rr), 1);
+        lv_obj_set_style_radius(gloss, 0, 0);
+        return;
+    }
     lv_obj_set_size(gloss, lv_pct(100), h * t->xtl_hi_h / 100);
     lv_obj_set_style_radius(gloss, r > gi ? r - gi : 0, 0);
     if (fl & UI_XTL_REFRACT) {
@@ -67,6 +163,28 @@ void ui_crystal_set_color(lv_obj_t *o, lv_color_t c)
 {
     const ui_theme_t *t = ui_theme();
     const uint32_t fl = xtl_flags(o);
+    if (glass()) {
+        if (xtl_round(o)) {                 // 实心本色
+            lv_obj_set_style_bg_color(o, c, 0);
+            lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+            if (!(fl & XTL_RIMSET)) lv_obj_set_style_border_opa(o, 0, 0);
+        } else if (fl & UI_XTL_SOFT) {      // 面板：白色叠加
+            lv_obj_set_style_bg_color(o, WHITE, 0);
+            lv_obj_set_style_bg_opa(o, t->glass_fill, 0);
+            if (!(fl & XTL_RIMSET)) {
+                lv_obj_set_style_border_color(o, WHITE, 0);
+                lv_obj_set_style_border_opa(o, t->glass_rim, 0);
+            }
+        } else {                            // 有色部件：本色叠加 + 本色亮边
+            lv_obj_set_style_bg_color(o, c, 0);
+            lv_obj_set_style_bg_opa(o, t->glass_tint, 0);
+            if (!(fl & XTL_RIMSET)) {
+                lv_obj_set_style_border_color(o, c, 0);
+                lv_obj_set_style_border_opa(o, t->glass_tint_rim, 0);
+            }
+        }
+        return;
+    }
     lv_obj_set_style_bg_color(o, ui_mix(c, WHITE, t->xtl_top_white), 0);
     lv_obj_set_style_bg_grad_color(o, ui_mix(c, BLACK, t->xtl_bot_black), 0);
     if (!(fl & XTL_RIMSET)) lv_obj_set_style_border_color(o, ui_mix(c, WHITE, t->xtl_rim_white), 0);
@@ -81,6 +199,7 @@ void ui_crystal_set_color(lv_obj_t *o, lv_color_t c)
 void ui_crystal_set_glow(lv_obj_t *o, lv_opa_t opa)
 {
     const ui_theme_t *t = ui_theme();
+    if (glass()) opa = 0;   // 玻璃不投光：画面干净，也省每次重算阴影
     lv_obj_set_style_shadow_opa(o, opa, 0);
     if (opa) {
         lv_obj_set_style_shadow_width(o, LV_MAX(t->xtl_glow_w_min, lv_obj_get_style_height(o, 0) * t->xtl_glow_w / 100), 0);
@@ -119,17 +238,23 @@ lv_obj_t *ui_crystal(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t 
 
     lv_obj_t *gloss = ui_box(o);
     lv_obj_set_style_bg_color(gloss, WHITE, 0);
-    lv_obj_set_style_bg_grad_color(gloss, WHITE, 0);
-    lv_obj_set_style_bg_grad_dir(gloss, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(gloss, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_main_opa(gloss, soft ? t->xtl_hi_top_soft : t->xtl_hi_top, 0);
-    lv_obj_set_style_bg_grad_opa(gloss, soft ? t->xtl_hi_bot_soft : t->xtl_hi_bot, 0);
+    if (glass()) {
+        lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_NONE, 0);
+        lv_obj_set_style_bg_opa(gloss, t->glass_hi, 0);
+    } else {
+        lv_obj_set_style_bg_grad_color(gloss, WHITE, 0);
+        lv_obj_set_style_bg_grad_dir(gloss, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_main_opa(gloss, soft ? t->xtl_hi_top_soft : t->xtl_hi_top, 0);
+        lv_obj_set_style_bg_grad_opa(gloss, soft ? t->xtl_hi_bot_soft : t->xtl_hi_bot, 0);
+    }
     if (flags & UI_XTL_REFRACT) {
         lv_obj_t *rf = ui_box(o);
         lv_obj_set_style_bg_grad_dir(rf, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(rf, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_main_opa(rf, 0, 0);
         lv_obj_set_style_bg_grad_opa(rf, t->xtl_rf_opa, 0);
+        if (glass()) lv_obj_set_style_bg_opa(rf, LV_OPA_TRANSP, 0);   // 玻璃没有底部回光（子对象留着，序号不变）
     }
     ui_crystal_set_color(o, color);
     ui_crystal_set_glow(o, (flags & UI_XTL_GLOW) ? t->xtl_glow : 0);
@@ -225,6 +350,15 @@ lv_obj_t *ui_tube(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, 
     lv_obj_t *fill = ui_crystal(t, -1, -1, h, h, LV_RADIUS_CIRCLE, color, UI_XTL_GLOW);
     lv_obj_set_user_data(t, (void *)(intptr_t)-1);   // 当前百分比
     lv_obj_set_hidden(fill, true);
+    if (glass()) {   // 细槽（白色淡底，无边、无内阴影）+ 实心渐变填充
+        lv_obj_set_style_bg_color(t, WHITE, 0);
+        lv_obj_set_style_bg_opa(t, th->glass_track, 0);
+        lv_obj_set_style_border_width(t, 0, 0);
+        lv_obj_set_hidden(sh, true);
+        lv_obj_set_pos(fill, 0, 0);   // 水晶的 (-1,-1) 是为了盖住 1 px 槽边；玻璃没有槽边
+
+        ui_tube_set_color(t, color);
+    }
     return t;
 }
 
@@ -259,7 +393,21 @@ void ui_tube_set(lv_obj_t *t, int32_t pct, bool anim)
 }
 
 lv_obj_t *ui_tube_fill(lv_obj_t *t) { return lv_obj_get_child(t, 1); }
-void ui_tube_set_color(lv_obj_t *t, lv_color_t color) { ui_crystal_set_color(ui_tube_fill(t), color); }
+void ui_tube_set_color(lv_obj_t *t, lv_color_t color)
+{
+    lv_obj_t *fill = ui_tube_fill(t);
+    if (!glass()) {
+        ui_crystal_set_color(fill, color);
+        return;
+    }
+    // 玻璃：主色进度条是冰蓝 → 靛紫的横向渐变（同官网按钮），语义色（琥珀、红、绿）用纯色
+    lv_obj_set_style_bg_color(fill, color, 0);
+    lv_obj_set_style_bg_grad_color(fill, lv_color_eq(color, UI_C_ACCENT) ? UI_C_ACCENT2 : color, 0);
+    lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
+    lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_opa(fill, 0, 0);
+    lv_obj_set_hidden(lv_obj_get_child(fill, 0), true);   // 不要顶边高光
+}
 
 // ---------- 图标 ----------
 ui_icon_t ui_icon_of(status_id_t id)

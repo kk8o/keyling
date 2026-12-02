@@ -3,6 +3,8 @@
 收集 status_map.def 与 components/stick_ui/src/*.c 字符串常量里的全部非 ASCII 字符，加上 ASCII 可见字符，
 从 Noto Sans SC 可变字体（OFL）切出固定字重，再用 lv_font_conv 生成 components/stick_ui/fonts/ui_font_{20,24,32,48}.c。
 字号阶梯见 components/stick_ui/include/stick_ui.h。图标（LV_SYMBOL_*）不进子集，运行时回落到 Montserrat 20 / 24。
+另有一档「展示数字」ui_font_72.c（主屏时钟，docs/ui-arch.md 第 9 节第 2 问）：只含 DISPLAY_CHARS，只在内核用
+（ui_font_display()，只有内核的主屏视图引用它，恢复固件不链接）。
 
 用法（仓库根目录）：uv run --with fonttools python tools/gen_font.py
 界面加了新文字就重跑一次。
@@ -36,8 +38,11 @@ SOURCES = [ROOT / "components" / "stick_status" / "include" / "status_map.def",
            *sorted((ROOT / "components" / "stick_ui" / "src").glob("*.c"))]
 # 尺寸 → 字重：与应用用的完整字库（tools/gen_appfont.py，字重 500）一致，同一行里混用不出现粗细不一；
 # 48 号只给大数字用（时钟、计数、进度），只收 HUGE_CHARS，其它字靠完整字库
-SIZES = {20: 500, 24: 500, 32: 500, 48: 600}
+SIZES = {20: 500, 24: 500, 32: 500, 48: 600, 72: 500}
 HUGE_CHARS = "0123456789:%.-+/ "
+# 展示数字（72 号，字重同样张 tools/ui_directions.py 的 B1）：时钟、步数这类大数字；「-」给没对时的「--:--」
+DISPLAY_SIZE = 72
+DISPLAY_CHARS = "0123456789:/%- "
 # 只用 20 号字的文件：整个文件的字面量都当 UI_T20 处理（不用逐个标）。
 # 这些文件里的文字一律要用 UI_FONT_SMALL；用别的字号会回落到完整字库（没有时显示方框）。
 SMALL_ONLY_FILES = {"ui_pair.c"}
@@ -109,6 +114,8 @@ def run_conv(ttf: Path, size: int, chars: str) -> Path:
            "--lv-include", "lvgl.h", "-o", str(out)]
     if size == 48:
         cmd += ["--symbols", HUGE_CHARS]
+    elif size == DISPLAY_SIZE:
+        cmd += ["--symbols", DISPLAY_CHARS]
     else:
         cmd += ["--range", "0x20-0x7E"]
         if chars:
@@ -118,7 +125,7 @@ def run_conv(ttf: Path, size: int, chars: str) -> Path:
     # fallback 留空：stick_ui 运行时挂（子集 → 完整字库 → Montserrat 图标）
     head = (f"// 生成文件，勿手改：uv run --with fonttools python tools/gen_font.py\n"
             f"// Noto Sans SC（SIL OFL 1.1），{size} px，字重 {SIZES[size]}，4 bpp"
-            f"{'，只含大数字字符' if size == 48 else ''}\n")
+            f"{'，只含大数字字符' if size == 48 else '，展示数字，只在内核' if size == DISPLAY_SIZE else ''}\n")
     out.write_text(head + text, encoding="utf-8", newline="\n")
     return out
 

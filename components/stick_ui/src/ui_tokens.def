@@ -32,6 +32,32 @@ UI_TOKEN(groove,   COLOR, 0x05070B, "凹槽底（进度管）")
 UI_TOKEN(r_card,   PX,    14,       "卡片圆角")                         // css:
 UI_TOKEN(r_small,  PX,    8,        "小圆角")                           // css:
 
+// ---------- 表面与背景（各主题画法不同，ui_kit.c） ----------
+UI_TOKEN(surface,      KIND,  0,        "表面画法：0 水晶（上亮下深 + 镜面高光）、1 玻璃（半透明面 + 细亮边）")
+// 背景柔光：竖向渐变底上叠两团径向柔光（照官网首页 hero 的 radial-gradient），不透明度 0 = 没有。
+// 有柔光的主题开机按这组参数画一张整屏背景放 PSRAM；位置、半径是相对整屏的百分比，在 glow_fade% 半径处淡到透明。
+UI_TOKEN(glow_a,       COLOR, 0x000000, "背景柔光 A（上层）颜色")
+UI_TOKEN(glow_a_opa,   OPA,   0,        "背景柔光 A 中心不透明度")
+UI_TOKEN(glow_a_x,     PCT,   0,        "背景柔光 A 中心 x，占屏宽")
+UI_TOKEN(glow_a_y,     PCT,   0,        "背景柔光 A 中心 y，占屏高")
+UI_TOKEN(glow_a_rx,    PCT,   0,        "背景柔光 A 横半径，占屏宽")
+UI_TOKEN(glow_a_ry,    PCT,   0,        "背景柔光 A 竖半径，占屏高")
+UI_TOKEN(glow_b,       COLOR, 0x000000, "背景柔光 B（下层）颜色")
+UI_TOKEN(glow_b_opa,   OPA,   0,        "背景柔光 B 中心不透明度")
+UI_TOKEN(glow_b_x,     PCT,   0,        "背景柔光 B 中心 x，占屏宽")
+UI_TOKEN(glow_b_y,     PCT,   0,        "背景柔光 B 中心 y，占屏高")
+UI_TOKEN(glow_b_rx,    PCT,   0,        "背景柔光 B 横半径，占屏宽")
+UI_TOKEN(glow_b_ry,    PCT,   0,        "背景柔光 B 竖半径，占屏高")
+UI_TOKEN(glow_fade,    PCT,   70,       "柔光在半径的百分之几处淡到透明（CSS 的 transparent 70%）")
+// 玻璃画法（surface = 1）
+UI_TOKEN(glass_fill,     OPA, 18,  "玻璃：面板（卡片、提示条）白色叠加")
+UI_TOKEN(glass_rim,      OPA, 40,  "玻璃：面板细亮边（白）")
+UI_TOKEN(glass_hi,       OPA, 60,  "玻璃：顶边一道 1 px 高光（白）")
+UI_TOKEN(glass_tint,     OPA, 56,  "玻璃：有色部件（胶囊、键帽）的本色叠加")
+UI_TOKEN(glass_tint_rim, OPA, 150, "玻璃：有色部件的本色亮边")
+UI_TOKEN(glass_ink,      MIX, 40,  "玻璃：有色部件上的字 = 本色略混白（暗色部件用主文字色）")
+UI_TOKEN(glass_track,    OPA, 26,  "玻璃：进度槽（白）")
+
 // ---------- 水晶质感（ui_kit.c） ----------
 UI_TOKEN(xtl_top_white,   MIX, 41,  "本体上端：本色混白（≈16%）")
 UI_TOKEN(xtl_bot_black,   MIX, 107, "本体下端：本色混黑（≈42%）")
