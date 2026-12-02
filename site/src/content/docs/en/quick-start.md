@@ -18,23 +18,16 @@ The computer and the device must be on the same local network.
 
 ## 1. Install in the browser
 
-> **Note** The web installer is currently in beta. Both clean install and update firmware only have been verified on real hardware: after flashing, the device boots straight into the kernel and does not roll back. If the screen shows **Rescue mode** after step 4, see the end of this section.
+> **Note** The web installer is in beta: the install flow has not been fully verified on real hardware yet. If something goes wrong, see [Updates and recovery](/en/docs/update-recovery); you can always install again.
 
 1. Open [/en/install](/en/install) in Chrome or Edge.
 2. **Hold down the BOOT button while plugging the board into a USB port on your computer** to enter download mode. The BOOT button is on the side at the USB plug end: on the right when the screen faces up and the plug points up.
 3. Click **Clean install**, choose the serial port in the browser prompt, confirm as the install dialog asks, and wait a minute or two. The dialog is in English, and the page tells you which button to click at each step.
 4. When writing finishes, unplug the board and plug it back in without holding BOOT.
 
-The two install options:
+Use **Clean install** for a new board; it erases the device. For later upgrades, use **Update firmware only**, which keeps your settings and macros; see [Updates and recovery](/en/docs/update-recovery).
 
-| Option | What it writes | Existing data on the device |
-|---|---|---|
-| Clean install | Erases the entire flash, then writes the bootloader, partition table, rescue firmware, kernel and storage | All erased |
-| Update firmware only | No erase; writes only the bootloader, partition table, rescue firmware and kernel | Keeps Wi-Fi, pairing key, apps and macros |
-
-Use **Clean install** for a new board. For later upgrades, use **Update firmware only**; see [Updates and recovery](/en/docs/update-recovery).
-
-If, after you plug it back in, the screen shows **Rescue mode** and the home screen says **Waiting for kernel push**, the device has stopped in the rescue firmware instead of booting the kernel. Please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues); developers can follow the [Rescue firmware](/en/docs/update-recovery#rescue-firmware) section of Updates and recovery.
+If, after you plug it back in, the screen shows **Rescue mode** and the home screen says **Waiting for kernel push**, the device has stopped in the rescue firmware instead of booting the kernel. Please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues); developers can follow the [Rescue firmware](/en/docs/update-recovery#rescue-firmware) section.
 
 ## 2. Set up Wi-Fi
 
@@ -47,7 +40,7 @@ When the device has no remembered Wi-Fi networks, it opens its setup hotspot at 
 3. Choose your Wi-Fi network, enter the password and tap **Connect**.
 4. The page shows the connection progress. Once connected, the screen shows the IP address, and the device's hotspot closes after 10 seconds.
 
-The device has to switch channels while connecting, so your phone may briefly drop off the hotspot. This is normal. For failure reasons and fixes, see [Wi-Fi setup and networking](/en/docs/wifi).
+Your phone may briefly drop off the hotspot while the device connects. This is normal. For failure reasons and fixes, see [Wi-Fi setup and networking](/en/docs/wifi).
 
 ## 3. Open the device web app and pair
 
@@ -67,7 +60,7 @@ An unpaired browser can only view status; editing macros and calling the API bot
 4. On your computer, open Notepad, bring it to the foreground, and switch your input method to English.
 5. **Click the BOOT button on the device**. `hello` appears in Notepad.
 
-While the macro runs, an amber outline appears around the edges of the screen, along with the macro name and progress.
+While the macro runs, the device shows the [monitor screen](/en/docs/hardware#monitor-screen): the macro name, progress, and the key just sent, with an amber outline around the whole screen.
 
 > **Tip** If the page says the macro player is not running, click **Start**. To have the device ready as soon as it powers on, click **Start on boot**.
 
@@ -78,4 +71,4 @@ While the macro runs, an amber outline appears around the edges of the screen, a
 - All macro blocks, loop mode and limits: [Macros](/en/docs/macros)
 - Let an AI agent drive the device: [Connect an AI agent](/en/docs/agent)
 - Leases, emergency stop and the pairing key: [Safety and limits](/en/docs/safety)
-- All BOOT button gestures: [Hardware and buttons](/en/docs/hardware)
+- The screen, every BOOT button gesture, and screen settings: [Device and screen](/en/docs/hardware)

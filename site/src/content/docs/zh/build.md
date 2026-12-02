@@ -1,6 +1,6 @@
 ---
 title: 自己编译固件
-summary: 给开发者的概要：环境、签名密钥、USB 首刷、经 Wi-Fi 部署与日常开发流程，详细步骤链接到 GitHub。
+summary: 给开发者的概要：环境、USB 首刷、经 Wi-Fi 部署、换签名密钥与日常开发流程，详细步骤链接到 GitHub。
 group: develop
 order: 210
 ---
@@ -51,7 +51,34 @@ function stick { uv run --project C:\Projects\keyling\host stick @args }
 
 `secrets/` 目录存放签名密钥与配对密钥，已被 `.gitignore` 排除，不要提交。
 
-设备已经装着官方固件时，同样从「USB 首刷」开始：签名密钥只能经 USB 更换，见 [更新与恢复](/docs/update-recovery)。
+设备已经装着官方固件时，同样从「USB 首刷」开始，见 [换成自己的签名密钥](/docs/build#换成自己的签名密钥)。
+
+## 换成自己的签名密钥
+
+经 Wi-Fi 更新时，设备用**当前运行的固件**里的公钥校验签名；经 USB 刷写不校验。所以：
+
+- 在官网安装的设备只接受官方签名的 Wi-Fi 更新；用自己的密钥刷过的设备只接受自己签名的。
+- 换签名密钥只能走 USB。
+
+### 从官方固件换成自编固件
+
+1. 按本页准备环境，`stick keygen` 生成自己的签名密钥。
+2. 按住 BOOT 插上 USB，进入下载模式。
+3. `stick usb-flash --port COM3 --build`：刷入用自己密钥签名的恢复固件，并经串口配对。
+4. 拔下重插，配网。
+5. `stick deploy`：经 Wi-Fi 装内核。
+
+之后的更新都用 `stick deploy`。签名密钥要备份：丢了只能再经 USB 重刷，换成新密钥。
+
+### 换回官方固件
+
+按住 BOOT 插上 USB，在官网 [/install](/install) 重新安装。之后设备只接受官方签名的 Wi-Fi 更新。
+
+### 密钥不匹配时
+
+`stick info` 的「签名密钥」一行显示设备认哪一把：官方、本机，还是另一把。
+
+`stick deploy` 上传前先比对。设备不认镜像的签名就停下，报 `wrong_key`，什么也不写入，设备继续运行原来的版本。要换密钥，按上面经 USB 重刷。
 
 ## 日常开发
 

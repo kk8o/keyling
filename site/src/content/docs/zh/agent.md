@@ -1,18 +1,11 @@
 ---
 title: 接入 AI Agent
-summary: 安装 MCP 服务 stick-mcp、可用工具与推荐工作流，以及它和软件层 SDK 的分工。
+summary: 安装 MCP 服务 stick-mcp、可用工具与推荐工作流。
 group: integrate
 order: 100
 ---
 
-## 两层工具
-
-| 层 | MCP 服务 | 做什么 |
-|---|---|---|
-| 硬件层 | `stick-mcp` | 设备状态、键盘鼠标动作、宏、监视页、截屏、应用、文件 |
-| 软件层 | `stick-sdk-mcp` | 意图级操作：按屏幕坐标移动、点击、拖动、打字；前台窗口检查；执行后核对 |
-
-硬件层只管把动作准时发出去。Agent 需要「点这个坐标」「在这个窗口里打字」时，用软件层。两者可以同时注册。
+`stick-mcp` 是硬件层的 MCP 服务：设备状态、键盘鼠标动作、宏、监视页、截屏、应用与文件。要按屏幕坐标操作窗口，另用软件层的 `stick-sdk-mcp`，见 [软件层 SDK](/docs/sdk)；两者可以同时注册。
 
 ## 最快的办法
 
@@ -27,17 +20,7 @@ order: 100
 
 ## 手动安装 stick-mcp
 
-设备自带主机工具的安装包，内含命令行 `stick` 与 MCP 服务 `stick-mcp`，版本与设备固件配套。
-
-前提：电脑上装有 [uv](https://docs.astral.sh/uv/)，Windows 可用 `winget install astral-sh.uv`。
-
-安装包的地址形如：
-
-```text
-http://192.168.1.50/sdk/stick-x.y.z-py3-none-any.whl
-```
-
-确切的文件名写在 `http://192.168.1.50/llms.txt` 里。下面用 `$whl` 代表它：
+先按 [命令行 stick](/docs/cli#安装) 装好 uv，并从 `http://<设备地址>/llms.txt` 查到安装包的文件名。下面用 `$dev`、`$whl` 代表设备地址与安装包地址：
 
 ```powershell
 $dev = "http://192.168.1.50"
@@ -137,17 +120,4 @@ Agent 也可以直接调 HTTP 接口：申请配对、签名、解锁、发动�
 
 ## 软件层 SDK
 
-要按屏幕坐标操作电脑上的窗口，用软件层的 `stick-sdk-mcp`。它建在硬件层之上：
-
-- Agent 交一份 JSON 计划，写明点哪里、打什么字、有什么前提；SDK 编译成时间线，一批下发。
-- 计划可以声明「目标窗口必须在前台」，执行期间定时检查，不满足立即急停。
-- 可选拟人风格与执行后核对。
-
-| 工具 | 说明 |
-|---|---|
-| `screen`、`windows` | 只读：显示器、前台窗口、光标、可见的窗口 |
-| `run_plan` | 执行一份计划。多步操作首选 |
-| `move_to`、`click_at`、`drag_path`、`type_text`、`press_keys`、`scroll` | 单步操作 |
-| `stop` | 立即急停 |
-
-SDK 要运行在插着设备的那台电脑上，目前只支持 Windows，从仓库运行。安装、用法与推荐流程见 [软件层 SDK](/docs/sdk)，计划的全部字段见 [计划格式](/docs/sdk-plan)。
+要按屏幕坐标点击、拖动、打字，或检查前台窗口，用软件层的 `stick-sdk-mcp`。它运行在插着设备的那台电脑上，目前只支持 Windows。工具、安装与推荐流程见 [软件层 SDK](/docs/sdk)，计划的全部字段见 [计划格式](/docs/sdk-plan)。

@@ -33,7 +33,7 @@ order: 0
 | 主机工具 | 电脑 | 命令行 `stick` 与 MCP 服务 `stick-mcp`，两者功能一一对应 |
 | 软件层 SDK | 电脑 | `stick-sdk`：按屏幕坐标点击、打字、拖动，可选拟人风格与执行后核对 |
 
-硬件层只做准时执行与可靠性底线。拟人模型、按像素定位、前台窗口检查属于 [软件层 SDK](/docs/sdk)。
+设备上的部分与主机工具是硬件层，只做准时执行与可靠性底线。拟人模型、按像素定位、前台窗口检查属于 [软件层 SDK](/docs/sdk)。主机工具与 SDK 目前只在 Windows 上完整走通。
 
 仓库、命令行、协议头与设备编号沿用早期代号 `stick`，例如命令 `stick`、设备编号 `stick-xxxxxx`。
 
@@ -42,30 +42,23 @@ order: 0
 | 我想…… | 看这里 |
 |---|---|
 | 从一块新板开始，不装开发环境 | [快速上手](/docs/quick-start) |
-| 了解按键、屏幕、指示灯和 TF 卡 | [硬件与按键](/docs/hardware) |
+| 了解屏幕、BOOT 键、指示灯和 TF 卡 | [设备与屏幕](/docs/hardware) |
+| 换界面风格、调亮度 | [设备与屏幕](/docs/hardware#屏幕设置) |
 | 换 Wi-Fi，或找不到设备地址 | [配网与联网](/docs/wifi) |
 | 在浏览器里管理设备 | [设备网页](/docs/device-web) |
+| 更新固件，或设备起不来 | [更新与恢复](/docs/update-recovery) |
 | 写一个宏，按 BOOT 运行 | [宏](/docs/macros) |
+| 先弄清风险和保护措施 | [安全与边界](/docs/safety) |
 | 让 AI Agent 操作电脑 | [接入 AI Agent](/docs/agent) |
 | 按屏幕坐标点击、打字，检查前台窗口 | [软件层 SDK](/docs/sdk) |
 | 写一份计划交给 SDK 执行 | [计划格式](/docs/sdk-plan) |
-| 先弄清风险和保护措施 | [安全与边界](/docs/safety) |
 | 用命令行管理设备 | [命令行 stick](/docs/cli) |
 | 自己写程序调接口 | [HTTP 接口](/docs/http-api) |
 | 在设备上跑自己的程序 | [Lua 应用](/docs/lua-apps) |
-| 更新固件，或设备起不来 | [更新与恢复](/docs/update-recovery) |
 | 改固件、自己编译 | [自己编译固件](/docs/build) |
-| 遇到问题 | [常见问题](/docs/faq) |
+| 遇到问题 | [常见问题与排错](/docs/faq) |
 | 查一个词的意思 | [术语表](/docs/glossary) |
 
-## 当前状态
-
-> **注意** 在线安装（[/install](/install)）目前是测试版。「刷完直接进入内核」这一步还没有在真机上验证，详见 [快速上手](/docs/quick-start) 与 [更新与恢复](/docs/update-recovery)。
-
-主机工具与 SDK 目前只在 Windows 上完整走通。
-
-## 负责任地使用
-
-键灵会把按键打进当前在前台的窗口。只操作你有权操作的电脑，遵守所用软件与服务的条款。让 Agent 执行之前，先确认前台窗口是对的。
+键灵会把按键打进当前在前台的窗口，使用前请读 [安全与边界](/docs/safety)。
 
 源码与开发文档：[github.com/kk8o/keyling](https://github.com/kk8o/keyling)，MIT 许可。

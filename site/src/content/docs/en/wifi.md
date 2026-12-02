@@ -29,9 +29,9 @@ While the hotspot is open, the screen shows the hotspot name, an 8-digit passwor
 4. The page shows, in turn: **Saved**, **Join network**, **Get IP address**.
 5. Once connected, both the page and the device screen show the IP address. The device's hotspot closes after 10 seconds, and your phone can switch back to its usual Wi-Fi.
 
-The setup page appears in your phone's language, unless a screen language has already been chosen on the device. Tap **English** / **中文** in the top-right corner to switch; the device screen switches with it. To change it later, click **English** / **中文** on the right of the device web app's top bar (once paired, it switches the web app and the device screen together), or run `stick lang zh|en`.
+The setup page appears in your phone's language. Tap **English** / **中文** in the top-right corner to switch; the device screen switches with it. To change it later, use the device web app's top bar or `stick lang zh|en`.
 
-While connecting, the device has to switch channels, which may kick your phone off the hotspot. If that happens, look at the device screen: an IP address means it connected; if the hotspot QR code is still there, it didn't. Rejoin the hotspot and refresh the page to see why.
+While connecting, the device has to switch channels, which may kick your phone off the hotspot. If that happens, look at the device screen: an IP address means it connected; if the QR code is still there, it didn't. Rejoin the hotspot and refresh the page to see why.
 
 | Failure reason | What to do |
 |---|---|
@@ -42,7 +42,7 @@ While connecting, the device has to switch channels, which may kick your phone o
 
 ## Wi-Fi passwords
 
-Host tools and agents never handle Wi-Fi passwords. The `stick` command line and the MCP server have no command for setting a password, and the endpoint that lists networks doesn't return passwords. Passwords are only entered by a person: on the setup page served by the device's hotspot, or in **Settings** in the device web app.
+Host tools and agents never handle Wi-Fi passwords: the `stick` command line and the MCP server have no command for setting a password, and the endpoint that lists networks doesn't return passwords. Passwords are only entered by a person, on the setup page served by the device's hotspot or in **Settings** in the device web app.
 
 ## Saved networks
 
@@ -55,8 +55,6 @@ Host tools and agents never handle Wi-Fi passwords. The `stick` command line and
 To see the list: **Settings** in the device web app, or `stick wifi`.
 
 ## Change networks
-
-Two ways:
 
 | Method | Steps |
 |---|---|
@@ -79,7 +77,7 @@ Forgetting the network you're connected to: the connection stays up for now, but
 
 ## Exit Wi-Fi setup
 
-If you entered Wi-Fi setup but don't want to change networks, there are three ways out:
+If you entered Wi-Fi setup but don't want to change networks:
 
 | Method | Notes |
 |---|---|
@@ -93,7 +91,7 @@ After exiting, a device that is online closes the hotspot; one that is offline t
 
 | Method | Notes |
 |---|---|
-| Look at the screen | The home screen shows the current IP address |
+| Look at the screen | The home screen in the Soft glow style shows the IP address |
 | Use the host name | `http://stick-xxxxxx.local/`, where `stick-xxxxxx` is the device ID. Relies on mDNS, which some routers and systems block |
 | Command line | `stick ls` lists devices found on the LAN and paired devices |
 

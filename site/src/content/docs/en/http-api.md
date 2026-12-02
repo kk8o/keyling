@@ -18,7 +18,7 @@ Parameters, request and reply fields, examples and error codes of every endpoint
 
 ## Try it online
 
-![The API page: pick an endpoint on the left, send a request and see the response on the right](/assets/img/web/api.png "The API page of the device web app")
+![The API page: pick an endpoint, fill in parameters, send a request and see the response](/assets/img/web/api.png "The API page of the device web app")
 
 The **API** page of the device web app lists every endpoint, at `http://<device-address>/#/api`. Select an endpoint to read its description, fill in parameters, and send it live; the browser handles signing. Endpoints that press keys, reboot the device, or change data require you to tick a confirmation box before sending.
 
@@ -149,7 +149,9 @@ For the op code table and examples, see [API reference: POST /v1/hid/timeline](/
 
 ## Monitor screen
 
-`POST /v1/monitor` sets what appears on the right side of the device's monitor screen: a name, mode, status, two lines of text, and progress. It takes a `ttl_s` and clears itself when that expires. It only changes the screen and sends no input. Scripts operating the computer should use it to tell the user what they are doing. For its fields, see [API reference: POST /v1/monitor](/en/docs/api/hid#post-v1-monitor).
+`POST /v1/monitor` sets the name, status, step and progress shown on the monitor screen, replacing what was there. It carries a `ttl_s` (60 seconds by default) and clears itself when that expires; `{"clear": true}` clears it at once. It only changes the screen and sends no input; scripts operating the computer should use it to tell the user what they are doing. Between this and an app's `monitor.set`, the later one wins; when neither is set and a network source is armed or running, the screen shows **Live control** on its own.
+
+For how the monitor screen looks, see [Monitor screen](/en/docs/hardware#monitor-screen); for its fields, see [API reference: POST /v1/monitor](/en/docs/api/hid#post-v1-monitor).
 
 ## Macro player
 

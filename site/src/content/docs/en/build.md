@@ -1,6 +1,6 @@
 ---
 title: Build the firmware yourself
-summary: "An overview for developers: environment, signing key, first USB flash, deploying over Wi-Fi, and the daily development loop, with links to step-by-step guides on GitHub."
+summary: "An overview for developers: environment, first USB flash, deploying over Wi-Fi, switching signing keys, and the daily development loop, with links to step-by-step guides on GitHub."
 group: develop
 order: 210
 ---
@@ -51,7 +51,34 @@ function stick { uv run --project C:\Projects\keyling\host stick @args }
 
 The `secrets/` directory holds the signing key and pairing keys. It is excluded by `.gitignore`; do not commit it.
 
-If the device already runs official firmware, start from "First USB flash" as well: the signing key can only be changed over USB; see [Updates and recovery](/en/docs/update-recovery).
+If the device already runs official firmware, start from "First USB flash" as well; see [Switch to your own signing key](/en/docs/build#switch-to-your-own-signing-key).
+
+## Switch to your own signing key
+
+When updating over Wi-Fi, the device checks the signature with the public key in the **currently running firmware**. Flashing over USB does not check signatures. So:
+
+- A device installed from the website only accepts officially signed Wi-Fi updates; a device flashed with your own key only accepts updates signed with your key.
+- The signing key can only be changed over USB.
+
+### Switch from official to self-built firmware
+
+1. Set up the environment as on this page and run `stick keygen` to generate your own signing key.
+2. Hold BOOT while plugging in USB to enter download mode.
+3. `stick usb-flash --port COM3 --build`: flashes rescue firmware signed with your key and pairs over serial.
+4. Unplug, plug back in, and set up Wi-Fi.
+5. `stick deploy`: installs the kernel over Wi-Fi.
+
+Use `stick deploy` for all later updates. Back up your signing key: if you lose it, the only way out is another USB reflash with a new key.
+
+### Switch back to official firmware
+
+Hold BOOT while plugging in USB and reinstall from [/install](/en/install) on the website. From then on the device only accepts officially signed Wi-Fi updates.
+
+### When the key doesn't match
+
+The **Signing key** line of `stick info` shows which key the device accepts: official, this computer's, or another one.
+
+`stick deploy` checks before uploading. If the device doesn't accept the image's signature, it stops with `wrong_key`, writes nothing, and the device keeps running the existing version. To change keys, reflash over USB as above.
 
 ## Daily development
 

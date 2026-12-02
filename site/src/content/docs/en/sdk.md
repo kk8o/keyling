@@ -9,12 +9,7 @@ order: 104
 
 Keyling has two layers. The hardware layer does one thing: it sends key and mouse actions to the computer on time, following a timeline. Decisions such as where on screen to click, whether the target window is still in the foreground, or whether typing should look human all live in the software-layer SDK, `stick-sdk`.
 
-| Layer | Tools | Input | Responsible for |
-|---|---|---|---|
-| Hardware layer | `stick`, `stick-mcp` | Key names, relative moves, timelines | On-time execution, arming and leases, emergency stop, updates |
-| Software layer | `stick-sdk`, `stick-sdk-mcp` | Screen coordinates, text to type | Coordinate mapping, pointing, foreground window checks, human style, post-run verification |
-
-The SDK imports the hardware layer's Python package; the hardware layer does not depend on the SDK. If you only send a few keys by name or run macros stored on the device, the hardware layer is enough. To operate windows on the computer by coordinates, use the SDK.
+The SDK imports the hardware layer's Python package; the hardware layer does not depend on the SDK. For how the two layers divide the work, see the [docs home](/en/docs/). If you only send a few keys by name or run macros stored on the device, the hardware layer is enough. To operate windows on the computer by coordinates, use the SDK.
 
 The SDK works purely with coordinates and does not recognize UI elements. Working out where the Save button is falls to the agent or to you; turn it into coordinates first, then hand it to the SDK.
 
@@ -109,15 +104,7 @@ A plan is a JSON document shared by Python scripts and agents. Here is the sampl
 }
 ```
 
-| Part | Purpose |
-|---|---|
-| `guard` | Guard: the foreground window must be Notepad. If not, nothing runs; if it stops being true mid-run, an emergency stop follows |
-| `frame` | Coordinate system: Notepad's client area is stretched to 100×100 units, so `[50, 50]` is the exact center |
-| `steps` | Steps: `move_to`, `click`, `drag`, `type`, `key`, `scroll`, `wait` |
-| `style` | Style: set on the plan, it applies to every step; set on a step, it applies to that step only |
-| `verify` | Post-run verification |
-
-For every field, step, result, and error code, see [Plan format](/en/docs/sdk-plan).
+For every field, step, and result, see [Plan format](/en/docs/sdk-plan); for error codes and what to do about them, see [Error codes](/en/docs/sdk-plan#error-codes).
 
 ## Key concepts
 
@@ -215,7 +202,7 @@ with connect() as dev:                                   # no arguments needed i
     with dev.plan(guard=paint.foreground(), frame=canvas) as p:
         p.drag([(95, 225), (185, 225), (160, 150)])
         p.click((200, 120), count=2)
-        p.type("done", style=Human(wpm=60))              # only this step is human-like; the rest is fast and precise
+        p.type("done", style=Human(wpm=60))              # only this step uses human style; the rest uses robot style
     r = p.result                                         # already executed when the with block exits
     print(r["planned_ms"], r["elapsed_ms"], r["cursor"])
 ```
@@ -244,24 +231,9 @@ The full Python API reference is on GitHub: [sdk/docs/api.md](https://github.com
 
 For Python tests, use `stick_sdk.sim.Sim`. It has the same interface as a real session.
 
-## Troubleshooting
-
-| Error | Meaning | What to do |
-|---|---|---|
-| `bad_plan` | The plan format is invalid | Read `message`; check with `preview` first |
-| `bad_text` | `type` contains characters that can't be typed | Use ASCII only |
-| `guard_failed` | A guard was not met | Bring the target window to the foreground and run again |
-| `unreachable_point` | A coordinate is outside every display | Check the coordinates and `frame` |
-| `no_pointing` | Pointing by coordinates is not possible | When the device is not local, only the primary display can be targeted |
-| `not_reached` | Feedback-loop pointing on the secondary display didn't arrive within the step limit | Retry; if it still fails, run `stick-sdk gain --reset` and try again |
-| `hid_stopped` | Output was stopped: someone pressed BOOT, or the host sent a stop | Check the situation, then run again |
-| `unreachable` | Cannot reach the device | See [FAQ](/en/docs/faq) |
-
-Other hardware-layer error codes are passed through as-is. See [HTTP API](/en/docs/http-api).
-
 ## Limits
 
 - Reading the screen and windows is supported only on Windows.
-- The absolute pointer covers only the primary display; secondary displays rely on the feedback loop and require the device to be plugged in locally.
+- The absolute pointer covers only the primary display; secondary displays rely on the feedback loop, which needs the device plugged in locally. When the device is not local, only the primary display can be targeted.
 - The SDK does not recognize UI elements, read screen content, or compare screenshots.
 - Hardware-layer rate limits and leases still apply. See [Safety and limits](/en/docs/safety).

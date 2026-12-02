@@ -1,6 +1,6 @@
 ---
-title: Hardware and buttons
-summary: Board specs, what the screen and indicator light mean, every BOOT button gesture, the microSD card, and the two USB modes.
+title: Device and screen
+summary: Board specs, the screens the device shows, screen style and brightness, the indicator light, every BOOT button gesture, the microSD card, and the two USB modes.
 group: start
 order: 20
 ---
@@ -23,29 +23,86 @@ The official firmware supports only this board.
 
 ## Screen
 
-![Home screen: time, date, device address, firmware version](/assets/img/screens/home.png "Home screen")
-![Monitor screen: keys being sent and progress, amber border around the whole screen](/assets/img/screens/monitor.png "Monitor screen: output in progress")
-![Stop panel: stopped, keys released](/assets/img/screens/stopped.png "Stop panel")
+![Home screen: time, date, IP address](/assets/img/screens/home.png "Home screen")
 
-The default is landscape, 320×172. The top 24 pixels are the status bar; the 320×148 below is the app area.
+Landscape, 320×172. The home screen and the monitor screen fill the whole screen, with no status bar. The status bar takes the top 24 pixels and appears only on system screens and while a Lua app is in the foreground; the app area is then the 320×148 below it.
 
 | Screen | When it appears |
 |---|---|
-| Home screen | When no app is running: time, date, IP address, network status |
-| App screen | When a Lua app is running; fills the app area |
-| Monitor screen | During keyboard and mouse output: the left side draws the keyboard or mouse input the computer is receiving, the right side shows status and progress |
+| Home screen | Normally: time, date, and network status; the Soft glow style also shows the IP address |
+| Monitor screen | During keyboard and mouse output, covering the whole screen; see below |
+| Stop panel | After an emergency stop or when an app stops, with the reason |
 | System screens | Boot, Wi-Fi setup, pairing requests, receiving updates, find device, restarting |
 | Toasts | One-off events: paired, update written, rolled back, app error, and so on |
+| App screen | While a Lua app is in the foreground; fills the app area below the status bar |
 
-Indicators related to keyboard and mouse output:
+For the safety indicators during output (live control, amber border, stop panel), see [Safety and limits](/en/docs/safety#visible-output).
 
-| Indicator | Meaning |
+### Monitor screen
+
+![Monitor screen, ready: macro name, mode, step count, BOOT hint at the bottom](/assets/img/screens/real-macro-idle.png "Ready")
+![Monitor screen, active: progress ring, current step, the key just sent, Press BOOT to stop](/assets/img/screens/monitor.png "Active")
+
+During keyboard and mouse output, the monitor screen covers the whole screen. It has two layouts:
+
+| Layout | Content |
 |---|---|
-| Keyboard icon in the status bar | The network source is armed and can accept keyboard and mouse commands |
-| Amber border around the whole screen | Output in progress |
-| Red stop panel | Emergency stop, or stopped because the lease expired or USB disconnected; shows the reason, keys released |
+| Ready | The name (such as the macro name), mode, step count, and source; a hint at the bottom such as click BOOT to run, double-click to switch |
+| Active | A progress ring with a percentage (a keyboard or mouse icon when there is no progress), the name, the current step, the key just sent, and an amber **Press BOOT to stop**. Amber card edge and amber border around the whole screen |
 
-The backlight dims when idle and turns off after longer idle; it lights up when a system screen or output indicator appears.
+The key just sent is drawn as keycaps, such as `Ctrl + S`; a mouse action is drawn as a mouse with a short description.
+
+What the monitor screen shows:
+
+| Source | How to set it |
+|---|---|
+| A Lua app (such as the macro player) | `monitor.set`; see [Lua apps](/en/docs/lua-apps) |
+| The host | `stick monitor`, `POST /v1/monitor`, or the MCP tool `stick_monitor` set the name, status, step count, and progress; they come with a time limit and clear automatically when it expires |
+| Nothing set | While the network source is armed or executing, **Live control** appears automatically: batch progress and the seconds left on the lease |
+
+Stop panel: after an emergency stop (if output was actually in progress), a red-edged panel covers the screen for 4 seconds, showing **Stopped** and the reason (BOOT, Host, Lease, or USB); keys are released. When an app stops on its own (for example, a macro stopping partway), the panel stays up with two lines of explanation from the app.
+
+## Screen settings
+
+![Soft glow home screen](/assets/img/screens/home.png "Soft glow (default)")
+![Minimal home screen](/assets/img/screens/style-a-home.png "Minimal")
+![Instrument home screen](/assets/img/screens/style-c-home.png "Instrument")
+
+Three screen styles:
+
+| Style | Look |
+|---|---|
+| Soft glow | Default. Same colors and background as the website's dark theme; the home screen has an IP address pill |
+| Minimal | Large type on black; the home screen shows only the time, date, and a network dot |
+| Instrument | Monospaced type and a seconds scale; the home screen's label row shows network status and time zone |
+
+A style changes only how the system UI looks: the home screen, monitor screen, system screens, status bar, toasts, and safety border. Screens drawn by apps don't change. Switching takes effect immediately, without a restart. The rescue firmware always uses Soft glow.
+
+Backlight:
+
+| Setting | Default |
+|---|---|
+| Brightness (10–100%) | 80% |
+| Dim when idle | 1 minute, dimmed to 20% |
+| Turn off when idle | 5 minutes |
+
+Turning off the screen only turns off the backlight; the device keeps running. Pressing BOOT, a system screen or toast, or setting the monitor screen lights it up again.
+
+To change them:
+
+| Where | How |
+|---|---|
+| Device web app | **Settings → Screen**: **Style**, **Brightness**, **Dim when idle**, **Turn off when idle**; shortcut buttons **Always on**, **Power saving**, **Defaults** |
+| Command line | `stick display`; with no options it only shows the current settings |
+| MCP | `stick_display` |
+
+```
+stick display --style a           # a Minimal, b Soft glow, c Instrument
+stick display --brightness 60
+stick display --dim 30 --off 5m   # seconds, 5m, 1h; never = never
+stick display --always-on         # never dim or turn off
+stick display --default           # restore default brightness and idle times; keeps the style
+```
 
 ## Indicator light
 
@@ -62,9 +119,7 @@ The LED only reports safety and faults. It is normally off.
 
 ## BOOT button
 
-BOOT is the only usable button on the device. It sits on the side at the USB plug end; with the screen facing up and the plug pointing up, it is on the right.
-
-The board also has an RST button, which is not connected on this board by default and cannot be used.
+BOOT is the only usable button on the device. It sits on the side at the USB plug end; with the screen facing up and the plug pointing up, it is on the right. The board's RST button is not connected by default and cannot be used.
 
 ### Gestures
 
@@ -88,9 +143,7 @@ These take priority over apps and cannot be changed.
 | Within the 2 seconds the boot screen shows **Press BOOT for rescue** | Press | Enters rescue firmware |
 | Before plugging in USB | Hold, then plug in | Enters the chip's download mode, for installing firmware and unbricking |
 
-The emergency-stop press does not count as a click, does not count as allowing or denying a pairing, and does not enter Wi-Fi setup no matter how long you hold it. After an emergency stop, press BOOT once more to restore the app's output access; only that press is handled as a normal gesture.
-
-For emergency stop, leases, and related mechanisms, see [Safety and limits](/en/docs/safety).
+The emergency-stop press doesn't count as any gesture; for how output resumes after an emergency stop, see [Safety and limits](/en/docs/safety).
 
 ## microSD card
 
@@ -100,8 +153,6 @@ The microSD card is an optional extension. Everything else works without one.
 - Hot-plugging is supported.
 - The device writes its own content only to the card's `/stick/` directory and leaves existing files alone.
 
-Uses:
-
 | Use | Location on the card |
 |---|---|
 | Black-box log: logs from before a restart, power loss, or crash | `/stick/logs/` |
@@ -109,7 +160,7 @@ Uses:
 | App data and assets | `/stick/data/<app ID>/` |
 | Large timeline files that the device streams as it plays | Any path, for example `/stick/macros/` |
 
-Manage files with `stick sd ls|get|put|rm` on the command line; see [The stick command line](/en/docs/cli).
+Manage files with `stick sd ls|get|put|rm`; see [The stick command line](/en/docs/cli).
 
 ## USB modes
 

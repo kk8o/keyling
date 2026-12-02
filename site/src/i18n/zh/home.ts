@@ -96,6 +96,8 @@ export default {
       title: '三种界面风格',
       sub: '固件内置三套风格，在设备网页「设置 → 屏幕」里切换，立即生效。',
       default: '默认',
+      more: '更换风格与亮度',
+      moreHref: '/docs/hardware#屏幕设置',
       items: {
         b: { name: '柔光', text: '与官网同款的柔光底色，半透明玻璃卡片。', alts: ['柔光风格的主页', '柔光风格的输出中画面'] },
         a: { name: '极简', text: '纯黑底，大字排版，几乎不用边框。', alts: ['极简风格的主页', '极简风格的输出中画面'] },
@@ -183,7 +185,7 @@ stick_hid_disarm  {}`,
       stack: { th: '软件栈', tdHtml: 'ESP-IDF v6.1.1、LVGL 9.6.0、Lua 5.4.7' },
       host: { th: '主机工具', tdHtml: '命令行 <code>stick</code> 与 MCP 服务 <code>stick-mcp</code>，Python 实现<small>主机工具与 SDK 目前只在 Windows 上完整走通</small>' },
     },
-    more: '硬件与按键',
+    more: '设备与屏幕',
   },
   open: {
     eyebrow: '开源与边界',

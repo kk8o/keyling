@@ -1,6 +1,6 @@
 ---
-title: FAQ
-summary: Common questions and fixes for installation, networking, pairing, key presses, macros, and using agents.
+title: FAQ and troubleshooting
+summary: Common questions and fixes for installation, networking, pairing, the device web app, key presses, macros, agents, updates and recovery.
 group: reference
 order: 300
 ---
@@ -22,51 +22,50 @@ The device web app has no such requirement; it opens in common browsers on phone
 ### No serial port in the prompt, or I don't know which one to pick
 
 - No serial port: the device is not in download mode. The kernel normally uses USB as a keyboard and mouse, with no serial port. Unplug it, then **hold down the BOOT button and plug it back in**.
-- Several serial ports: pick the one that appeared after you plugged in with BOOT held. Unplug the device and see which entry disappears; that is the one.
+- Several serial ports: pick the one that appeared after you plugged in with BOOT held. Unplug the device; the entry that disappears is the one.
 - Still none: try a USB cable that carries data, or a different USB port.
 
-### The screen stays dark after flashing
+### The screen stays dark after flashing or plugging in
 
-The device is still in download mode after writing finishes. Unplug it and plug it back in without holding BOOT.
+The device is still in download mode. Unplug it and plug it back in without holding BOOT.
 
 ### The screen shows Rescue mode after flashing
 
-**Rescue mode** means the device booted into the rescue firmware instead of the kernel. The web installer is currently in beta; on real hardware, both clean install and update firmware only boot straight into the kernel after flashing, so this should not happen. For what to do, see [Updates and recovery](/en/docs/update-recovery), and please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues).
+The device stopped in the rescue firmware. For what to do, see [Rescue firmware](/en/docs/update-recovery#rescue-firmware), and please report it on [GitHub Issues](https://github.com/kk8o/keyling/issues).
 
 ### Can I use a different board
 
-The official firmware supports only the Waveshare ESP32-S3-LCD-1.47. The screen, button and microSD card pins, and the partition table, are all defined for this board. Porting to another board means modifying and building the firmware yourself; the project does not support it.
+The official firmware supports only the Waveshare ESP32-S3-LCD-1.47; its pins and partition table are defined for this board. Porting to another board means changing the firmware yourself; the project does not support it.
 
 ### Which operating systems are supported
 
 - **The controlled computer**: the device is a standard driverless USB keyboard and mouse.
-- **Host tools and the SDK**: currently fully working only on Windows. Features such as post-run verification and loopback self-tests are Windows-only.
+- **Host tools and the SDK**: currently fully working only on Windows. Post-run verification and loopback self-tests are Windows-only.
 - **Building the firmware from scratch**: so far only done on Windows.
 
 ## Networking
 
 ### I can't find the device
 
-1. Use the IP address shown on the device's home screen directly: `http://192.168.1.50`.
-2. If `http://stick-xxxxxx.local/` doesn't open, use the IP instead. Some routers block mDNS.
-3. Make sure the computer and the device are on the same network and subnet.
-4. Give the address directly on the command line: `stick --url http://192.168.1.50 info`.
+- Use the IP address directly, for example `http://192.168.1.50`. The Soft glow home screen shows it; with other styles, run `stick ls`. If the `.local` address doesn't open, use the IP too.
+- The computer and the device must be on the same network.
+- Give the address on the command line: `stick --url http://192.168.1.50 info`.
 
-### The screen shows Offline
+For more, see [Find the device's address](/en/docs/wifi#find-the-devices-address).
 
-**Not connected** in place of the IP address, or **Offline** on the right of the home screen, means the device is not connected to Wi-Fi. Hold BOOT for 5 seconds to enter Wi-Fi setup and choose a network again.
+### The screen shows Not connected
+
+**Not connected** in place of the IP address means the device is not connected to Wi-Fi. Hold BOOT for 5 seconds to enter Wi-Fi setup and choose a network again.
 
 ### My Wi-Fi isn't listed during setup
 
-The device supports 2.4 GHz only. 5 GHz networks don't appear in the list and can't be joined.
+The device supports 2.4 GHz only; 5 GHz networks don't appear in the list.
 
 ### The setup page doesn't pop up
 
-After you join the device's hotspot, your phone usually opens the setup page automatically (an iPhone shows a sign-in window; some Android phones first show a **Sign in to network** notification, which you tap). If nothing pops up:
-
 - Turn off mobile data and join the hotspot again. Some phones switch to mobile data when the hotspot has no internet, and then don't pop up the page.
 - Open `http://192.168.4.1/` in your browser yourself.
-- Devices with firmware older than 2026-12-02 never pop up the page; open it yourself.
+- Older firmware never pops up the page; open it yourself.
 
 ### My phone dropped off the hotspot during setup
 
@@ -74,7 +73,7 @@ The device switches channels when it connects to the router, which kicks your ph
 
 ### I entered Wi-Fi setup but don't want to change networks
 
-On the setup page, tap **Keep current network, close hotspot**, or hold BOOT on the device for 5 seconds again. If you do nothing, the device returns to a remembered network on its own after a while.
+On the setup page, tap **Keep current network, close hotspot**, or hold BOOT on the device for 5 seconds again. If you do nothing, the device returns to a remembered network after a while.
 
 ### The device's IP address changed
 
@@ -88,13 +87,27 @@ The router assigned a new address. Go by what the screen shows; to keep it fixed
 - While the device is sending output or is armed, pressing BOOT is an emergency stop, not an approval. Pair after the output finishes.
 - Pairing over Wi-Fi is not available while the device is in the rescue firmware.
 
-### The browser says the pairing key is wrong
+### The message Pairing key mismatch. Pair again.
 
-The message **Pairing key mismatch. Pair again.** means the device's key has changed, for example after a clean install or after pairing again over the USB serial port. Pair this browser again.
+The device's key has changed, for example after a clean install or after pairing again over the USB serial port. Pair this browser or client again.
 
 ### Can several browsers or computers be used at the same time
 
 Yes. Pair each client once; they all receive the same key.
+
+## Device web app
+
+### The web app won't open
+
+The device's IP may have changed: check the address on the Soft glow home screen, or run `stick ls`. If the device isn't connected, hold BOOT for 5 seconds to set up Wi-Fi again.
+
+### The page shows Web app not installed
+
+There are no web app files in storage. Reinstall with **Clean install** on the website, which erases the data on the device; developers run `stick www push`.
+
+### The top-right corner shows Offline
+
+The browser can't reach the device. Check that the computer and the device are still on the same network.
 
 ## Key presses and typing
 
@@ -109,7 +122,7 @@ Not directly. A keyboard device can only send key presses; Chinese characters ha
 
 ### Keystrokes went into the wrong window
 
-Keyling sends keystrokes to whichever window is in the foreground. Bring the target window to the foreground before running. The test run in the web app counts down 3 seconds first precisely to give you time to switch windows.
+Keyling sends keystrokes to the foreground window. Bring the target window to the foreground before running; the test run in the web app counts down 3 seconds first to give you time to switch.
 
 ### The mouse position is wrong
 
@@ -132,7 +145,7 @@ The device remembers which keys the computer sees as held. After it reconnects t
 - The macro player is not running. Open the device web app; the home page will say so. Click **Start**. You can turn on starting it at boot in **Settings**.
 - No current macro is selected. On the **Macros** page, click **Set as current** on a macro.
 - An agent or the CLI has armed output: pressing BOOT is then an emergency stop, and the macro player doesn't receive the click.
-- You just triggered an emergency stop: press BOOT once more to resume; clicks after that run the macro.
+- You just triggered an emergency stop: press BOOT once more to resume (click, double-click or long press); clicks after that run the macro.
 - A click takes effect 0.3 seconds after release, so that it can be told apart from a double-click.
 
 ### The macro won't save
@@ -175,11 +188,25 @@ Windows PowerShell 5.1 strips double quotes from arguments passed to external pr
 
 `stick` outputs UTF-8. When piping it to another program, make that program read UTF-8, for example `python -X utf8`.
 
-## Other
+## Updates and recovery
 
 ### The device keeps restarting
 
-Press BOOT within 2 seconds of the boot prompt appearing to enter the rescue firmware; the device also enters it automatically after the kernel crashes 3 times in a row. Then see [Updates and recovery](/en/docs/update-recovery).
+Press BOOT within 2 seconds of the boot prompt appearing to enter the rescue firmware; the device also enters it automatically after the kernel crashes 3 times in a row. Then see [Rescue firmware](/en/docs/update-recovery#rescue-firmware).
+
+### The screen shows Rolled back after an update
+
+The new version was not confirmed or failed to start, and the device went back to the previous version. Developers check `stick logs` and `stick crash`.
+
+### The screen shows Rescue mode
+
+The device is in the rescue firmware. Return to the kernel as described in [Rescue firmware](/en/docs/update-recovery#rescue-firmware), or reinstall from the website.
+
+### I want logs from before a restart or crash
+
+With a microSD card inserted, the black-box log is available: `stick logs --boots`, `stick logs --boot -1 --tail 100`.
+
+## Other
 
 ### Do I need a microSD card
 
@@ -187,7 +214,7 @@ No. The microSD card is optional; it stores the black-box log, macro backups and
 
 ### The screen dimmed by itself
 
-The backlight dims when idle and turns off after a longer idle period. It lights up again automatically when a system screen or the output indicator appears.
+When idle, the screen dims and then the backlight turns off; the device keeps running, and pressing BOOT lights it up. Change this in the device web app under **Settings → Screen** or with `stick display`; see [Screen settings](/en/docs/hardware#screen-settings).
 
 ### Where do I report problems
 

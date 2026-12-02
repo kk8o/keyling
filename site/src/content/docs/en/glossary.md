@@ -1,6 +1,6 @@
 ---
 title: Glossary
-summary: "Terms that recur throughout the docs: kernel, rescue firmware, Wi-Fi setup, pairing, macro, timeline, lease, emergency stop, monitor screen, and more."
+summary: "Terms that recur throughout the docs: kernel, rescue firmware, Wi-Fi setup, pairing, macro, timeline, lease, emergency stop, monitor screen, screen style, and more."
 group: reference
 order: 310
 ---
@@ -12,9 +12,12 @@ order: 310
 | Keyling | Product name. Shown as the USB device name, in the device web app, and on the boot screen |
 | stick | Early code name. Kept in the command line, the Python package, protocol headers, and device IDs |
 | Device ID | In the form `stick-xxxxxx`; the last 6 characters come from the device's MAC address. Also used as the host name and the setup hotspot name |
-| BOOT button | The only usable button on the device; see [Hardware and buttons](/en/docs/hardware) |
+| BOOT button | The only usable button on the device; see [Device and screen](/en/docs/hardware) |
 | Storage | A file system of about 8.3 MB on the device's flash, holding apps, macros, the device web app, and fonts |
 | microSD card | Optional extra storage, FAT file system |
+| Screen style | The look of the system UI: Soft glow (default), Minimal, Instrument. Screens drawn by apps don't change; see [Screen settings](/en/docs/hardware#screen-settings) |
+| Status bar | The top 24 pixels of the screen, showing network and output status. Shown only on system screens and while a Lua app is in the foreground |
+| Toast | A short notice for a one-off event, such as paired, update written, or rolled back |
 
 ## Firmware
 
@@ -52,7 +55,9 @@ order: 310
 | Timeline | The device's execution format: a series of 6-byte records, each with a time interval, executed frame by frame on time |
 | Absolute pointer | A mouse positioned by absolute coordinates; maps only to the computer's primary display |
 | 87-key set (TKL) | The default key set: the standard keys of a tenkeyless keyboard, with function keys up to F12 |
-| Monitor screen | The screen the device shows during output: input the computer is receiving on the left, status and progress on the right |
+| Monitor screen | The full-screen page shown during keyboard and mouse output: name, progress, current step, the last key sent; press BOOT for an emergency stop. See [Monitor screen](/en/docs/hardware#monitor-screen) |
+| Live control | The label the monitor screen shows when the network source is armed or running and no app has set its content: batch progress and seconds left on the lease |
+| Stop panel | The red-bordered panel that covers the screen when output stops: states the reason, keys released |
 
 ## Apps and macros
 

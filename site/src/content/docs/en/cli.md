@@ -91,8 +91,9 @@ If you have paired only one device, you can omit all of these. The MCP server `s
 | `stick identify` | Make the device flash for 5 seconds |
 | `stick reboot` | Reboot |
 | `stick snap [out.png]` | Capture the device screen as a PNG |
-| `stick tz [timezone]` | Set the device time zone to this computer's, or to the given IANA time zone; `--show` only displays it |
-| `stick lang [language]` | Set the device screen language: `zh` for Chinese, `en` for English; takes effect immediately. Without an argument, only shows it |
+| `stick tz [timezone]` | Set the time zone to this computer's or to the given IANA time zone; `--show` only displays it |
+| `stick lang [language]` | Screen language: `zh` or `en`, takes effect immediately; without an argument, only shows it |
+| `stick display` | Screen settings: `--style`, `--brightness`, `--dim`, `--off`, `--always-on`, `--default`; without options, only shows them. See [Screen settings](/en/docs/hardware#screen-settings) |
 | `stick button` | BOOT button events; `-f` follows continuously, `--wait` waits for the next gesture |
 
 ## Wi-Fi
@@ -114,7 +115,7 @@ If you have paired only one device, you can omit all of these. The MCP server `s
 | `stick hid-release` | Release all keys and mouse buttons without disarming |
 | `stick hid-disarm` | Emergency stop: clear the queue, release everything, disarm |
 | `stick hid-play <file>` | Send a binary timeline file; requires arming first |
-| `stick monitor` | Show the monitor screen state; pass JSON to set the right-hand side, `--clear` to clear it |
+| `stick monitor [JSON]` | Set the name, status and progress shown on the monitor screen, cleared automatically after `--ttl` seconds; without an argument, only shows it; `--clear` clears it |
 
 Example: arm for 60 seconds and press A once. Open Notepad and bring it to the foreground first.
 
@@ -126,52 +127,15 @@ stick hid-disarm
 
 The action JSON is passed on standard input because Windows PowerShell 5.1 strips double quotes from arguments passed to external programs. You can also put it in a file: `stick hid-send "@动作.json"` (动作 means "actions").
 
-Action syntax:
-
-| Syntax | Meaning |
-|---|---|
-| `{"tap":"S","mods":["ctrl"]}` | Tap a key; `mods` is optional |
-| `{"down":"A"}` / `{"up":"A"}` / `{"up":"all"}` | Hold / release |
-| `{"text":"hello\n"}` | Type text: English letters, symbols, newlines and tabs, up to 256 |
-| `{"move":[dx,dy]}` | Relative mouse movement, ±2000 on each axis |
-| `{"click":"left"}` | Mouse click: `left` `right` `middle` `back` `forward` |
-| `{"press":"left"}` / `{"release":"left"}` | Hold / release a mouse button |
-| `{"wheel":-3}` | Scroll wheel notches |
-| `{"media":"volume_up"}` | Media key |
-| `{"wait":100}` | Pause in milliseconds, up to 5000 |
-
-Only the standard 87-key set is accepted by default. `--extended` enables F13–F24 and NumLock, for self-tests only.
+For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); for the macro-only extensions, see [Macro JSON](/en/docs/macros#macro-json). Only the standard 87-key set is accepted by default; `--extended` enables F13–F24 and NumLock, for self-tests only.
 
 ## Macros
 
-| Command | Effect |
-|---|---|
-| `stick macro ls` | List macros, the current macro and the player state |
-| `stick macro get <name> [-o file]` | Get a macro's JSON |
-| `stick macro put <file> [--sd] [--force]` | Validate and upload |
-| `stick macro select <name>` | Set as the current macro |
-| `stick macro run [name]` | Run the current macro; with a name, do a test run of that macro |
-| `stick macro stop` | Stop |
-| `stick macro rm <name>` | Delete |
-
-See [Macros](/en/docs/macros).
+`stick macro ls|get|put|select|run|stop|rm`: list, download, validate and upload, set as current, run, stop, delete. See [Macros](/en/docs/macros).
 
 ## Apps
 
-| Command | Effect |
-|---|---|
-| `stick apps` | App list and running state |
-| `stick push <dir>` | Upload an app directory and start it; returns the start result and logs |
-| `stick start <app-id>` / `stick stop` | Start / stop the current app |
-| `stick auto <app-id>` / `stick auto --off` | Set / clear the app that starts on boot |
-| `stick rm-app <app-id>` | Delete an app, keeping its data |
-| `stick try <file.lua>` / `stick try -e <code>` | Run as a temporary app for a few seconds; returns events, logs and a screenshot |
-| `stick eval <code>` | Run a snippet of Lua inside the current app |
-| `stick msg <JSON>` | Send a message to the current app |
-| `stick events [-f]` | Events emitted by the app |
-| `stick ui` | UI object tree |
-
-See [Lua apps](/en/docs/lua-apps).
+`stick apps`, `push`, `start`, `stop`, `auto`, `rm-app`, `try`, `eval`, `msg`, `events`, `ui`: managing, debugging and messaging apps. See [Lua apps](/en/docs/lua-apps).
 
 ## Files
 

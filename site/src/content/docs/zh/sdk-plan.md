@@ -38,14 +38,14 @@ JSON Schema 在仓库的 [sdk/docs/plan-schema.json](https://github.com/kk8o/key
 | `style` | 否 | `{"kind": "robot"}` | 整份计划的风格；步骤可以各自覆盖 |
 | `guard` | 否 | 无 | 前提，见下 |
 | `frame` | 否 | 无 | 坐标系，见下。省略时坐标是屏幕物理像素 |
-| `checkpoint_ms` | 否 | `200` | 执行期间检查 `guard` 的间隔，毫秒；`0` 表示只在开始前检查 |
+| `checkpoint_ms` | 否 | `200` | 巡检间隔：执行期间检查 `guard` 的间隔，毫秒；`0` 表示只在开始前检查 |
 | `keyset` | 否 | `"87"` | `key` 步骤认哪些键：`"87"` 标准 87 键；`"full"` 放开 F13–F24 与 NumLock |
 | `verify` | 否 | `false` | 执行后核对设备实际发出的输入 |
 | `dry_run` | 否 | `false` | 只编译不执行 |
 
 ## 坐标
 
-- 不带 `frame`：`[x, y]` 是屏幕物理像素，主显示器左上角为 `[0, 0]`，副屏按它在虚拟桌面里的位置，可以是负数。
+- 不带 `frame`：`[x, y]` 是屏幕物理像素，主屏左上角为 `[0, 0]`，副屏按它在虚拟桌面里的位置，可以是负数。
 - 带 `frame`：`[x, y]` 是该区域里的单位坐标。
 - 所有点在编译时检查，不在任何显示器内的报 `unreachable_point`，并指出是第几步。
 
@@ -199,15 +199,17 @@ JSON Schema 在仓库的 [sdk/docs/plan-schema.json](https://github.com/kk8o/key
 
 ## 错误代码
 
-| 代码 | 含义 |
-|---|---|
-| `bad_plan` | 计划格式不合法 |
-| `bad_text` | `type` 的文字里有打不出的字符 |
-| `guard_failed` | 前提不满足。带哪一项、在第几次检查 |
-| `unreachable_point` | 坐标不在任何显示器内 |
-| `no_pointing` | 没法按坐标指向：目标不在主屏，设备又不在本机 |
-| `not_reached` | 副屏闭环指向在上限步数内没到位 |
-| 硬件层的代码 | `hid_locked`、`not_mounted`、`queue_full`、`hid_stopped`、`hid_lease_expired`、`unreachable` 等原样透出 |
+| 代码 | 含义 | 处理 |
+|---|---|---|
+| `bad_plan` | 计划格式不合法 | 看 `message`；用 `preview` 先查 |
+| `bad_text` | `type` 的文字里有打不出的字符 | 只用 ASCII |
+| `guard_failed` | 前提不满足。带哪一项、在第几次检查 | 把目标窗口放到前台再执行 |
+| `unreachable_point` | 坐标不在任何显示器内 | 检查坐标与 `frame` |
+| `no_pointing` | 没法按坐标指向：目标不在主屏，设备又不在本机 | 设备不在本机时只能操作主屏 |
+| `not_reached` | 副屏闭环指向在上限步数内没到位 | 重试；`stick-sdk gain --reset` 后再试 |
+| `hid_stopped` | 输出被急停：有人按了 BOOT，或主机发了停止 | 确认现场后重新执行 |
+| `unreachable` | 连不上设备 | 见 [常见问题](/docs/faq) |
+| 其它硬件层的代码 | `hid_locked`、`not_mounted`、`queue_full`、`hid_lease_expired` 等，原样透出 | 见 [HTTP 接口](/docs/http-api) |
 
 `not_mounted` 表示电脑没有把设备认成键盘鼠标：USB 没插好、电脑在睡眠，或设备切到了串口模式。
 

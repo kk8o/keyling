@@ -63,6 +63,16 @@
 | 绝对指针 | absolute pointer |
 | 87 键 | 87-key set (TKL) |
 | 监视页 | monitor screen |
+| 停止面板 | stop panel |
+| 提示条 | toast |
+| 状态栏 | status bar |
+| 安全描边 | safety border；描述外观时写 amber border around the whole screen |
+| 界面风格 | screen style（设备网页的标签是 **Style**） |
+| 柔光 / 极简 / 仪器 | Soft glow / Minimal / Instrument（风格名，首字母大写） |
+| 屏幕设置 | screen settings（小节标题 Screen settings；设备网页的卡片是 **Screen**） |
+| 亮度 | brightness |
+| 空闲后调暗 / 空闲后关屏 | dim when idle / turn off when idle |
+| 常亮 | always on |
 | 应用 | app |
 | 清单（manifest.json） | manifest |
 | 热加载 | hot reload |
@@ -82,7 +92,7 @@
 | 前提（guard） | guard |
 | 核对（verify） | verification / verify |
 | 副屏 | secondary display |
-| 主显示器 | primary display |
+| 主屏 | primary display |
 | 前台窗口 | foreground window |
 | 黑匣子（日志） | black-box log |
 | 开机原因 | reset reason |
@@ -137,6 +147,8 @@
 | 开始安装（安装对话框） | Install |
 | 安装完成（安装对话框） | Installation complete |
 | 接口参考（官网文档页） | API reference |
+| 常见问题与排错（官网文档页） | FAQ and troubleshooting |
+| 设备与屏幕（官网文档页） | Device and screen |
 | 下载 openapi.json | Download openapi.json |
 | 要签名 / 开放（接口参考的标记） | Signature required / Open |
 | 只在内核 / 只在配网期间 | Kernel only / Wi-Fi setup only |
@@ -155,7 +167,7 @@
 | 按 BOOT 进入恢复 | Press BOOT for rescue |
 | 内核 0.1.0 / 恢复固件 0.1.0（开机页） | Kernel 0.1.0 / Rescue 0.1.0 |
 | 正在连接 / 已联网 / 未联网（状态） | Connecting / Connected / Not connected |
-| 在线 / 连接中 / 配网中 / 未联网（主页卡片右侧） | Online / Connecting / Setup / Offline |
+| 在线 / 连接中 / 配网中 / 未联网（主页网络状态） | Online / Connecting / Setup / Offline |
 | 配网中（主页卡片大字） | Wi-Fi setup |
 | 未对时 | Time not set |
 | 12月1日 / 星期一 | Dec 1 / Monday |
@@ -181,7 +193,8 @@
 | 正在重启 | Restarting |
 | 应用出错 | App error |
 | 鉴权失败 | Auth failed |
-| BOOT 键 / 主机 / 租约到期 / USB 断开（急停原因） | BOOT button / Host / Lease expired / USB disconnected |
+| BOOT 键 / 主机 / 租约到期 / 主机无响应 / USB 断开（急停原因） | BOOT button / Host / Lease expired / Host unresponsive / USB disconnected |
+| 按着键 30 秒没有新动作（停止面板，原因 idle） | Keys held 30 s with no new action |
 | 程序崩溃 / 中断看门狗 / 任务看门狗 / 看门狗 | Panic / Interrupt watchdog / Task watchdog / Watchdog |
 | 数据不完整 / 镜像无效 / 校验不符 / 内存不足 | Incomplete data / Invalid image / Checksum mismatch / Out of memory |
 | 没有可用分区 / 无法开始写入 / 无法切换启动分区 / 固件不匹配 | No free slot / Can't start writing / Can't switch boot slot / Wrong firmware |
@@ -198,7 +211,7 @@
 
 ### 设备网页（2026-12-01 起有英文版）
 
-顶栏右边 English / 中文 切换；配对后连设备屏幕一起换。窄屏放不下时可用更短的词（如宏列表的「设为当前」窄屏写 **Select**）。积木上的键帽：单按左右修饰键写 LShift / RShift，组合里写 Ctrl / Shift / Win；两种语言相同。
+顶栏右上角 English / 中文 切换；配对后连设备屏幕一起换。窄屏放不下时可用更短的词（如宏列表的「设为当前」窄屏写 **Select**）。积木上的键帽：单按左右修饰键写 LShift / RShift，组合里写 Ctrl / Shift / Win；两种语言相同。
 
 | 中文 | 英文 |
 |---|---|
@@ -208,6 +221,8 @@
 | 要配对 / 先配对 / 只在内核 | Pairing required / Pair first / Kernel only |
 | 当前宏 / BOOT 未生效 / 宏播放器 / 开机自动启动 | Current macro / BOOT inactive / Macro player / Start on boot |
 | 屏幕 / 界面风格 / 柔光（默认）/ 极简 / 仪器 | Screen / Style / Soft glow (default) / Minimal / Instrument |
+| 亮度 / 空闲后调暗 / 空闲后关屏 / 从不 | Brightness / Dim when idle / Turn off when idle / Never |
+| 常亮 / 省电 / 出厂设置（屏幕快捷按钮） | Always on / Power saving / Defaults |
 | 接入 Agent / 常用 / 网页工具 | Connect an agent / Shortcuts / Web app |
 | 新建 / 编辑 / 设为当前 / 试运行 / 复制一份 / 导入 / 导出 / 删除 | New / Edit / Set as current / Test run / Duplicate / Import / Export / Delete |
 | 移到 TF 卡 / 移回设备 / 没插 TF 卡 | Move to microSD / Move to device / No microSD card |

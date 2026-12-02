@@ -7,9 +7,9 @@ order: 200
 
 ## What it is
 
-An app is a Lua 5.4 program that runs inside the device kernel. It owns the app area of the screen, responds to the BOOT button, timers, and messages from the host, and can also use the device as a keyboard and mouse. The macro player is itself an app.
+An app is a Lua 5.4 program that runs inside the device kernel: it owns the app area of the screen, responds to the BOOT button, timers, and host messages, and can use the device as a keyboard and mouse. The macro player is itself an app.
 
-- Apps live in device storage and hot reload when pushed. No device restart, no firmware build.
+- Apps live in device storage and hot reload when pushed: no device restart, no firmware build.
 - Only one app runs at a time. With no app running, the screen shows the home screen.
 - To write apps you only need the `stick` command line and a paired device. See [The stick command line](/en/docs/cli).
 
@@ -54,7 +54,7 @@ Push and start:
 stick push hello
 ```
 
-The command returns the start result, recent logs, and events emitted by the app. Run `stick snap` to take a screenshot and see the result.
+The command returns the start result, recent logs, and events emitted by the app. Run `stick snap` to see the result.
 
 ## Manifest
 
@@ -97,13 +97,13 @@ Sandbox: standard libraries such as `string`, `table`, `math`, `utf8`, and `coro
 | `json` | Encoding and decoding |
 | `hid` | Keyboard and mouse output; requires the `hid` permission |
 | `ui` | UI: boxes, labels, progress bars, arcs, lines, QR codes, images, animations |
-| `monitor` | Set the status shown on the right side of the monitor screen |
+| `monitor` | Set the name, status, step count and progress shown on the monitor screen; see [Monitor screen](/en/docs/hardware#monitor-screen) |
 
 UI essentials:
 
-- The app area is 320×148, with the origin at its top-left corner. The top 24 pixels are the system status bar, which apps cannot draw on.
+- The app area is 320×148, with the origin at its top-left corner. While an app is in the foreground, the top 24 pixels are the system status bar, which apps cannot draw on.
 - There are only four font sizes: 20, 24, 32, 48.
-- Displaying arbitrary Chinese text requires the full font on the device. Without it, characters missing from the built-in font show as boxes.
+- The built-in font only has the characters the system UI uses. To display arbitrary Chinese text, install the full font on the device; otherwise missing characters show as boxes.
 
 ## Keyboard and mouse output
 
@@ -125,7 +125,7 @@ end)
 
 - Actions return as soon as they are queued and are sent in order. Use `hid.wait` to pause between actions.
 - For frame-by-frame timing, submit a timeline with `hid.play`. Put large timeline files on the microSD card and play them with `hid.play_file`.
-- Pressing BOOT during output is an emergency stop: it clears the queue, releases everything, and pauses the app's output. The callback's second argument, `stop`, is true when the press was an emergency stop. Press BOOT once more to restore the app's output access.
+- Pressing BOOT during output is an emergency stop: it clears the queue, releases everything, and pauses the app's output. The callback's second argument, `stop`, is true when the press was an emergency stop. Press BOOT once more (click, double-click or long press) to restore the app's output access.
 - Rejected calls throw an error: `locked`, `not_mounted`, `queue_full`, `bad_action`.
 
 > **Warning** An app with the `hid` permission really sends keystrokes to the computer. While debugging, start with keys like F13–F24 that usually no program responds to.
@@ -146,7 +146,7 @@ end)
 
 Recommended loop: test an idea with `stick try` → put it in the app directory → `stick push` → check the result with `stick snap` → watch behavior with `stick events -f` and `stick logs` → inspect state with `stick eval`.
 
-In Windows PowerShell 5.1, double quotes are dropped when code or JSON containing them is passed as an argument to an external program. `eval` and `msg` accept `-` to read from standard input, or `"@file"` to read from a file; for `try`, passing a `.lua` file is easiest.
+Windows PowerShell 5.1 drops double quotes from arguments passed to external programs. `eval` and `msg` accept `-` to read from standard input, or `"@file"` to read from a file; for `try`, passing a `.lua` file is easiest.
 
 Agents do the same with MCP tools of the same names: `stick_push`, `stick_try`, `stick_eval`, `stick_snap`.
 
@@ -163,8 +163,8 @@ If an app set to start on boot errors within 10 seconds of starting 3 times in a
 
 ## Example apps
 
-![App area of the clock app](/assets/img/screens/real-app-clock.png "clock: seven-segment clock (device screenshot, app area 320×148)")
-![App area of the hello app](/assets/img/screens/real-app-hello.png "hello: counter and progress bar (device screenshot)")
+![App area of the clock app](/assets/img/screens/real-app-clock.png "clock: seven-segment clock, app area 320×148")
+![App area of the hello app](/assets/img/screens/real-app-hello.png "hello: counter and progress bar")
 
 The repository's [apps/](https://github.com/kk8o/keyling/tree/main/apps) directory contains three apps:
 

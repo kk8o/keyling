@@ -199,15 +199,17 @@ On failure, `ok` is `false`, `error` is the error code, `message` is a descripti
 
 ## Error codes
 
-| Code | Meaning |
-|---|---|
-| `bad_plan` | The plan format is invalid |
-| `bad_text` | The `type` text contains characters that can't be typed |
-| `guard_failed` | A guard was not met. Includes which item and on which check |
-| `unreachable_point` | A coordinate is outside every display |
-| `no_pointing` | Pointing by coordinates is not possible: the target is not on the primary display and the device is not plugged in locally |
-| `not_reached` | Feedback-loop pointing on a secondary display didn't arrive within the step limit |
-| Hardware-layer codes | `hid_locked`, `not_mounted`, `queue_full`, `hid_stopped`, `hid_lease_expired`, `unreachable`, and others are passed through as-is |
+| Code | Meaning | What to do |
+|---|---|---|
+| `bad_plan` | The plan format is invalid | Read `message`; check with `preview` first |
+| `bad_text` | The `type` text contains characters that can't be typed | Use ASCII only |
+| `guard_failed` | A guard was not met. Includes which item and on which check | Bring the target window to the foreground and run again |
+| `unreachable_point` | A coordinate is outside every display | Check the coordinates and `frame` |
+| `no_pointing` | Pointing by coordinates is not possible: the target is not on the primary display and the device is not plugged in locally | When the device is not local, only the primary display can be targeted |
+| `not_reached` | Feedback-loop pointing on a secondary display didn't arrive within the step limit | Retry; if it still fails, run `stick-sdk gain --reset` and try again |
+| `hid_stopped` | Output was stopped: someone pressed BOOT, or the host sent a stop | Check the situation, then run again |
+| `unreachable` | Cannot reach the device | See [FAQ](/en/docs/faq) |
+| Other hardware-layer codes | `hid_locked`, `not_mounted`, `queue_full`, `hid_lease_expired`, and others, passed through as-is | See [HTTP API](/en/docs/http-api) |
 
 `not_mounted` means the computer hasn't recognized the device as a keyboard and mouse: the USB cable isn't seated properly, the computer is asleep, or the device has switched to serial mode.
 

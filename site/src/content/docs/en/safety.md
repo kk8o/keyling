@@ -1,6 +1,6 @@
 ---
 title: Safety and limits
-summary: What it means for a device to control your computer, how leases, emergency stop, the monitor screen, and the pairing key protect you, the assumptions for use, and what the project does not do.
+summary: What it means for a device to control your computer, how leases, emergency stop, the monitor screen, and the pairing key protect you, the assumptions for use, and the limits of the project.
 group: use
 order: 60
 ---
@@ -28,7 +28,7 @@ Apps on the device are a separate source. An app must declare the `hid` permissi
 
 ## Emergency stop
 
-![Stop panel: host emergency stop, keys released](/assets/img/screens/stopped.png "The screen after an emergency stop")
+![Stop panel: Stopped, at round 12, 3/7](/assets/img/screens/stopped.png "The stop panel after a macro stopped partway")
 ![Toast: Emergency stop](/assets/img/screens/toast.png "On other screens, a toast reports it")
 
 **Pressing BOOT during output, or while armed, is an emergency stop.**
@@ -42,23 +42,21 @@ After an emergency stop:
 | Source | How to resume |
 |---|---|
 | Network source | The host arms again |
-| App on the device | Press BOOT once more to restore the app's output access |
+| App on the device | Press BOOT once more (click, double-click or long press) to restore the app's output access |
 
-The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/disarm`. The device handles the request without waiting for the queue, so a network emergency stop always takes effect immediately; measured at about 22 ms in the middle of a long sequence.
+The host can also issue an emergency stop: `stick hid-disarm`, or `POST /v1/hid/disarm`. The device handles the request without waiting for the queue, so a network emergency stop always takes effect immediately; measured at about 20 ms in the middle of a long sequence.
 
 ## Visible output
 
-![Monitor screen: progress ring, current step and the last key sent, with an amber border](/assets/img/screens/monitor.png "Monitor screen")
+![Monitor screen: progress ring, current step and the last key sent, with an amber border](/assets/img/screens/monitor.png "Monitor screen during output")
 
 | Indicator | Meaning |
 |---|---|
-| Keyboard icon in the status bar | The network source is armed |
+| **Live control** and lease seconds on the monitor screen | The network source is armed; when the status bar is shown, it also has a keyboard icon |
 | Amber border around the whole screen, indicator light steady amber | Output in progress |
-| Left side of the monitor screen | Keyboard or mouse input the computer is receiving: keys down, modifiers, mouse buttons, pointer position and trail |
-| Right side of the monitor screen | Who is in control, state, current step, progress, seconds left on the lease |
-| Red stop panel | Why output stopped: BOOT emergency stop, host emergency stop, lease expired, USB disconnected |
+| Red stop panel | **Stopped** and the reason: BOOT emergency stop, host emergency stop, lease expired, USB disconnected; keys released |
 
-The left side of the monitor screen only draws frames that have already been sent. An agent can use `stick_monitor` to write what it is doing on the right side.
+The monitor screen shows only input that has already been sent; see [Monitor screen](/en/docs/hardware#monitor-screen) for how it looks. An agent can use `stick_monitor` to say what it is doing.
 
 ## Stuck keys on the computer
 
@@ -109,22 +107,15 @@ Therefore:
 
 See [Updates and recovery](/en/docs/update-recovery) for details.
 
-## Wi-Fi passwords
+## Limits of the project
 
-Host tools and agents never handle Wi-Fi passwords. Passwords are only entered by a person, on the setup page or in **Settings** in the device web app.
-
-## Not yet implemented
-
-Physical confirmation, an audit log of operations, and disabling keys at the firmware level are on the roadmap but not implemented yet.
-
-## What the project does not do
-
+- Not yet implemented: physical confirmation, an audit log of operations, disabling keys at the firmware level.
 - No in-game automation.
 - The hardware layer does not imitate humans, recognize UI, or check the foreground window: those belong to the [software-layer SDK](/en/docs/sdk) and the agents that use it.
+- Host tools and agents never handle Wi-Fi passwords; see [Wi-Fi setup and networking](/en/docs/wifi).
 
-## Use it responsibly
+When you use it:
 
-- Only control computers you are authorized to control.
-- Follow the terms of the software and services you use.
+- Only control computers you are authorized to control, and follow the terms of the software and services you use.
 - Before letting an agent run, make sure the foreground window is the right one.
 - Tell people around you: one press of BOOT stops it.

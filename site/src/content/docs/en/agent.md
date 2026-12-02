@@ -1,18 +1,11 @@
 ---
 title: Connect an AI agent
-summary: Installing the stick-mcp MCP server, the tools it offers and the recommended workflow, and how it divides work with the software-layer SDK.
+summary: Installing the stick-mcp MCP server, the tools it offers and the recommended workflow.
 group: integrate
 order: 100
 ---
 
-## Two layers of tools
-
-| Layer | MCP server | What it does |
-|---|---|---|
-| Hardware layer | `stick-mcp` | Device status, keyboard and mouse actions, macros, the monitor screen, screenshots, apps, files |
-| Software layer | `stick-sdk-mcp` | Intent-level operations: move, click, drag and type by screen coordinates; foreground window checks; post-run verification |
-
-The hardware layer only sends actions out on time. When an agent needs to "click this coordinate" or "type into this window", use the software layer. You can register both at the same time.
+`stick-mcp` is the hardware layer's MCP server: device status, keyboard and mouse actions, macros, the monitor screen, screenshots, apps and files. To operate windows by screen coordinates, use the software layer's `stick-sdk-mcp` as well; see [Software-layer SDK](/en/docs/sdk). You can register both at the same time.
 
 ## The quickest way
 
@@ -27,17 +20,7 @@ The hardware layer only sends actions out on time. When an agent needs to "click
 
 ## Install stick-mcp manually
 
-The device ships the host tools' install package, which contains the `stick` CLI and the `stick-mcp` MCP server, in a version that matches the device firmware.
-
-Requirement: [uv](https://docs.astral.sh/uv/) on your computer; on Windows, use `winget install astral-sh.uv`.
-
-The package address looks like this:
-
-```text
-http://192.168.1.50/sdk/stick-x.y.z-py3-none-any.whl
-```
-
-The exact file name is listed in `http://192.168.1.50/llms.en.txt`. Below, `$whl` stands for it:
+First install uv as described in [The stick command line](/en/docs/cli#installation), and look up the install package's file name in `http://<device-address>/llms.en.txt`. Below, `$dev` and `$whl` stand for the device address and the package address:
 
 ```powershell
 $dev = "http://192.168.1.50"
@@ -137,17 +120,4 @@ An agent can also call the HTTP API directly: request pairing, sign requests, ar
 
 ## Software-layer SDK
 
-To operate windows on the computer by screen coordinates, use the software layer's `stick-sdk-mcp`. It is built on top of the hardware layer:
-
-- The agent submits a JSON plan stating where to click, what to type and what guards apply; the SDK compiles it into a timeline and sends it in one batch.
-- A plan can declare that the target window must be in the foreground; this is checked periodically during execution, and if it fails the SDK triggers an emergency stop immediately.
-- Optional human style and post-run verification.
-
-| Tool | Description |
-|---|---|
-| `screen`, `windows` | Read-only: displays, foreground window, cursor, visible windows |
-| `run_plan` | Run a plan. The first choice for multi-step operations |
-| `move_to`, `click_at`, `drag_path`, `type_text`, `press_keys`, `scroll` | Single-step operations |
-| `stop` | Emergency stop immediately |
-
-The SDK must run on the computer the device is plugged into. It currently supports Windows only and runs from the repository. For installation, usage and the recommended workflow, see [Software-layer SDK](/en/docs/sdk); for every plan field, see [Plan format](/en/docs/sdk-plan).
+To click, drag and type by screen coordinates, or to check the foreground window, use the software layer's `stick-sdk-mcp`. It runs on the computer the device is plugged into and currently supports Windows only. For its tools, installation and recommended workflow, see [Software-layer SDK](/en/docs/sdk); for every plan field, see [Plan format](/en/docs/sdk-plan).

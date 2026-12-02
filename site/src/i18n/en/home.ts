@@ -94,8 +94,10 @@ export default {
     },
     styles: {
       title: 'Three screen styles',
-      sub: 'The firmware has three built-in styles. Switch between them in the device web page under Settings → Screen; the change is immediate.',
+      sub: 'The firmware has three built-in styles. Switch between them in the device web app under Settings → Screen; the change is immediate.',
       default: 'Default',
+      more: 'Change style and brightness',
+      moreHref: '/docs/hardware#screen-settings',
       items: {
         b: { name: 'Soft glow', text: 'The same soft glow as this website, with translucent glass cards.', alts: ['Soft glow style: home screen', 'Soft glow style: sending'] },
         a: { name: 'Minimal', text: 'Pure black, large type and almost no borders.', alts: ['Minimal style: home screen', 'Minimal style: sending'] },
@@ -183,7 +185,7 @@ stick_hid_disarm  {}`,
       stack: { th: 'Software stack', tdHtml: 'ESP-IDF v6.1.1, LVGL 9.6.0, Lua 5.4.7' },
       host: { th: 'Host tools', tdHtml: 'The <code>stick</code> CLI and the <code>stick-mcp</code> MCP server, written in Python<small>The host tools and SDK are currently fully tested on Windows only</small>' },
     },
-    more: 'Hardware and buttons',
+    more: 'Device and screen',
   },
   open: {
     eyebrow: 'Open source and limits',

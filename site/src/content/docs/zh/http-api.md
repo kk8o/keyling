@@ -18,7 +18,7 @@ order: 120
 
 ## 在线调试
 
-![接口页：左边选接口，右边发请求看返回](/assets/img/web/api.png "设备网页的「接口」页")
+![接口页：选接口、填参数、发请求看返回](/assets/img/web/api.png "设备网页的「接口」页")
 
 设备网页的「接口」页列出全部接口，地址是 `http://<设备地址>/#/api`。选中一个接口可以看说明、填参数、在线发送，签名由浏览器完成。会按键、重启或修改数据的接口，发送前要先勾选确认。
 
@@ -143,13 +143,15 @@ Content-Type: application/octet-stream
 
 时间线里按下的键要自己松开，或在最后加一条「全部松开」。更长的序列由主机分批下发并续期；或把文件放到 TF 卡上，用 `POST /v1/hid/play_file` 让设备边读边播，单个文件最大 16 MB。
 
-绝对指针坐标范围 0–32767，均匀铺满电脑的主显示器，不受鼠标加速影响。副屏到不了。
+绝对指针坐标范围 0–32767，均匀铺满电脑的主屏，不受鼠标加速影响。副屏到不了。
 
 操作码表与示例见[接口参考：POST /v1/hid/timeline](/docs/api/hid#post-v1-hid-timeline)，键的用途码、修饰位、鼠标键位与多媒体用途码见[名字表](/docs/api/hid#names)。主机端的编码与校验在 [host/stick/hidtl.py](https://github.com/kk8o/keyling/blob/main/host/stick/hidtl.py)。
 
 ## 监视页
 
-`POST /v1/monitor` 设置设备屏幕监视页右侧的内容：名字、模式、状态、两行文字、进度。带 `ttl_s`，过期自动清除。它只改屏幕，不发任何输入。脚本在操作电脑时，应当用它告诉用户正在做什么。字段见[接口参考：POST /v1/monitor](/docs/api/hid#post-v1-monitor)。
+`POST /v1/monitor` 设置监视页显示的名字、状态、步数与进度，整体替换；带 `ttl_s`（默认 60 秒）过期自动清除，`{"clear": true}` 立即清除。它只改屏幕，不发任何输入；脚本操作电脑时应当用它告诉用户正在做什么。与应用的 `monitor.set` 后设的覆盖先设的；都没设时，网络来源解锁或正在执行会自动显示「实时控制」。
+
+监视页的样子见 [监视页](/docs/hardware#监视页)，字段见 [接口参考：POST /v1/monitor](/docs/api/hid#post-v1-monitor)。
 
 ## 宏播放器
 

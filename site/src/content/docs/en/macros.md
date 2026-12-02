@@ -18,9 +18,9 @@ Macros are run by an app on the device, the **macro player**. The player must be
 
 ## BOOT controls
 
-![Macro player idle: shows the current macro's name and step count](/assets/img/screens/real-macro-idle.png "Idle: current macro and step count (real device screenshot)")
-![Macro running: progress and current step](/assets/img/screens/real-macro-running.png "Running (real device screenshot)")
-![Stop panel: stopped at step 12](/assets/img/screens/real-stopped.png "Stopped partway (real device screenshot)")
+![Macro player ready: shows the current macro's name and step count](/assets/img/screens/real-macro-idle.png "Ready: current macro and step count")
+![Macro running: progress and current step](/assets/img/screens/real-macro-running.png "Running")
+![Stop panel: stopped at round 12, step 3](/assets/img/screens/real-stopped.png "Stopped partway")
 
 | Action | Effect |
 |---|---|
@@ -28,7 +28,7 @@ Macros are run by an app on the device, the **macro player**. The player must be
 | Click while running | Stop and reset; the next run starts from step 1 |
 | Double-click | Switch to the next macro; the screen shows the macro name and **i of n** (「第 i/n 个」) |
 
-While a macro runs, the screen shows the monitor screen: macro name, mode, which round and step, and progress. When it stops, a red stop panel shows which step it stopped at.
+While a macro runs, the screen shows the [monitor screen](/en/docs/hardware#monitor-screen): macro name, mode, which round and step, and progress. When it stops, a red stop panel shows which step it stopped at.
 
 > **Note** When an agent or the CLI has armed keyboard and mouse output, pressing BOOT always triggers an emergency stop, and the macro player does not receive the click. Let the other side finish first, or run `stick hid-disarm`.
 
@@ -43,19 +43,19 @@ Choose the mode on the **Start** block in the block editor.
 
 ## Block editor
 
-![Block editor: the toolbox on the left, the blocks under Start in the middle, the JSON on the right](/assets/img/web/edit.png "Block editor: the sample macro 填单 (Fill form)")
+![Block editor: the toolbox, the blocks under Start, and the JSON](/assets/img/web/edit.png "Block editor: the sample macro 填单 (Fill form)")
 
 On the **Macros** page of the device web app, click **New**, or click **Edit** on an existing macro.
 
-- **Toolbox**: on the left, color-coded by category: keyboard, mouse, timing, flow.
+- **Toolbox**: color-coded by category: keyboard, mouse, timing, flow.
 - **Drag and drop**: drag blocks into the stack under **Start**; on release a block snaps to the nearest position. Dragging a block takes the blocks below it along; dropping it back on the toolbox deletes it. On a phone, tap a block in the toolbox to add it after the selected block.
 - **Repeat**: a C-shaped block that wraps the blocks to repeat; nests at most 4 levels deep.
 - **Fields**: edit them on the block. A key name opens an 87-key keyboard, or use **Record key** to capture a key by pressing it; modifiers toggle one by one; **Move to** can pick a point on a mini screen.
-- **Field names**: shows the JSON field names on the blocks, matching the JSON on the right; macro extension fields are outlined with a dashed line.
+- **Field names**: shows the JSON field names on the blocks, matching the JSON; macro extension fields are outlined with a dashed line.
 - **Label**: any block can have a label, which is shown on the device screen when that step runs.
 - **Undo / redo**: Ctrl+Z / Ctrl+Shift+Z. Delete removes only the selected block (a repeat together with its contents), and the blocks below move up.
 - **Validation**: invalid blocks are marked in red, and a macro with errors cannot be saved.
-- **Test run**: save first; the page counts down 3 seconds, then runs the macro once without changing the current macro.
+- **Test run**: save first; after a 3-second countdown it runs the macro once without changing the current macro.
 - **Export / import**: a macro is exported as a JSON file and imported on the macro list page.
 - **Save conflicts**: if someone else changed the macro after you opened it, the page lets you load their version, save yours as a copy, or overwrite.
 
@@ -120,7 +120,7 @@ Steps shared with the API:
 | `{"wheel":-3}` / `{"hwheel":3}` | Wheel notches, ±127, not 0; up and right are positive |
 | `{"wait":500}` | Wait in milliseconds |
 
-Key names use the canonical 87-key spelling, such as `A`, `ENTER` and `LSHIFT`; modifier names are `ctrl` `shift` `alt` `gui`, with an `r` prefix for the right-hand ones; media names look like `volume_up` and `play_pause`. All are case-insensitive. For every name, see the [name tables](/en/docs/api/hid#names).
+Key names use the canonical 87-key spelling, such as `A`, `ENTER` and `LSHIFT`; modifier names are `ctrl` `shift` `alt` `gui`, with an `r` prefix for the right-hand one, such as `rctrl`; media names look like `volume_up` and `play_pause`. All are case-insensitive. For every name, see the [name tables](/en/docs/api/hid#names).
 
 Macro-only extensions:
 

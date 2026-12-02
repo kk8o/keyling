@@ -91,8 +91,9 @@ stick boot kernel
 | `stick identify` | 让设备闪 5 秒 |
 | `stick reboot` | 重启 |
 | `stick snap [out.png]` | 截取设备屏幕，存成 PNG |
-| `stick tz [时区名]` | 设备时区设成本机时区，或指定的 IANA 时区；`--show` 只查看 |
-| `stick lang [语言]` | 设备屏幕的语言设成 `zh` 中文或 `en` 英文，立即生效；不带参数只查看 |
+| `stick tz [时区名]` | 时区设成本机的或指定的 IANA 时区；`--show` 只查看 |
+| `stick lang [语言]` | 屏幕语言：`zh` 或 `en`，立即生效；不带参数只查看 |
+| `stick display` | 屏幕设置：`--style`、`--brightness`、`--dim`、`--off`、`--always-on`、`--default`；不带参数只查看，见 [屏幕设置](/docs/hardware#屏幕设置) |
 | `stick button` | BOOT 键事件；`-f` 持续跟踪，`--wait` 等下一次手势 |
 
 ## Wi-Fi
@@ -114,7 +115,7 @@ stick boot kernel
 | `stick hid-release` | 松开所有键与鼠标键，不上锁 |
 | `stick hid-disarm` | 急停：清队列、松开全部、上锁 |
 | `stick hid-play <文件>` | 下发二进制时间线文件，要先解锁 |
-| `stick monitor` | 查看监视页状态；给一段 JSON 可设置右侧内容，`--clear` 清除 |
+| `stick monitor [JSON]` | 设置监视页显示的名字、状态与进度，`--ttl` 秒后自动清除；不带参数只查看，`--clear` 清除 |
 
 例：解锁 60 秒，按一下 A。先打开记事本并放到前台。
 
@@ -126,52 +127,15 @@ stick hid-disarm
 
 动作 JSON 从标准输入给，是因为 Windows PowerShell 5.1 向外部程序传参数时会吃掉双引号。也可以写进文件：`stick hid-send "@动作.json"`。
 
-动作的写法：
-
-| 写法 | 含义 |
-|---|---|
-| `{"tap":"S","mods":["ctrl"]}` | 点按；`mods` 可省 |
-| `{"down":"A"}` / `{"up":"A"}` / `{"up":"all"}` | 按住 / 松开 |
-| `{"text":"hello\n"}` | 打字：英文、符号、换行、制表符，最长 256 |
-| `{"move":[dx,dy]}` | 鼠标相对移动，各 ±2000 |
-| `{"click":"left"}` | 鼠标点击：`left` `right` `middle` `back` `forward` |
-| `{"press":"left"}` / `{"release":"left"}` | 鼠标键按住 / 松开 |
-| `{"wheel":-3}` | 滚轮格数 |
-| `{"media":"volume_up"}` | 多媒体键 |
-| `{"wait":100}` | 停顿毫秒，最长 5000 |
-
-默认只认标准 87 键。`--extended` 放开 F13–F24 与 NumLock，只用于自检。
+动作的全部写法见 [接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)，宏独有的扩展见 [宏 JSON](/docs/macros#宏-json)。默认只认标准 87 键；`--extended` 放开 F13–F24 与 NumLock，只用于自检。
 
 ## 宏
 
-| 命令 | 作用 |
-|---|---|
-| `stick macro ls` | 列出宏、当前宏、播放器状态 |
-| `stick macro get <名> [-o 文件]` | 取宏 JSON |
-| `stick macro put <文件> [--sd] [--force]` | 校验后上传 |
-| `stick macro select <名>` | 设为当前宏 |
-| `stick macro run [名]` | 运行当前宏；给名字是试跑一遍 |
-| `stick macro stop` | 停止 |
-| `stick macro rm <名>` | 删除 |
-
-详见 [宏](/docs/macros)。
+`stick macro ls|get|put|select|run|stop|rm`：列出、取回、校验后上传、设为当前、运行、停止、删除。见 [宏](/docs/macros)。
 
 ## 应用
 
-| 命令 | 作用 |
-|---|---|
-| `stick apps` | 应用列表与运行状态 |
-| `stick push <目录>` | 上传应用目录并启动，带回启动结果与日志 |
-| `stick start <应用编号>` / `stick stop` | 启动 / 停止当前应用 |
-| `stick auto <应用编号>` / `stick auto --off` | 设置 / 取消开机自动启动 |
-| `stick rm-app <应用编号>` | 删除应用，不删它的数据 |
-| `stick try <文件.lua>` / `stick try -e <代码>` | 作为临时应用跑几秒，带回事件、日志、截屏 |
-| `stick eval <代码>` | 在当前应用里执行一段 Lua |
-| `stick msg <JSON>` | 给当前应用发消息 |
-| `stick events [-f]` | 应用发出的事件 |
-| `stick ui` | 界面对象树 |
-
-详见 [Lua 应用](/docs/lua-apps)。
+`stick apps`、`push`、`start`、`stop`、`auto`、`rm-app`、`try`、`eval`、`msg`、`events`、`ui`：应用的管理、调试与消息。见 [Lua 应用](/docs/lua-apps)。
 
 ## 文件
 
