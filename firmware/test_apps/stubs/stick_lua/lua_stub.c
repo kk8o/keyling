@@ -12,7 +12,11 @@ esp_err_t lua_app_start(const char *id)
     return ESP_OK;
 }
 
-void lua_app_stop(void) { s_running[0] = 0; }
+esp_err_t lua_app_stop(void)
+{
+    s_running[0] = 0;
+    return ESP_OK;
+}
 
 const char *lua_app_running(void) { return s_running[0] ? s_running : NULL; }
 

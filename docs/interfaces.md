@@ -515,13 +515,13 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 | GET /v1/time | HMAC | 只在内核 | 时间与时区（POSIX TZ + IANA 名）。时钟经 SNTP 校时；时区决定 local、Lua 的 os.date 与屏幕上的时间。 |
 | POST /v1/time | HMAC | 只在内核 | 设时区，立即生效。存进设备并立即生效，回复同 GET。主机 stick tz 按本机时区填好两项。错误：400 `bad_tz`、500 `nvs`。 |
 | GET /v1/apps | HMAC | 只在内核 | 应用列表、在跑的、自启动、内存。列出存储区 /apps 下的应用（清单坏的也列出，带 error），加上运行时状态。不改任何状态。错误：503 `no_storage`。 |
-| POST /v1/apps/start | HMAC | 只在内核 | 启动应用（宏播放器是 macro）。先停掉在跑的应用，再读清单、跑入口文件顶层（限 1000 毫秒），跑完才回复。顶层出错也回 HTTP 200，但 ok 为 false、error 为 app_error，应用停在 error 态。清单带 hid 权限的打开应用来源。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、400 `bad_manifest`、500 `start_failed`。 |
-| POST /v1/apps/stop | HMAC | 只在内核 | 停当前应用，回主页。停掉在跑的应用（先调 app.on_stop，限 200 毫秒），关闭应用来源，回主页。没有应用在跑也回成功。不用带请求体。错误：400 `bad_json`。 |
+| POST /v1/apps/start | HMAC | 只在内核 | 启动应用（宏播放器是 macro）。先停掉在跑的应用，再读清单、跑入口文件顶层（限 1000 毫秒），跑完才回复。顶层出错也回 HTTP 200，但 ok 为 false、error 为 app_error，应用停在 error 态。清单带 hid 权限的打开应用来源。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、400 `bad_manifest`、500 `start_failed`、503 `lua_busy`。 |
+| POST /v1/apps/stop | HMAC | 只在内核 | 停当前应用，回主页。停掉在跑的应用（先调 app.on_stop，限 200 毫秒），关闭应用来源，回主页。没有应用在跑也回成功。不用带请求体。错误：400 `bad_json`、503 `lua_busy`。 |
 | POST /v1/apps/auto | HMAC | 只在内核 | 设 / 取消开机自启动（id 为 null 取消）。开机 3 秒后自动启动这个应用；id 为 null 取消。连续 3 次在启动后 10 秒内出错会自动取消。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、400 `bad_manifest`、500 `nvs`。 |
-| POST /v1/apps/delete | HMAC | 只在内核 | 删应用目录（不删它的数据目录）。删掉 /apps/<id> 整个目录：在跑就先停，是自启动的就取消。数据目录 /data/<id> 不删。风险：改删数据。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、500 `io_error`。 |
+| POST /v1/apps/delete | HMAC | 只在内核 | 删应用目录（不删它的数据目录）。删掉 /apps/<id> 整个目录：在跑就先停，是自启动的就取消。数据目录 /data/<id> 不删。风险：改删数据。错误：503 `no_storage`、400 `bad_json`、400 `bad_id`、404 `no_app`、500 `io_error`、503 `lua_busy`。 |
 | POST /v1/apps/msg | HMAC | 只在内核 | 发消息给在跑的应用；宏播放器：select / run / stop / reload / plan。把 data 转成 Lua 值交给在跑应用的 app.on_message，排进队列就回复，不等处理完；应用的回应看 GET /v1/apps/events。宏播放器（应用 macro）认 AppsMacroCommand，命令不对时发 error 事件，接口照样回成功。error 态的应用收不到。风险：会按键。错误：400 `bad_json`、409 `no_app_running`、500 `msg_failed`。 |
 | GET /v1/apps/events?since=..&max=.. | HMAC | 只在内核 | 应用发的事件（app.emit）。app.emit 的事件环，留最近 64 条，重启清空。增量读：since 传上次回复的 next。since 省略为 0，即从环里最早的一条起。 |
-| POST /v1/eval | HMAC | 只在内核 | 在应用的 Lua 状态里跑一段代码（能调 hid，小心）。先把 code 当表达式试（前面加 return），不行再当语句。在正在跑的应用的 Lua 状态里执行，能读写它的变量、调 hid；没有应用就用临时状态（只有 sys log json 与标准库）。出错、超时也回 HTTP 200，ok 为 false。请求体最多 64 KB。风险：会按键。错误：400 `bad_json`、500 `eval_failed`。 |
+| POST /v1/eval | HMAC | 只在内核 | 在应用的 Lua 状态里跑一段代码（能调 hid，小心）。先把 code 当表达式试（前面加 return），不行再当语句。在正在跑的应用的 Lua 状态里执行，能读写它的变量、调 hid；没有应用就用临时状态（只有 sys log json 与标准库）。出错、超时也回 HTTP 200，ok 为 false。请求体最多 64 KB。风险：会按键。错误：400 `bad_json`、500 `eval_failed`、503 `lua_busy`。 |
 | GET /v1/fs/list?path=.. | HMAC | 只在内核 | 列存储区的目录（最多 256 项）。列出一层的文件与子目录，附存储区总量与已用量。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_storage`、500 `io_error`。 |
 | GET /v1/fs?path=.. | HMAC | 只在内核 | 读存储区的文件（整个文件）。回复是文件原样的字节。主机：stick fs get。错误：400 `bad_path`、404 `not_found`、400 `is_dir`、503 `no_storage`、500 `io_error`。 |
 | PUT /v1/fs?path=.. | HMAC | 只在内核 | 写存储区的文件（≤ 2 MB，覆盖同名文件）。请求体是文件的全部内容。自动建上级目录；先写临时文件 path~ 再改名，失败不留半个文件。主机：stick fs put、stick push、stick www push。风险：改删数据。错误：400 `bad_path`、409 `is_dir`、409 `bad_parent`、413 `too_large`、507 `no_space`、503 `no_storage`、500 `io_error`。 |
@@ -551,6 +551,7 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 
 组件 `components/stick_sd`（`stick_sd.h`）：SDMMC 4 线，FAT 挂在 `/sd`（`BOARD_SD_ROOT`），长文件名 UTF-8。卡只是扩展：没卡时其它功能照常。绝不自动格式化；挂不上就报原因。
 
+- 只动自己的目录（2026-12-02）：写（PUT）与删（DELETE）默认只许 `/stick/` 下（FAT 不分大小写，`/STICK/` 同一个目录；`/stick` 本身不算里面），别处回 403 `outside_stick`；确实要动卡上原有的东西带 `outside=1`（`stick sd put|rm --outside`、MCP `outside=true`；主机工具先在本机拦一次）。读与列不受限。设备自己写的（黑匣子 `/stick/logs/`、应用 `/stick/data/<id>/`）不经这个接口，不受影响。
 - 热插拔：板子没有插卡检测脚。已挂上时，每个 `/v1/sd*` 请求与 `/v1/info` 先向卡要一次状态（CMD13，不经文件系统缓存；只靠读写出错发现不了拔卡，FatFs 缓存着根目录等扇区），卡不应答就卸载、按没卡处理。没挂上时，每个 `/v1/sd*` 请求先试着挂一次（两次尝试至少隔 2 秒，没到时间直接回 503）；读写出真的 I/O 错（EIO 等）时卸载，下一个请求重挂；只读、文件太多、内存不够这类错误不卸载（各回 409 `read_only`、503 `sd_busy`、500 `no_memory`，2026-12-02）。开机探测照旧在日志里记卡的信息。
 - 互斥：`sd_acquire()` 拿锁并确保已挂载，`sd_release()` 放锁；以后 Lua 等别的使用者也走这对函数。
 - 分块：设备的 HTTP 服务是单任务，一个请求传太久会挡住别的请求（续期、急停）。所以读写都分块，每个请求的数据 ≤ 1 MB（`SD_CHUNK_MAX`），主机默认 256 KB 一块。
@@ -560,8 +561,8 @@ obj:anim(name, to, ms, ease?)       -- 数值属性动画：x y w h opa value；
 |---|---|---|---|
 | GET /v1/sd/list?path=.. | HMAC | 只在内核 | 列 TF 卡上的目录（最多 256 项）。列出一层的文件与子目录，附卡的总量与已用量。上传中断留下的临时文件 x~ 也会列出。错误：400 `bad_path`、404 `not_found`、400 `not_dir`、503 `no_card`、500 `io_error`、503 `sd_busy`。 |
 | GET /v1/sd?path=..&offset=..&length=.. | HMAC | 只在内核 | 分块读 TF 卡上的文件（每次 ≤ 1 MB）。回复是 [offset, offset+length) 原样的字节，头 X-Size 是文件总大小。主机每块 256 KB，读到 X-Size 为止；中断后从已有的字节数接着读（stick sd get 自动续传）。读到一半出错时设备只能断开连接，少收了就重读这一块。错误：400 `bad_path`、400 `bad_args`、416 `bad_offset`、404 `not_found`、400 `is_dir`、503 `no_card`、500 `io_error`、503 `sd_busy`。 |
-| PUT /v1/sd?path=..&offset=..&final=.. | HMAC | 只在内核 | 分块写 TF 卡上的文件（每块 ≤ 1 MB，可续传）。每块写进临时文件 path~ 的 offset 处：offset=0 新建，之后 offset 要等于已写的字节数；final=1 写完把 path~ 改名为 path（覆盖同名文件）。offset 与 final 都省略 = 小文件一次传完。自动建上级目录。这一块没收全或哈希不符时临时文件截回 offset，从 offset 重发即可。主机每块 256 KB（stick sd put，可传整个目录）。风险：改删数据。错误：400 `bad_path`、400 `bad_args`、409 `bad_offset`、413 `too_large`、409 `is_dir`、409 `bad_parent`、507 `no_space`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`。 |
-| DELETE /v1/sd?path=..&recursive=.. | HMAC | 只在内核 | 删 TF 卡上的文件或目录（recursive=1 连里面一起删）。目录要是空的，recursive=1 连里面的东西一起删，不能删根。卡上原有的文件别删，只删自己放的（放在 /stick/ 下）。风险：改删数据。错误：400 `bad_path`、404 `not_found`、409 `not_empty`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`、409 `too_deep`。 |
+| PUT /v1/sd?path=..&offset=..&final=..&outside=.. | HMAC | 只在内核 | 分块写 TF 卡上的文件（每块 ≤ 1 MB，可续传）。每块写进临时文件 path~ 的 offset 处：offset=0 新建，之后 offset 要等于已写的字节数；final=1 写完把 path~ 改名为 path（覆盖同名文件）。offset 与 final 都省略 = 小文件一次传完。自动建上级目录。这一块没收全或哈希不符时临时文件截回 offset，从 offset 重发即可。主机每块 256 KB（stick sd put，可传整个目录）。目标默认要在 /stick/ 下，写到卡上别处要带 outside=1。风险：改删数据。错误：400 `bad_path`、400 `bad_args`、409 `bad_offset`、413 `too_large`、409 `is_dir`、409 `bad_parent`、507 `no_space`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`、403 `outside_stick`。 |
+| DELETE /v1/sd?path=..&recursive=..&outside=.. | HMAC | 只在内核 | 删 TF 卡上的文件或目录（recursive=1 连里面一起删）。目录要是空的，recursive=1 连里面的东西一起删，不能删根。默认只许删 /stick/ 下（设备自己的目录）；卡上原有的东西是站长的，确实要删才带 outside=1。风险：改删数据。错误：400 `bad_path`、404 `not_found`、409 `not_empty`、503 `no_card`、500 `io_error`、503 `sd_busy`、409 `read_only`、409 `too_deep`、403 `outside_stick`。 |
 <!-- 生成结束 -->
 
 - 单个文件按 2 GB 以内设计（newlib 文件偏移 32 位）：`offset` 超过 2 GB 400 `bad_offset`。

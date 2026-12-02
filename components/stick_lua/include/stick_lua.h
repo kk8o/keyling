@@ -21,7 +21,8 @@ esp_err_t lua_rt_init(void);
 esp_err_t lua_app_start(const char *id);
 
 // 停当前应用：调 app.on_stop（限时 200 ms）→ 释放状态 → 清应用区 → hid_app_allow(false) → ui_home_show(true)。
-void lua_app_stop(void);
+// Lua 任务卡在不受时限管的 C 代码里、8 秒等不到时返回 ESP_ERR_TIMEOUT（start、eval 同理）
+esp_err_t lua_app_stop(void);
 
 // 当前应用编号；没有返回 NULL（返回的指针到下次 start / stop 前有效）
 const char *lua_app_running(void);

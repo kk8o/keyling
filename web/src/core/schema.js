@@ -36,7 +36,9 @@ export function values(root, s, seen = 0) {
   return r;
 }
 
-const same = (a, b, ci) => ci && typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : JSON.stringify(a) === JSON.stringify(b);
+/** 只按 ASCII 转小写（同设备播放器的 Lua :lower()）：toLowerCase 会把 U+212A 开尔文符号变成 k */
+export const asciiLower = s => s.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));
+const same = (a, b, ci) => ci && typeof a === 'string' && typeof b === 'string' ? asciiLower(a) === asciiLower(b) : JSON.stringify(a) === JSON.stringify(b);
 const bytes = s => { let n = 0; for (const c of s) { const p = c.codePointAt(0); n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4; } return n; };
 
 /** 编辑距离（不分大小写） */

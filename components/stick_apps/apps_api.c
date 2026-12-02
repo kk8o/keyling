@@ -101,6 +101,12 @@ static esp_err_t h_events(httpd_req_t *req)
 
 // ---------------- POST /v1/apps/<动作> ----------------
 
+// Lua 任务卡在不受时限管的 C 代码里（如 string.find 的病态回溯），8 秒没办完：先回复，HTTP 服务照常
+static esp_err_t lua_busy(httpd_req_t *req)
+{
+    return net_reply_error(req, 503, "lua_busy", "Lua 卡在不受时限管的代码里（如复杂的字符串匹配）：POST /v1/reboot 重启设备");
+}
+
 static esp_err_t do_start(httpd_req_t *req, cJSON *j)
 {
     const char *id = json_str(j, "id");
@@ -118,6 +124,7 @@ static esp_err_t do_start(httpd_req_t *req, cJSON *j)
         return net_reply_cjson(req, 200, o);
     }
     if (err == ESP_ERR_NOT_FOUND) return net_reply_error(req, 404, "no_app", idc);
+    if (err == ESP_ERR_TIMEOUT) return lua_busy(req);
     if (err == ESP_ERR_INVALID_ARG) return net_reply_error(req, 400, "bad_manifest", "manifest.json 不对");
     if (err == ESP_FAIL) {
         // 顶层出错：HTTP 200，错误原文取自运行时状态
@@ -162,7 +169,7 @@ static esp_err_t do_delete(httpd_req_t *req, cJSON *j)
     snprintf(full, sizeof(full), BOARD_FS_ROOT "/apps/%s", id);
     if (!apps_is_dir(full)) return net_reply_error(req, 404, "no_app", id);
     const char *running = lua_app_running();
-    if (running && !strcmp(running, id)) lua_app_stop();
+    if (running && !strcmp(running, id) && lua_app_stop() != ESP_OK) return lua_busy(req);
     char auto_id[32];
     if (apps_auto_get(auto_id, sizeof(auto_id)) && !strcmp(auto_id, id)) apps_auto_set(NULL);
     if (apps_rmrf(full) != ESP_OK) return net_reply_error(req, 500, "io_error", "删除目录失败");
@@ -203,8 +210,7 @@ static esp_err_t h_apps_post(httpd_req_t *req)
     else if (!strcmp(name, "delete")) err = do_delete(req, j);
     else if (!strcmp(name, "msg")) err = do_msg(req, j);
     else {
-        lua_app_stop();
-        err = net_reply_ok(req);
+        err = lua_app_stop() == ESP_OK ? net_reply_ok(req) : lua_busy(req);
     }
     cJSON_Delete(j);
     return err;
@@ -227,6 +233,7 @@ static esp_err_t h_eval(httpd_req_t *req)
     cJSON *out = NULL;
     esp_err_t err = lua_eval(code, timeout, &out);
     cJSON_Delete(j);
+    if (err == ESP_ERR_TIMEOUT) return lua_busy(req);
     if (!out) return net_reply_error(req, 500, "eval_failed", esp_err_to_name(err));
     return net_reply_cjson(req, 200, out);
 }

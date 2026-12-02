@@ -997,7 +997,7 @@ def cmd_sd_get(a, out):
 
 
 def cmd_sd_put(a, out):
-    r = ops.sd_put(make_connect(a)(), a.local, a.path, progress=out.progress)
+    r = ops.sd_put(make_connect(a)(), a.local, a.path, progress=out.progress, outside=a.outside)
 
     def h(r):
         if "files" in r:
@@ -1008,7 +1008,7 @@ def cmd_sd_put(a, out):
 
 
 def cmd_sd_rm(a, out):
-    return out.emit(ops.sd_rm(make_connect(a)(), a.path, a.recursive), lambda r: f"已删 {r['path']}")
+    return out.emit(ops.sd_rm(make_connect(a)(), a.path, a.recursive, a.outside), lambda r: f"已删 {r['path']}")
 
 
 def _secs(ms) -> str:
@@ -1291,10 +1291,14 @@ def build_parser() -> argparse.ArgumentParser:
     f = sd.add_parser("put", help="传文件；本地是目录时整棵树传到卡上路径下")
     f.add_argument("local")
     f.add_argument("path")
+    f.add_argument("--outside", action="store_true",
+                   help="写到 /stick/ 以外（卡上原有的东西是站长的，默认只许写 /stick/ 下）")
     f.set_defaults(fn=cmd_sd_put)
     f = sd.add_parser("rm", help="删文件或空目录")
     f.add_argument("path")
     f.add_argument("-r", "--recursive", action="store_true", help="连目录删")
+    f.add_argument("--outside", action="store_true",
+                   help="删 /stick/ 以外的东西（卡上原有的东西是站长的，默认只许删 /stick/ 下）")
     f.set_defaults(fn=cmd_sd_rm)
     f = sd.add_parser("play", help="让设备播卡上的时间线文件（6 字节一条，同 hid-play 的文件；会真的按键。"
                                    "要先 hid-arm，不自动解锁；长宏 --wait 会续期）")

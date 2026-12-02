@@ -2,7 +2,7 @@
 // 步骤与 HID 接口动作（POST /v1/hid 的 HidAction）同名同义；repeat、moveto、click 的 n、label、等待区间与超长是宏独有的扩展。
 // 校验结论与主机 host/stick/macro.py、播放器 apps/macro 相同（对照样例 web/test/macro_vectors.json）。编辑器 pages/edit.js 用它。
 import D from '../../spec/macro.schema.json' with { type: 'json' };
-import { validate } from './schema.js';
+import { validate, asciiLower } from './schema.js';
 import { L } from './i18n.js';
 
 export const SCHEMA = D;
@@ -68,7 +68,7 @@ export function ruleErrors(doc) {
       if (!s || typeof s !== 'object') return;
       if (Array.isArray(s.wait) && s.wait.length === 2 && s.wait[0] > s.wait[1]) push([...p, 'wait'], '等待区间要先小后大', 'Wait range must be min ≤ max');
       for (const k of ['wheel', 'hwheel']) if (s[k] === 0) push([...p, k], '滚轮格数不能为 0', 'Wheel steps cannot be 0');
-      if (Array.isArray(s.mods) && new Set(s.mods.map(m => String(m).toLowerCase())).size !== s.mods.length) push([...p, 'mods'], '修饰键重复了', 'Duplicate modifier');
+      if (Array.isArray(s.mods) && new Set(s.mods.map(m => asciiLower(String(m)))).size !== s.mods.length) push([...p, 'mods'], '修饰键重复了', 'Duplicate modifier');
       if ('repeat' in s) {
         if (depth + 1 > LIM.depth) push(p, `重复最多嵌套 ${LIM.depth} 层`, `Repeats can nest at most ${LIM.depth} levels`);
         walk(s.steps, [...p, 'steps'], depth + 1);
@@ -104,7 +104,7 @@ export function nameError(name) {
   if (/^[._ ]/.test(name) || / $/.test(name)) return L('宏名不能以 . _ 或空格开头，也不能以空格结尾', "Macro name can't start with . _ or a space, or end with a space");
   const bad = [...name].find(ch => '/\\:*?"<>|'.includes(ch) || ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
   if (bad) return L(`宏名不能含 ${JSON.stringify(bad)}`, `Macro name can't contain ${JSON.stringify(bad)}`);
-  if (name.toLowerCase() === 'kv') return L('宏名不能叫 kv', "Macro name can't be kv");
+  if (asciiLower(name) === 'kv') return L('宏名不能叫 kv', "Macro name can't be kv");
   return null;
 }
 

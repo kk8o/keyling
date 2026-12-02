@@ -262,7 +262,8 @@ from lupa import lua54  # noqa: E402
 PRELUDE = r"""
 local py = ...
 local function chk(e) if e ~= nil then error(e, 0) end end
-json = {null = setmetatable({}, {__index = {__isnull = true}, __tostring = function() return "null" end})}
+json = {null = setmetatable({}, {__index = {__isnull = true}, __tostring = function() return "null" end}),
+        object = {}}
 function json.encode(v) return py.json_encode(v) end
 function json.decode(s) local ok, v = py.json_decode(s) if not ok then error(v, 0) end return v end
 local T = {}
@@ -323,7 +324,6 @@ class Sim:
         self.fs = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (fs or {}).items()}
         self.sd = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (sd or {}).items()}
         self.kv = dict(kv or {})
-        null = None
 
         def to_py(v):
             if lua54.lua_type(v) == "table":
@@ -336,13 +336,18 @@ class Sim:
             return v
 
         def to_lua(o):
-            if o is None:
-                return null
+            if o is None:   # 同设备：JSON null → json.null
+                return self.lua.globals().json.null
             if isinstance(o, dict):
                 t = self.lua.table()
                 for k, x in o.items():
                     t[k] = to_lua(x)
+                if not o:   # 同设备的 json.decode：空对象挂 json.object 元表，和空数组分得开
+                    g = self.lua.globals()
+                    g.setmetatable(t, g.json.object)
                 return t
+            if isinstance(o, float) and o.is_integer() and abs(o) < 2 ** 53:
+                return int(o)   # 同设备：整数值解析成 Lua 整数
             if isinstance(o, list):
                 return self.lua.table(*[to_lua(x) for x in o])
             return o
@@ -500,6 +505,20 @@ FILL = {"name": "填单", "mode": "once", "steps": [
     {"moveto": [50, 50]}, {"click": "left", "n": 2}, {"wheel": -3}, {"down": "LSHIFT"},
     {"tap": "SLASH", "mods": ["shift"]}, {"up": "LSHIFT"}]}
 LOOP = {"name": "循环", "mode": "loop", "steps": [{"tap": "F5", "label": "刷新"}, {"wait": 1000}]}
+
+
+_VECTORS = json.loads((ROOT / "web/test/macro_vectors.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", _VECTORS, ids=[c["name"] for c in _VECTORS])
+def test_lua_vectors_same_verdict(case):
+    """播放器 plan 检查（apps/macro/main.lua 的 prepare）与 web/test/macro_vectors.json 结论一致。"""
+    s = Sim()
+    s.msg({"cmd": "plan", "doc": json.dumps(case["doc"], ensure_ascii=False), "trace": 0})
+    s.advance(2000)
+    ev = s.evs("plan")
+    assert ev, s.logs
+    assert bool(ev[-1].get("ok")) == case["ok"], ev[-1].get("message")
 
 
 def test_lua_no_macros():

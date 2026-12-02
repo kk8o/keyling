@@ -240,6 +240,10 @@ def _ota(c: Client, image: str, **kw) -> dict:
     except StickError as e:
         if e.code == "wrong_key":
             raise StickError("wrong_key", f"{wrong_key_message('', '')}（设备：{e.message}）", e.status) from e
+        if e.code == "copy_failed":
+            raise StickError("copy_failed", "恢复固件已损坏：设备验过镜像，但拷进恢复固件分区时失败（内核照常运行，"
+                                            "只是少了恢复固件这道保险）。再跑一次 stick deploy rescue；还不行就经 USB 重刷："
+                                            "按住 BOOT 插上 USB，官网安装页选「只更新固件」，或 stick usb-flash", e.status) from e
         if e.code == "bad_image" and "VALIDATE" in (e.message or ""):
             raise StickError("bad_image", f"{e.message}：设备校验或验签没通过，什么也没写入。若设备在跑另一把密钥签的固件"
                                           "（比如官网安装的官方固件），经 Wi-Fi 推不进去，要经 USB 重刷换钥：按住 BOOT 插上 USB，"
@@ -287,6 +291,8 @@ def deploy(connect: Connect, target: str = "kernel", image: Optional[str] = None
                       seconds=round(time.time() - t_start, 1))
         if not result["ok"]:
             result["error"] = "verify_failed"
+            result["message"] = (f"写完核对：恢复固件槽是 {slot.get('build') or '空'}（{slot.get('state')}），不是 {new}；"
+                                 "再跑一次 stick deploy rescue")
         return result
 
     u0, t0 = before.get("uptime_ms", 0), time.time()
@@ -1410,6 +1416,16 @@ def check_sd_path(path: str) -> str:
     return path
 
 
+SD_OWN = "/stick/"   # 设备自己的目录：写与删默认只许这下面（卡上原有的东西是站长的）
+
+
+def check_sd_own(path: str, outside: bool) -> None:
+    """写与删的目标在 /stick/ 外又没说 outside：先在本机拦下（同设备的 403 outside_stick）。"""
+    if not outside and not (path.lower().startswith(SD_OWN) and len(path) > len(SD_OWN)):
+        raise StickError("outside_stick", f"{path} 不在 /stick/ 下：卡上 /stick/ 以外是站长自己的东西，写与删默认只许 /stick/ 下；"
+                                          "确实要动别处，命令行加 --outside（MCP 传 outside=true）", 403)
+
+
 def fmt_size(n: Optional[int]) -> str:
     if n is None:
         return "-"
@@ -1526,11 +1542,11 @@ def sd_get(c: Client, path: str, out: Optional[str] = None, progress: Progress =
     return res
 
 
-def _sd_put_file(c: Client, src: Path, remote: str, meter: _Meter) -> int:
+def _sd_put_file(c: Client, src: Path, remote: str, meter: _Meter, outside: bool = False) -> int:
     """传一个文件：offset 0 起按块写，最后一块 final=1；空文件一个请求。bad_offset 时按设备回的 size 接着传。"""
     size = src.stat().st_size
     if size == 0:
-        c.sd_put_chunk(remote, b"")
+        c.sd_put_chunk(remote, b"", outside=outside)
         return 0
     off = fails = 0
     with open(src, "rb") as f:
@@ -1539,7 +1555,7 @@ def _sd_put_file(c: Client, src: Path, remote: str, meter: _Meter) -> int:
             data = f.read(SD_CHUNK)
             final = off + len(data) >= size
             try:
-                r = c.sd_put_chunk(remote, data, offset=off, final=final)
+                r = c.sd_put_chunk(remote, data, offset=off, final=final, outside=outside)
             except StickError as e:
                 n = e.data.get("size")
                 if (e.code != "bad_offset" or isinstance(n, bool) or not isinstance(n, int)
@@ -1559,20 +1575,23 @@ def _sd_put_file(c: Client, src: Path, remote: str, meter: _Meter) -> int:
                 return size
 
 
-def sd_put(c: Client, local: str, path: str, progress: Progress = None) -> dict:
+def sd_put(c: Client, local: str, path: str, progress: Progress = None, outside: bool = False) -> dict:
     """传到卡上，按 SD_CHUNK 分块写（设备先写 P~，最后一块改名）。local 是目录时整棵树逐个文件传到 path 下
-    （跳过 . 开头的与 __pycache__），返回 files 与 bytes；是文件时返回 size。都带计时 seconds、kbps。"""
+    （跳过 . 开头的与 __pycache__），返回 files 与 bytes；是文件时返回 size。都带计时 seconds、kbps。
+    目标默认要在 /stick/ 下；卡上别处（站长自己的东西）要 outside=True。"""
     check_sd_path(path)
     p = _local_path(local)
     if p.is_dir():
         base = path.rstrip("/")
         names = _local_files(p)
         plan = [(p / f, check_sd_path(f"{base}/{f}")) for f in names]
+        for _, remote in plan:
+            check_sd_own(remote, outside)
         total = sum(src.stat().st_size for src, _ in plan)
         meter = _Meter(progress, f"上传 {len(plan)} 个文件", total)
         files = []
         for src, remote in plan:
-            files.append({"path": remote, "size": _sd_put_file(c, src, remote, meter)})
+            files.append({"path": remote, "size": _sd_put_file(c, src, remote, meter, outside)})
         meter.end()
         return {"ok": True, "path": base or "/", "files": files, "bytes": total,
                 **_rate(meter.moved, meter.elapsed())}
@@ -1580,17 +1599,19 @@ def sd_put(c: Client, local: str, path: str, progress: Progress = None) -> dict:
         raise StickError("not_found", f"没有这个文件或目录：{local}")
     if path.endswith("/"):
         raise StickError("bad_path", f"传文件要给完整的目标文件路径：{path}")
+    check_sd_own(path, outside)
     size = p.stat().st_size
     meter = _Meter(progress, f"上传 {path}", size)
-    _sd_put_file(c, p, path, meter)
+    _sd_put_file(c, p, path, meter, outside)
     meter.end()
     return {"ok": True, "path": path, "size": size, **_rate(meter.moved, meter.elapsed())}
 
 
-def sd_rm(c: Client, path: str, recursive: bool = False) -> dict:
+def sd_rm(c: Client, path: str, recursive: bool = False, outside: bool = False) -> dict:
     if check_sd_path(path).rstrip("/") == "":
         raise StickError("bad_path", "不能删卡的根目录")
-    r = _ok(c.sd_delete(path, recursive))
+    check_sd_own(path.rstrip("/"), outside)
+    r = _ok(c.sd_delete(path, recursive, outside))
     r["path"] = path
     return r
 

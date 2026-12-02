@@ -83,6 +83,13 @@
   {"name": "作者不对", "ok": false, "doc": {"author": "x", "steps": [{"tap": "A"}]}},
   {"name": "rev 负数", "ok": false, "doc": {"rev": -1, "steps": [{"tap": "A"}]}},
   {"name": "带版本字段 v", "ok": false, "doc": {"v": 2, "steps": [{"tap": "A"}]}},
-  {"name": "旧写法 v 与 key", "ok": false, "doc": {"v": 1, "steps": [{"key": "F5"}]}}
+  {"name": "旧写法 v 与 key", "ok": false, "doc": {"v": 1, "steps": [{"key": "F5"}]}},
+  {"name": "mode 为 null", "ok": false, "doc": {"mode": null, "steps": [{"tap": "A"}]}},
+  {"name": "mods 是空对象", "ok": false, "doc": {"steps": [{"tap": "A", "mods": {}}]}},
+  {"name": "开尔文符号不当 K（键名）", "ok": false, "doc": {"steps": [{"tap": "K"}]}},
+  {"name": "开尔文符号不当 k（鼠标键）", "ok": false, "doc": {"steps": [{"click": "bacK"}]}},
+  {"name": "开尔文符号不当 k（宏名 kv）", "ok": true, "doc": {"name": "Kv", "steps": [{"tap": "A"}]}},
+  {"name": "说明太长", "ok": false, "doc": {"note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "steps": [{"tap": "A"}]}},
+  {"name": "rev 是字符串", "ok": false, "doc": {"rev": "3", "steps": [{"tap": "A"}]}}
  ]
 }

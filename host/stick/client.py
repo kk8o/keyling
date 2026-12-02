@@ -470,7 +470,8 @@ class Client:
             raise StickError("bad_response", "回复缺 X-Size", r.status) from e
         return r.body, total
 
-    def sd_put_chunk(self, path: str, data: bytes, offset: Optional[int] = None, final: bool = False) -> dict:
+    def sd_put_chunk(self, path: str, data: bytes, offset: Optional[int] = None, final: bool = False,
+                     outside: bool = False) -> dict:
         """写进临时文件 P~ 的 offset 处；final 时改名为 P。offset 省略 = 小文件一次传完（offset 0 + final）。
         回 {"ok","path","size"（已写总大小）,"done"（是否已改名）}。offset 与临时文件大小不符抛 bad_offset（409），
         设备现在的大小在 StickError.data["size"]。"""
@@ -479,10 +480,13 @@ class Client:
             extra["offset"] = int(offset)
             if final:
                 extra["final"] = 1
+        if outside:
+            extra["outside"] = 1
         return self.request("PUT", self._fs_uri("/v1/sd", path, **extra), body=bytes(data), timeout=60).json()
 
-    def sd_delete(self, path: str, recursive: bool = False) -> dict:
-        uri = self._fs_uri("/v1/sd", path, **({"recursive": 1} if recursive else {}))
+    def sd_delete(self, path: str, recursive: bool = False, outside: bool = False) -> dict:
+        """outside：/stick/ 以外的位置（卡上原有的东西）要显式带上，否则设备回 403 outside_stick。"""
+        uri = self._fs_uri("/v1/sd", path, **({"recursive": 1} if recursive else {}), **({"outside": 1} if outside else {}))
         return self.request("DELETE", uri, timeout=60).json()
 
     def sd_list(self, path: str = "/") -> dict:

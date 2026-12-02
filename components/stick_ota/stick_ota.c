@@ -581,7 +581,11 @@ static esp_err_t h_ota(httpd_req_t *req)
             esp_partition_pos_t pos = {.offset = final->address, .size = final->size};
             esp_image_metadata_t md;
             if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) != ESP_OK) {
-                return fail(req, 500, "copy_failed", "拷进恢复固件分区失败，恢复固件已损坏，请重试");
+                // 记进 /v1/info 的 ota.last：之后查也看得出恢复固件是坏的（rescue 槽同时显示 invalid）
+                last_set("copy_failed", new_build, "rescue");
+                return fail(req, 500, "copy_failed",
+                            "恢复固件已损坏：镜像验过了，拷进恢复固件分区时失败。内核照常运行；"
+                            "再 stick deploy rescue 一次，还不行就经 USB 重刷（官网「只更新固件」或 stick usb-flash）");
             }
         }
         return fail(req, 400, "bad_image", esp_err_to_name(err));

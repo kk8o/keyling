@@ -54,7 +54,15 @@ KV_FILE = "kv.json"              # 播放器的 kv；它的 "cur" 是当前宏�
 WHERES = ("fs", "sd")
 _NAME_BAD = set('/\\:*?"<>|')
 
-_KEYS_LO = {k.lower() for k in KEYS87}
+# 大小写只按 ASCII 折算（同播放器的 Lua :lower() / :upper()）：str.lower() 会把 U+212A 开尔文符号变成 k
+_ASCII_LO = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _lo(s: str) -> str:
+    return s.translate(_ASCII_LO)
+
+
+_KEYS_LO = {_lo(k) for k in KEYS87}
 _KEYS_UP = set(KEYS87)
 # JS 的 String.prototype.trim 去掉的空白（Python 的 strip() 还会去 \x1c–\x1f、\x85，不一样）
 _JS_WS = "\t\n\v\f\r              " \
@@ -79,8 +87,8 @@ def _j(o) -> str:
 
 
 def _ci_in(v, names) -> bool:
-    """不分大小写的取值表（同 schema 的 x-case-insensitive：两边都 lower() 再比）。"""
-    return isinstance(v, str) and v.lower() in {n.lower() for n in names}
+    """不分大小写的取值表（同 schema 的 x-case-insensitive：两边都按 ASCII 转小写再比）。"""
+    return isinstance(v, str) and _lo(v) in {_lo(n) for n in names}
 
 
 # ---- 报错时给出改法用的解析（不自动改文档） ----
@@ -125,7 +133,7 @@ def parse_combo(combo) -> dict:
         if m not in mods:
             mods.append(m)
     for p in heads:
-        add(p.strip(_JS_WS).lower())
+        add(_lo(p.strip(_JS_WS)))
     m = main if main == "+" else main.strip(_JS_WS)
     tap = m
     if m.upper() in _KEYS_UP:
@@ -145,7 +153,7 @@ def parse_single(name):
     if not isinstance(name, str):
         return name
     n = name.strip(_JS_WS)
-    lo = n.lower()
+    lo = _lo(n)
     if lo in MODS:
         return ("R" if lo.startswith("r") else "L") + re.sub(r"^r", "", lo).upper()
     if n.upper() in _KEYS_UP:
@@ -191,15 +199,15 @@ def is_macro_file(fname: str) -> bool:
 # ---- 校验 ----
 def _key_why(v, field: str, allow_all: bool = False) -> Optional[str]:
     """tap / down / up 的键名：标准 87 键（不分大小写）；up 还认 all。"""
-    if allow_all and isinstance(v, str) and v.lower() == "all":
+    if allow_all and isinstance(v, str) and _lo(v) == "all":
         return None
     if not isinstance(v, str):
         return f"{field} 要是键名字符串，不是 {json.dumps(v, ensure_ascii=False)}"
-    if v.lower() in _KEYS_LO:
+    if _lo(v) in _KEYS_LO:
         return None
     if not v.strip():
         return f"{field} 缺键名"
-    if v.lower() in MODS:
+    if _lo(v) in MODS:
         return f"未知键名 {v}（单按修饰键写 {parse_single(v)}；组合键写 mods）"
     if "+" in v and v != "+":
         pc = parse_combo(v)
@@ -253,7 +261,7 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
                 bad = [m for m in ms if not _ci_in(m, MODS)]
                 if bad:
                     errs.append(f"{path}.mods：未知修饰名 {bad[0]}（可用 {' '.join(MODS)}）")
-                elif len({m.lower() for m in ms}) != len(ms):
+                elif len({_lo(m) for m in ms}) != len(ms):
                     errs.append(f"{path}.mods：修饰键重复了")
                 if len(ms) > MODS_MAX:
                     errs.append(f"{path}.mods：最多 {MODS_MAX} 个")

@@ -736,18 +736,22 @@ def stick_sd_get(path: SdPath,
 @mcp.tool(annotations=WRITE)
 def stick_sd_put(local: Annotated[str, Field(description="本地文件或目录")],
                  path: SdPath,
+                 outside: Annotated[bool, Field(description="写到 /stick/ 以外；默认只许 /stick/ 下（卡上原有的东西是站长的）")] = False,
                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """传到 TF 卡，按 256 KB 分块写（设备先写临时文件，最后一块改名，覆盖同名文件），自动建上级目录。
-    local 是目录时整棵树传到 path 下，返回 files 与 bytes；是文件时 path 是目标文件路径。卡满 error=no_space。"""
-    return _do(lambda: ops.sd_put(_client(device, url, key), local, path))
+    local 是目录时整棵树传到 path 下，返回 files 与 bytes；是文件时 path 是目标文件路径。卡满 error=no_space。
+    目标默认要在 /stick/ 下，别处 error=outside_stick；确实要写卡上别处才传 outside=true。"""
+    return _do(lambda: ops.sd_put(_client(device, url, key), local, path, outside=outside))
 
 
 @mcp.tool(annotations=DANGER)
 def stick_sd_rm(path: SdPath,
                 recursive: Annotated[bool, Field(description="连目录与其中文件一起删")] = False,
+                outside: Annotated[bool, Field(description="删 /stick/ 以外的东西；默认只许 /stick/ 下（卡上原有的东西是站长的）")] = False,
                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """危险：删 TF 卡上的文件或目录，不能撤销。目录不空时要 recursive=true；不能删根。"""
-    return _do(lambda: ops.sd_rm(_client(device, url, key), path, recursive))
+    """危险：删 TF 卡上的文件或目录，不能撤销。目录不空时要 recursive=true；不能删根。
+    默认只许删 /stick/ 下，别处 error=outside_stick；卡上原有的东西别删，确实要删才传 outside=true。"""
+    return _do(lambda: ops.sd_rm(_client(device, url, key), path, recursive, outside))
 
 
 @mcp.tool(annotations=DANGER)

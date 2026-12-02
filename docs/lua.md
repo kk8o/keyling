@@ -76,7 +76,7 @@ stick push apps/hello       # 正式安装：传清单与文件 → 启动 → �
 | hid 队列 | 4096 项（`text` 按字符、时间线按记录计）；`hid.play` 一批 1–4096 条、`dt` ≤ 5000 ms | 抛 `queue_full` / `bad_action` |
 | 事件环 | 最近 64 条 | 旧的被覆盖 |
 
-超时用指令计数检查：每 1000 条 Lua 指令看一次时间。超时后 `pcall` 也接不住（每条指令都会再抛），只会一路退出。长时间运行的单个 C 函数（如对超长字符串的复杂 `string.find`）中途不能打断，别这么写。
+超时用指令计数检查：每 1000 条 Lua 指令看一次时间。超时后 `pcall` 也接不住（每条指令都会再抛），只会一路退出。长时间运行的单个 C 函数（如对超长字符串的复杂 `string.find`）中途不能打断，别这么写。真卡住时（2026-12-02 起）：主机的启动、停止、eval 最多等 8 秒（eval 是时限加 3 秒），等不到回 503 `lua_busy`，HTTP 服务照常，`POST /v1/reboot`（`stick reboot`）重启设备即可；以前会把整个 HTTP 服务一起卡死，只能拔电。
 
 ### 出错
 
@@ -268,6 +268,7 @@ app.emit({count = count, at = sys.time()})
 | `json.encode(v) -> s` | 转紧凑 JSON；抛错：函数、userdata、协程、带 `\0` 的字符串、非字符串非数字的键、嵌套超过 32 层（含循环引用） |
 | `json.decode(s) -> v` | 解析；坏 JSON 抛 `json.decode: bad json at byte N` |
 | `json.null` | JSON `null` 的 Lua 表示（轻量 userdata），encode 时转回 `null` |
+| `json.object` | 解析出的空对象 `{}` 挂的元表（空数组 `[]` 没有）：要分清两者时写 `getmetatable(t) == json.object`（2026-12-02） |
 
 转换规则（`app.emit`、`kv`、`app.on_message`、eval 结果同此）：
 

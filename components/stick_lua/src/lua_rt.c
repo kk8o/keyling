@@ -34,11 +34,17 @@ static const char *TAG = "lua";
 #define PRINTS_MAX   64
 #define EVAL_DEF_MS  2000
 #define EVAL_MAX_MS  10000
+// 别的任务（HTTP、开机自启）等 Lua 任务办完一件事的上限。时限钩子只管 Lua 指令，卡在 C 函数里
+// （如 string.find 的病态回溯）时它停不下来；等不到就回 ESP_ERR_TIMEOUT，HTTP 服务照常（重启、OTA 都能进来）
+// 都要短于主机客户端的超时（默认 10 秒，eval 是时限加 5 秒），lua_busy 才回得到主机
+#define REQ_WAIT_MS  8000         // start / stop（顶层 1 秒、on_stop 200 ms，留足余量）
+#define REQ_WAIT_EVAL_EXTRA_MS 3000
 
 typedef enum { ST_STOPPED, ST_RUNNING, ST_ERROR } app_state_t;
 typedef enum { REQ_START, REQ_STOP, REQ_EVAL } req_kind_t;
 typedef enum { EV_BUTTON, EV_MSG, EV_REQ } ev_kind_t;
 
+// 请求放堆上、引用计数（调用方 + Lua 任务各一份）：调用方等超时先走，Lua 任务晚些办完也不会写已经退出的栈
 typedef struct {
     req_kind_t kind;
     const char *id;
@@ -46,6 +52,9 @@ typedef struct {
     uint32_t timeout_ms;
     esp_err_t ret;
     cJSON *out;
+    SemaphoreHandle_t done;     // 只给这一个请求用：超时作废的请求晚到的完成信号不会被下一个请求误收
+    uint8_t refs;
+    bool abandoned;             // 调用方等超时走了：还没开始办就不办
 } req_t;
 
 typedef struct {
@@ -67,7 +76,8 @@ static TaskHandle_t s_task;
 // 栈静态分配在内部 RAM：开机后堆已碎片化，动态要 32 KB 连续块会失败；栈也不能放 PSRAM（任务会写闪存）
 static StackType_t s_stack[TASK_STACK / sizeof(StackType_t)];
 static StaticTask_t s_tcb;
-static SemaphoreHandle_t s_req_mux, s_req_done, s_info_mux, s_evt_mux;
+static SemaphoreHandle_t s_req_mux, s_info_mux, s_evt_mux;
+static portMUX_TYPE s_req_spin = portMUX_INITIALIZER_UNLOCKED;
 
 // 以下只在 Lua 任务里改；s_state / s_run_id / s_err / s_started_ms 改时持 s_info_mux
 static lrt_app_t s_app;          // 当前应用（s_app.L 非 NULL 时有效）
@@ -729,6 +739,20 @@ static void exec_req(req_t *r)
     }
 }
 
+// 放掉一份引用；最后一份连同没人取走的结果一起释放
+static void req_put(req_t *r)
+{
+    taskENTER_CRITICAL(&s_req_spin);
+    const uint8_t left = --r->refs;
+    taskEXIT_CRITICAL(&s_req_spin);
+    if (left) return;
+    cJSON_Delete(r->out);
+    if (r->done) vSemaphoreDelete(r->done);
+    free((void *)r->id);
+    free((void *)r->code);
+    free(r);
+}
+
 static void handle(ev_t *ev)
 {
     static const char *const BTN[] = {"down", "up", "click", "double", "long"};
@@ -748,10 +772,17 @@ static void handle(ev_t *ev)
         }
         free(ev->json);
         break;
-    case EV_REQ:
-        exec_req(ev->req);
-        xSemaphoreGive(s_req_done);
+    case EV_REQ: {
+        req_t *r = ev->req;
+        taskENTER_CRITICAL(&s_req_spin);
+        const bool skip = r->abandoned;
+        taskEXIT_CRITICAL(&s_req_spin);
+        if (skip) ESP_LOGW(TAG, "跳过调用方已放弃的请求（%d）", r->kind);
+        else exec_req(r);
+        xSemaphoreGive(r->done);
+        req_put(r);
         break;
+    }
     }
 }
 
@@ -791,17 +822,63 @@ static void on_button(button_event_t e, void *ctx)
     xQueueSend(s_q, &ev, 0);
 }
 
-static void run_req(req_t *r)
+// 让 Lua 任务办一件事并等它办完，最多等 wait_ms。办完返回 ESP_OK，*ret / *out 是结果（*out 归调用方）；
+// 等不到返回 ESP_ERR_TIMEOUT（Lua 任务卡在不受时限管的 C 代码里），请求留给 Lua 任务，它办完或跳过后自己释放
+static esp_err_t run_req(req_kind_t kind, const char *id, const char *code, uint32_t timeout_ms, uint32_t wait_ms,
+                         esp_err_t *ret, cJSON **out)
 {
-    if (xTaskGetCurrentTaskHandle() == s_task) {
-        exec_req(r);
-        return;
+    if (out) *out = NULL;
+    if (xTaskGetCurrentTaskHandle() == s_task) {   // Lua 任务自己调：直接办
+        req_t r = {.kind = kind, .id = id, .code = code, .timeout_ms = timeout_ms};
+        exec_req(&r);
+        if (ret) *ret = r.ret;
+        if (out) *out = r.out;
+        else cJSON_Delete(r.out);
+        return ESP_OK;
     }
-    xSemaphoreTake(s_req_mux, portMAX_DELAY);
+    req_t *r = heap_caps_calloc(1, sizeof(req_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!r) r = calloc(1, sizeof(req_t));
+    char *idc = id ? strdup(id) : NULL, *codec = code ? strdup(code) : NULL;
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    if (!r || !done || (id && !idc) || (code && !codec)) {
+        free(r);
+        free(idc);
+        free(codec);
+        if (done) vSemaphoreDelete(done);
+        return ESP_ERR_NO_MEM;
+    }
+    *r = (req_t){.kind = kind, .id = idc, .code = codec, .timeout_ms = timeout_ms, .done = done, .refs = 2};
+    const TickType_t wait = pdMS_TO_TICKS(wait_ms);
+    if (xSemaphoreTake(s_req_mux, wait) != pdTRUE) {   // 上一个请求还没办完（Lua 任务卡住）
+        r->refs = 1;
+        req_put(r);
+        ESP_LOGW(TAG, "Lua 任务 %u ms 没空接新请求", (unsigned)wait_ms);
+        return ESP_ERR_TIMEOUT;
+    }
     ev_t ev = {.kind = EV_REQ, .req = r};
-    xQueueSend(s_q, &ev, portMAX_DELAY);
-    xSemaphoreTake(s_req_done, portMAX_DELAY);
+    if (xQueueSend(s_q, &ev, wait) != pdTRUE) {
+        xSemaphoreGive(s_req_mux);
+        r->refs = 1;
+        req_put(r);
+        return ESP_ERR_TIMEOUT;
+    }
+    const bool ok = xSemaphoreTake(r->done, wait) == pdTRUE;
     xSemaphoreGive(s_req_mux);
+    if (!ok) {
+        taskENTER_CRITICAL(&s_req_spin);
+        r->abandoned = true;
+        taskEXIT_CRITICAL(&s_req_spin);
+        req_put(r);
+        ESP_LOGW(TAG, "Lua 任务 %u ms 没办完请求（卡在不受时限管的 C 代码里？）：先回复，请求留给它", (unsigned)wait_ms);
+        return ESP_ERR_TIMEOUT;
+    }
+    if (ret) *ret = r->ret;
+    if (out) {
+        *out = r->out;
+        r->out = NULL;
+    }
+    req_put(r);
+    return ESP_OK;
 }
 
 // ---------- 对外接口 ----------
@@ -813,11 +890,10 @@ esp_err_t lua_rt_init(void)
         tzset();
     }
     s_req_mux = xSemaphoreCreateMutex();
-    s_req_done = xSemaphoreCreateBinary();
     s_info_mux = xSemaphoreCreateMutex();
     s_evt_mux = xSemaphoreCreateMutex();
     s_q = xQueueCreate(QUEUE_LEN, sizeof(ev_t));
-    if (!s_req_mux || !s_req_done || !s_info_mux || !s_evt_mux || !s_q) return ESP_ERR_NO_MEM;
+    if (!s_req_mux || !s_info_mux || !s_evt_mux || !s_q) return ESP_ERR_NO_MEM;
     s_task = xTaskCreateStaticPinnedToCore(lua_task, "lua", TASK_STACK,  // IDF 的栈深度以字节计
                                            NULL, TASK_PRIO, s_stack, &s_tcb, TASK_CORE);
     if (!s_task) return ESP_ERR_NO_MEM;
@@ -830,16 +906,15 @@ esp_err_t lua_rt_init(void)
 esp_err_t lua_app_start(const char *id)
 {
     if (!s_q) return ESP_ERR_INVALID_STATE;
-    req_t r = {.kind = REQ_START, .id = id};
-    run_req(&r);
-    return r.ret;
+    esp_err_t ret = ESP_FAIL;
+    const esp_err_t err = run_req(REQ_START, id, NULL, 0, REQ_WAIT_MS, &ret, NULL);
+    return err != ESP_OK ? err : ret;
 }
 
-void lua_app_stop(void)
+esp_err_t lua_app_stop(void)
 {
-    if (!s_q) return;
-    req_t r = {.kind = REQ_STOP};
-    run_req(&r);
+    if (!s_q) return ESP_OK;
+    return run_req(REQ_STOP, NULL, NULL, 0, REQ_WAIT_MS, NULL, NULL);
 }
 
 const char *lua_app_running(void)
@@ -877,10 +952,10 @@ esp_err_t lua_eval(const char *code, uint32_t timeout_ms, cJSON **out)
     *out = NULL;
     if (!code) return ESP_ERR_INVALID_ARG;
     if (!s_q) return ESP_ERR_INVALID_STATE;
-    req_t r = {.kind = REQ_EVAL, .code = code, .timeout_ms = timeout_ms};
-    run_req(&r);
-    *out = r.out;
-    return r.out ? ESP_OK : ESP_ERR_NO_MEM;
+    const uint32_t lim = timeout_ms == 0 ? EVAL_DEF_MS : timeout_ms > EVAL_MAX_MS ? EVAL_MAX_MS : timeout_ms;
+    const esp_err_t err = run_req(REQ_EVAL, NULL, code, timeout_ms, lim + REQ_WAIT_EVAL_EXTRA_MS, NULL, out);
+    if (err != ESP_OK) return err;
+    return *out ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t lua_app_message(const char *json)

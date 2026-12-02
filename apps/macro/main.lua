@@ -14,6 +14,7 @@ local FILE_MAX = 16 * 1024
 local DEPTH_MAX = 4                      -- repeat 最多嵌套层数
 local OBJ_MAX = 500                      -- 步骤对象（展开前，含 repeat 本身）最多个数
 local TEXT_MAX, WAIT_MAX, LABEL_MAX = 1000, 600000, 24
+local NAME_MAX, NOTE_MAX = 48, 1000       -- 宏名、说明的字节数上限（UTF-8）
 local CURRENT = "_current.json"          -- 当前宏 {"where","name"}，给主机与网页读（kv 的 cur 是备份）
 
 local function set(s)
@@ -31,6 +32,8 @@ for i = 1, 12 do KEYS87["F" .. i] = true end
 local MODS = set("ctrl shift alt gui rctrl rshift ralt rgui")
 local BUTTONS = set("left right middle back forward")
 local MEDIA = set("volume_up volume_down mute play_pause next prev stop brightness_up brightness_down")
+local TOP = set("name mode author rev note steps")   -- 顶层只认这些字段（v 另外给改法）
+local AUTHORS = set("blocks agent hand")
 
 -- 每种步骤除了自己的字段还能带什么（别的字段一律不认，同结构 additionalProperties: false）
 local KINDS = {"tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
@@ -64,7 +67,9 @@ local function lname(v, tbl) return type(v) == "string" and tbl[v:lower()] and v
 local function check_mods(s)
   local m = s.mods
   if m == nil then return true end
-  if type(m) ~= "table" or #m > 8 then return nil, "mods 要是修饰名数组（最多 8 个）" end
+  if type(m) ~= "table" or getmetatable(m) == json.object or #m > 8 then   -- {} 是空对象，不是数组
+    return nil, "mods 要是修饰名数组（最多 8 个）"
+  end
   local n, seen = 0, {}
   for _ in pairs(m) do n = n + 1 end
   if n ~= #m then return nil, "mods 要是数组" end
@@ -247,13 +252,41 @@ local function load_read(where, name)
   return s, cached
 end
 
--- 已解析的文档 → {doc, mode, total, est, objs}。在协程里调
+-- 宏名（同主机 macro.check_name、网页 nameError）：1–48 字节，不以 . _ 或空格开头、不以空格结尾，
+-- 不含 / \ : * ? " < > | 与控制字符，不能叫 kv（大小写只按 ASCII 算）
+local function name_error(n)
+  if type(n) ~= "string" or #n == 0 then return "宏名要是非空字符串" end
+  if #n > NAME_MAX then return "宏名最长 " .. NAME_MAX .. " 字节（UTF-8），现在 " .. #n end
+  if n:find("^[._ ]") then return "宏名不能以 . _ 或空格开头" end
+  if n:find(" $") then return "宏名不能以空格结尾" end
+  local bad = n:match('[/\\:%*%?"<>|%c]')
+  if bad then return "宏名不能含 " .. string.format("%q", bad) end
+  if n:lower() == "kv" then return "宏名不能叫 kv" end
+end
+
+-- 已解析的文档 → {doc, mode, total, est, objs}。在协程里调。顶层检查同主机 macro.check、网页 macro-format.js
 local function prepare(doc, name)
   if type(doc) ~= "table" then return nil, name .. " 不是 JSON 对象" end
   if doc.v ~= nil then return nil, name .. "：删掉顶层的 v（宏 JSON 不带版本字段）" end
+  for k in pairs(doc) do
+    if not TOP[k] then return nil, name .. "：多余字段 " .. tostring(k) .. "（只认 name mode author rev note steps）" end
+  end
+  if doc.name ~= nil then
+    local why = name_error(doc.name)
+    if why then return nil, name .. "：name：" .. why end
+  end
   local mode = doc.mode
-  if mode == nil or mode == json.null then mode = "once" end
+  if mode == nil then mode = "once" end
   if mode ~= "once" and mode ~= "loop" then return nil, name .. "：mode 只认 once / loop" end
+  if doc.author ~= nil and not (type(doc.author) == "string" and AUTHORS[doc.author]) then
+    return nil, name .. "：author 只认 blocks / agent / hand"
+  end
+  if doc.rev ~= nil and not (math.type(doc.rev) == "integer" and doc.rev >= 0) then
+    return nil, name .. "：rev 要是非负整数"
+  end
+  if doc.note ~= nil and not (type(doc.note) == "string" and #doc.note <= NOTE_MAX) then
+    return nil, name .. "：note 要是字符串，最长 " .. NOTE_MAX .. " 字节"
+  end
   local st = {objs = 0}
   local total, est = check(doc.steps, 0, "steps", st, slicer())
   if not total then return nil, name .. "：" .. est end

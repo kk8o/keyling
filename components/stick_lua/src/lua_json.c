@@ -6,7 +6,8 @@
 #include "lua_priv.h"
 
 #define JSON_DEPTH 32
-#define NULL_KEY "stick.json.null"   // json.null 是 NULL 轻量 userdata
+#define NULL_KEY "stick.json.null"
+#define OBJ_KEY  "stick.json.object"   // 解析出的空对象挂的元表（json.object），空数组没有：两者在 Lua 里都是空表   // json.null 是 NULL 轻量 userdata
 
 static void seterr(char *err, size_t len, const char *msg)
 {
@@ -165,7 +166,12 @@ static void push_json(lua_State *L, const cJSON *j, int depth)
             lua_rawseti(L, -2, i++);
         }
     } else if (cJSON_IsObject(j)) {
-        lua_createtable(L, 0, cJSON_GetArraySize(j));
+        const int n = cJSON_GetArraySize(j);
+        lua_createtable(L, 0, n);
+        if (n == 0) {   // 空对象：挂 json.object 元表（没开 json 模块的状态里取到 nil，就不挂）
+            if (lua_getfield(L, LUA_REGISTRYINDEX, OBJ_KEY) == LUA_TTABLE) lua_setmetatable(L, -2);
+            else lua_pop(L, 1);
+        }
         const cJSON *c;
         cJSON_ArrayForEach(c, j) {
             lua_pushstring(L, c->string ? c->string : "");
@@ -253,5 +259,9 @@ void lrt_open_json(lua_State *L)
     luaL_newlib(L, fns);
     lua_pushlightuserdata(L, NULL);
     lua_setfield(L, -2, "null");
+    lua_newtable(L);                                  // json.object：空对象的元表（只作标记）
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, OBJ_KEY);
+    lua_setfield(L, -2, "object");
     lua_setglobal(L, "json");
 }

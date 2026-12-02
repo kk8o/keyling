@@ -1576,6 +1576,9 @@ class _Handler(BaseHTTPRequestHandler):
         why = dev.sd_mount()
         if why:
             return self._err(503, "no_card", why)
+        if route in (("PUT", "/v1/sd"), ("DELETE", "/v1/sd")) and p != "/" and not p.endswith("/") \
+                and not (p.lower().startswith("/stick/") and len(p) > 7) and q.get("outside") != "1":
+            return self._err(403, "outside_stick", "卡上 /stick/ 以外是站长自己的东西：写与删默认只许 /stick/ 下，确实要动别处带 outside=1")
         if dev.sd_io_fail():
             return self._err(500, "io_error", "读写出错，已卸载，下一个请求重挂")
         if p != "/":

@@ -2688,6 +2688,13 @@
             "x-en": {
               "description": "Internal error such as the runtime not ready (message is the ESP-IDF error name)"
             }
+          },
+          "lua_busy": {
+            "status": 503,
+            "description": "Lua 卡在不受时限管的 C 代码里（如复杂的字符串匹配），8 秒没办完（eval 是时限加 3 秒）：先回复，HTTP 服务照常；POST /v1/reboot 重启设备",
+            "x-en": {
+              "description": "Lua is stuck in C code the time limit cannot interrupt (e.g. a pathological string match) and did not finish within 8 s (eval: its time limit plus 3 s); the reply comes back anyway and HTTP keeps working. Restart with POST /v1/reboot"
+            }
           }
         }
       }
@@ -2729,6 +2736,13 @@
             "description": "带了请求体但不是 JSON 对象。不带体即可",
             "x-en": {
               "description": "A body was sent but is not a JSON object. Send no body"
+            }
+          },
+          "lua_busy": {
+            "status": 503,
+            "description": "Lua 卡在不受时限管的 C 代码里（如复杂的字符串匹配），8 秒没办完（eval 是时限加 3 秒）：先回复，HTTP 服务照常；POST /v1/reboot 重启设备",
+            "x-en": {
+              "description": "Lua is stuck in C code the time limit cannot interrupt (e.g. a pathological string match) and did not finish within 8 s (eval: its time limit plus 3 s); the reply comes back anyway and HTTP keeps working. Restart with POST /v1/reboot"
             }
           }
         }
@@ -2929,6 +2943,13 @@
             "description": "删目录失败（存储区出错）。看 GET /v1/logs",
             "x-en": {
               "description": "Deleting the folder failed (storage error). See GET /v1/logs"
+            }
+          },
+          "lua_busy": {
+            "status": 503,
+            "description": "Lua 卡在不受时限管的 C 代码里（如复杂的字符串匹配），8 秒没办完（eval 是时限加 3 秒）：先回复，HTTP 服务照常；POST /v1/reboot 重启设备",
+            "x-en": {
+              "description": "Lua is stuck in C code the time limit cannot interrupt (e.g. a pathological string match) and did not finish within 8 s (eval: its time limit plus 3 s); the reply comes back anyway and HTTP keeps working. Restart with POST /v1/reboot"
             }
           }
         }
@@ -3201,6 +3222,13 @@
             "description": "Lua 运行时没就绪，或内存不足拿不到结果",
             "x-en": {
               "description": "The Lua runtime is not ready, or memory ran out before a result"
+            }
+          },
+          "lua_busy": {
+            "status": 503,
+            "description": "Lua 卡在不受时限管的 C 代码里（如复杂的字符串匹配），8 秒没办完（eval 是时限加 3 秒）：先回复，HTTP 服务照常；POST /v1/reboot 重启设备",
+            "x-en": {
+              "description": "Lua is stuck in C code the time limit cannot interrupt (e.g. a pathological string match) and did not finish within 8 s (eval: its time limit plus 3 s); the reply comes back anyway and HTTP keeps working. Restart with POST /v1/reboot"
             }
           }
         }
@@ -3873,10 +3901,10 @@
         ],
         "operationId": "put_v1_sd",
         "summary": "分块写 TF 卡上的文件（每块 ≤ 1 MB，可续传）",
-        "description": "每块写进临时文件 path~ 的 offset 处：offset=0 新建，之后 offset 要等于已写的字节数；final=1 写完把 path~ 改名为 path（覆盖同名文件）。offset 与 final 都省略 = 小文件一次传完。自动建上级目录。这一块没收全或哈希不符时临时文件截回 offset，从 offset 重发即可。主机每块 256 KB（stick sd put，可传整个目录）",
+        "description": "每块写进临时文件 path~ 的 offset 处：offset=0 新建，之后 offset 要等于已写的字节数；final=1 写完把 path~ 改名为 path（覆盖同名文件）。offset 与 final 都省略 = 小文件一次传完。自动建上级目录。这一块没收全或哈希不符时临时文件截回 offset，从 offset 重发即可。主机每块 256 KB（stick sd put，可传整个目录）。目标默认要在 /stick/ 下，写到卡上别处要带 outside=1",
         "x-en": {
           "summary": "Write a card file in chunks (≤ 1 MB each, resumable)",
-          "description": "Each chunk goes into the temp file path~ at offset: offset=0 starts it, later offsets must equal the bytes written so far; final=1 then renames path~ to path (replacing an existing file). Omitting both offset and final uploads a small file in one go. Parent folders are created. If a chunk arrives incomplete or its hash mismatches, the temp file is cut back to offset; resend from offset. The host uses 256 KB chunks (stick sd put, which also uploads folders)"
+          "description": "Each chunk goes into the temp file path~ at offset: offset=0 starts it, later offsets must equal the bytes written so far; final=1 then renames path~ to path (replacing an existing file). Omitting both offset and final uploads a small file in one go. Parent folders are created. If a chunk arrives incomplete or its hash mismatches, the temp file is cut back to offset; resend from offset. The host uses 256 KB chunks (stick sd put, which also uploads folders). The target must be under /stick/ unless outside=1 is given"
         },
         "x-only": "kernel",
         "x-risk": "data",
@@ -3921,6 +3949,23 @@
                 0,
                 1
               ]
+            }
+          },
+          {
+            "name": "outside",
+            "in": "query",
+            "required": false,
+            "description": "1 = 允许写或删 /stick/ 以外的位置。卡上原有的东西是站长的，默认只许动 /stick/ 下（2026-12-02）",
+            "x-en": {
+              "description": "1 = allow writing or deleting outside /stick/. Whatever was already on the card belongs to the owner, so by default only /stick/ may change (2026-12-02)"
+            },
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 0
             }
           }
         ],
@@ -4077,6 +4122,13 @@
             "x-en": {
               "description": "The file or directory is read-only, the card is write-protected, or the directory is full"
             }
+          },
+          "outside_stick": {
+            "status": 403,
+            "description": "目标不在 /stick/ 下又没带 outside=1：卡上 /stick/ 以外是站长自己的东西",
+            "x-en": {
+              "description": "The target is outside /stick/ and outside=1 was not given: the rest of the card belongs to the owner"
+            }
           }
         }
       },
@@ -4086,10 +4138,10 @@
         ],
         "operationId": "delete_v1_sd",
         "summary": "删 TF 卡上的文件或目录（recursive=1 连里面一起删）",
-        "description": "目录要是空的，recursive=1 连里面的东西一起删，不能删根。卡上原有的文件别删，只删自己放的（放在 /stick/ 下）",
+        "description": "目录要是空的，recursive=1 连里面的东西一起删，不能删根。默认只许删 /stick/ 下（设备自己的目录）；卡上原有的东西是站长的，确实要删才带 outside=1",
         "x-en": {
           "summary": "Delete a card file or folder (recursive=1 deletes its contents)",
-          "description": "A folder must be empty unless recursive=1; the root cannot be deleted. Leave existing files on the card alone and delete only your own (kept under /stick/)"
+          "description": "A folder must be empty unless recursive=1; the root cannot be deleted. By default only /stick/ (the device's own folder) may be deleted from; whatever was already on the card belongs to the owner, so pass outside=1 only when you really mean it"
         },
         "x-only": "kernel",
         "x-risk": "data",
@@ -4114,6 +4166,23 @@
             "description": "1 = 目录连里面的东西一起删",
             "x-en": {
               "description": "1 = delete a folder with everything in it"
+            },
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 0
+            }
+          },
+          {
+            "name": "outside",
+            "in": "query",
+            "required": false,
+            "description": "1 = 允许写或删 /stick/ 以外的位置。卡上原有的东西是站长的，默认只许动 /stick/ 下（2026-12-02）",
+            "x-en": {
+              "description": "1 = allow writing or deleting outside /stick/. Whatever was already on the card belongs to the owner, so by default only /stick/ may change (2026-12-02)"
             },
             "schema": {
               "type": "integer",
@@ -4198,6 +4267,13 @@
             "description": "recursive=1：目录超过 16 层，或条目名、路径太长",
             "x-en": {
               "description": "recursive=1: the directory is more than 16 levels deep, or an entry name or path is too long"
+            }
+          },
+          "outside_stick": {
+            "status": 403,
+            "description": "目标不在 /stick/ 下又没带 outside=1：卡上 /stick/ 以外是站长自己的东西",
+            "x-en": {
+              "description": "The target is outside /stick/ and outside=1 was not given: the rest of the card belongs to the owner"
             }
           }
         }
@@ -4816,9 +4892,9 @@
           },
           "copy_failed": {
             "status": 500,
-            "description": "slot=rescue：镜像验过了，拷进恢复固件分区时失败，恢复固件已损坏；重试",
+            "description": "slot=rescue：镜像验过了，拷进恢复固件分区时失败，恢复固件已损坏（内核照常运行；ota.last 记 copy_failed）。再写一次；还不行就经 USB 重刷（官网「只更新固件」或 stick usb-flash）",
             "x-en": {
-              "description": "slot=rescue: the image verified, but copying it into the rescue partition failed and the rescue firmware is now damaged; retry"
+              "description": "slot=rescue: the image verified, but copying it into the rescue partition failed and the rescue firmware is now damaged (the kernel keeps running; ota.last records copy_failed). Write it again; if it keeps failing, reflash over USB (\"Update firmware only\" on the website, or stick usb-flash)"
             }
           }
         }
@@ -8334,11 +8410,12 @@
                       "none",
                       "written",
                       "confirmed",
-                      "rolled_back"
+                      "rolled_back",
+                      "copy_failed"
                     ],
-                    "description": "none 没有记录，written 已写入，confirmed 已确认，rolled_back 已回滚",
+                    "description": "none 没有记录，written 已写入，confirmed 已确认，rolled_back 已回滚，copy_failed 写恢复固件时拷贝失败（恢复固件已损坏）",
                     "x-en": {
-                      "description": "none = no record, written, confirmed, rolled_back"
+                      "description": "none = no record, written, confirmed, rolled_back, copy_failed = copying the rescue firmware failed (rescue is damaged)"
                     }
                   },
                   "build": {

@@ -25,17 +25,17 @@ def test_roundtrip_multi_chunk(client, fake, tmp_path):
     src = tmp_path / "big.bin"
     src.write_bytes(data)
     said = []
-    r = ops.sd_put(client, str(src), "/media/big.bin", progress=said.append)
+    r = ops.sd_put(client, str(src), "/stick/media/big.bin", progress=said.append)
     assert r["ok"] and r["size"] == len(data) and r["seconds"] >= 0 and "kbps" in r
     puts = _sd_reqs(fake, "PUT")
     assert len(puts) == 3      # 256 + 256 + 88 KB
     assert "offset=0" in puts[0] and "final=1" not in puts[0] and "final=1" in puts[2]
-    assert fake.dev.sd_files["/media/big.bin"] == data
-    assert "/media/big.bin~" not in fake.dev.sd_files       # 改名后临时文件不在
+    assert fake.dev.sd_files["/stick/media/big.bin"] == data
+    assert "/stick/media/big.bin~" not in fake.dev.sd_files       # 改名后临时文件不在
     assert said and "100%" in said[-1]
 
     out = tmp_path / "got.bin"
-    g = ops.sd_get(client, "/media/big.bin", str(out))
+    g = ops.sd_get(client, "/stick/media/big.bin", str(out))
     assert g["ok"] and g["size"] == len(data) and g["resumed"] == 0 and g["saved"]
     assert _sha(out.read_bytes()) == _sha(data)
     assert not (tmp_path / "got.bin.part").exists()
@@ -56,11 +56,11 @@ def test_get_into_dir_and_default_out(client, fake, tmp_path, monkeypatch):
 def test_small_text_inline(client, fake):
     text = "你好，TF 卡"
     n = len(text.encode("utf-8"))
-    r = client.sd_put_chunk("/notes/a.txt", text.encode("utf-8"))
-    assert r == {"ok": True, "path": "/notes/a.txt", "size": n, "done": True}
-    g = ops.sd_get(client, "/notes/a.txt")
+    r = client.sd_put_chunk("/stick/notes/a.txt", text.encode("utf-8"))
+    assert r == {"ok": True, "path": "/stick/notes/a.txt", "size": n, "done": True}
+    g = ops.sd_get(client, "/stick/notes/a.txt")
     assert g["ok"] and g["text"] == text and "saved" not in g
-    ls = ops.sd_ls(client, "/notes")
+    ls = ops.sd_ls(client, "/stick/notes")
     assert ls["entries"] == [{"name": "a.txt", "dir": False, "size": n}]
     assert ls["total"] == fake.dev.sd_total and ls["used"] >= n
 
@@ -68,11 +68,11 @@ def test_small_text_inline(client, fake):
 def test_empty_file_single_request(client, fake, tmp_path):
     src = tmp_path / "empty"
     src.write_bytes(b"")
-    r = ops.sd_put(client, str(src), "/e/empty")
-    assert r["size"] == 0 and fake.dev.sd_files["/e/empty"] == b""
+    r = ops.sd_put(client, str(src), "/stick/e/empty")
+    assert r["size"] == 0 and fake.dev.sd_files["/stick/e/empty"] == b""
     puts = _sd_reqs(fake, "PUT")
     assert len(puts) == 1 and "offset" not in puts[0] and "final" not in puts[0]
-    assert ops.sd_get(client, "/e/empty")["text"] == ""
+    assert ops.sd_get(client, "/stick/e/empty")["text"] == ""
 
 
 # ---- 续传 ----
@@ -118,14 +118,17 @@ def test_put_tree(client, fake, tmp_path):
     (d / "img" / "a.png").write_bytes(os.urandom(300 * 1024))
     (d / ".git").mkdir()
     (d / ".git" / "HEAD").write_text("x", encoding="utf-8")
-    r = ops.sd_put(client, str(d), "/www/")
-    assert r["ok"] and r["path"] == "/www"
-    assert [f["path"] for f in r["files"]] == ["/www/img/a.png", "/www/index.html"]
+    r = ops.sd_put(client, str(d), "/stick/www/")
+    assert r["ok"] and r["path"] == "/stick/www"
+    assert [f["path"] for f in r["files"]] == ["/stick/www/img/a.png", "/stick/www/index.html"]
     assert r["bytes"] == 300 * 1024 + 11
-    assert fake.dev.sd_files["/www/img/a.png"] == (d / "img" / "a.png").read_bytes()
+    assert fake.dev.sd_files["/stick/www/img/a.png"] == (d / "img" / "a.png").read_bytes()
     assert not any(".git" in f for f in fake.dev.sd_files)
-    assert {"name": "img", "dir": True} in ops.sd_ls(client, "/www")["entries"]
-    r = ops.sd_put(client, str(d), "/")
+    assert {"name": "img", "dir": True} in ops.sd_ls(client, "/stick/www")["entries"]
+    with pytest.raises(StickError) as e:          # 卡上别处要显式 outside
+        ops.sd_put(client, str(d), "/")
+    assert e.value.code == "outside_stick" and "/index.html" not in fake.dev.sd_files
+    r = ops.sd_put(client, str(d), "/", outside=True)
     assert "/index.html" in fake.dev.sd_files
 
 
@@ -137,16 +140,16 @@ def test_put_missing_local(client, tmp_path):
 
 # ---- bad_offset ----
 def test_bad_offset_carries_size(client):
-    client.sd_put_chunk("/b.bin", b"abc", offset=0)
+    client.sd_put_chunk("/stick/b.bin", b"abc", offset=0)
     with pytest.raises(StickError) as e:
-        client.sd_put_chunk("/b.bin", b"def", offset=10)
+        client.sd_put_chunk("/stick/b.bin", b"def", offset=10)
     assert e.value.status == 409 and e.value.code == "bad_offset" and e.value.data["size"] == 3
-    r = client.sd_put_chunk("/b.bin", b"def", offset=3, final=True)
-    assert r == {"ok": True, "path": "/b.bin", "size": 6, "done": True}
-    data, total = client.sd_get_chunk("/b.bin", 2, 3)
+    r = client.sd_put_chunk("/stick/b.bin", b"def", offset=3, final=True)
+    assert r == {"ok": True, "path": "/stick/b.bin", "size": 6, "done": True}
+    data, total = client.sd_get_chunk("/stick/b.bin", 2, 3)
     assert data == b"cde" and total == 6
     with pytest.raises(StickError) as e:
-        client.sd_get_chunk("/b.bin", 7)
+        client.sd_get_chunk("/stick/b.bin", 7)
     assert e.value.status == 416 and e.value.code == "bad_offset"
 
 
@@ -158,28 +161,28 @@ def test_put_recovers_from_bad_offset(client, fake, tmp_path, monkeypatch):
     real = client.sd_put_chunk
     calls = []
 
-    def flaky(path, chunk, offset=None, final=False):
+    def flaky(path, chunk, offset=None, final=False, outside=False):
         calls.append(offset)
         if len(calls) == 2:
             real(path, chunk, offset=offset, final=final)     # 写进去了……
         return real(path, chunk, offset=offset, final=final)  # ……又重发一次 → bad_offset
 
     monkeypatch.setattr(client, "sd_put_chunk", flaky)
-    r = ops.sd_put(client, str(src), "/d.bin")
-    assert r["ok"] and fake.dev.sd_files["/d.bin"] == data
+    r = ops.sd_put(client, str(src), "/stick/d.bin")
+    assert r["ok"] and fake.dev.sd_files["/stick/d.bin"] == data
     assert calls == [0, ops.SD_CHUNK, 2 * ops.SD_CHUNK]
 
 
 def test_chunk_too_large(client):
     with pytest.raises(StickError) as e:
-        client.sd_put_chunk("/big", b"\0" * (SD_CHUNK_MAX + 1), offset=0)
+        client.sd_put_chunk("/stick/big", b"\0" * (SD_CHUNK_MAX + 1), offset=0)
     assert e.value.status == 413 and e.value.code == "too_large"
 
 
 def test_no_space(client, fake):
     fake.dev.sd_total = 100
     with pytest.raises(StickError) as e:
-        client.sd_put_chunk("/x", b"\0" * 200)
+        client.sd_put_chunk("/stick/x", b"\0" * 200)
     assert e.value.status == 507 and e.value.code == "no_space"
 
 
@@ -217,7 +220,7 @@ def test_bad_path_local(client, path):
 def test_path_limits(client, fake):
     ok = "/" + "x" * 159          # 正好 160 字节
     assert ops.check_sd_path(ok) == ok
-    client.sd_put_chunk(ok, b"1")
+    client.sd_put_chunk(ok, b"1", outside=True)
     assert ok in fake.dev.sd_files
     for bad in ("/a:b", "/" + "x" * 160, "/a//b"):
         with pytest.raises(StickError) as e:
@@ -226,12 +229,12 @@ def test_path_limits(client, fake):
 
 
 def test_dir_errors(client, fake):
-    client.sd_put_chunk("/d/f.txt", b"x")
+    client.sd_put_chunk("/stick/d/f.txt", b"x")
     with pytest.raises(StickError) as e:
-        client.sd_get_chunk("/d")
+        client.sd_get_chunk("/stick/d")
     assert e.value.status == 400 and e.value.code == "is_dir"
     with pytest.raises(StickError) as e:
-        client.sd_get_chunk("/d/nope")
+        client.sd_get_chunk("/stick/d/nope")
     assert e.value.status == 404 and e.value.code == "not_found"
     with pytest.raises(StickError) as e:
         ops.sd_rm(client, "/")
@@ -240,17 +243,41 @@ def test_dir_errors(client, fake):
 
 # ---- 删除 ----
 def test_rm_recursive(client, fake):
-    client.sd_put_chunk("/t/a/1.txt", b"1")
-    client.sd_put_chunk("/t/2.txt", b"2")
+    client.sd_put_chunk("/stick/t/a/1.txt", b"1")
+    client.sd_put_chunk("/stick/t/2.txt", b"2")
     with pytest.raises(StickError) as e:
-        ops.sd_rm(client, "/t")
+        ops.sd_rm(client, "/stick/t")
     assert e.value.status == 409 and e.value.code == "not_empty"
-    assert ops.sd_rm(client, "/t/2.txt") == {"ok": True, "path": "/t/2.txt"}
-    assert ops.sd_rm(client, "/t", recursive=True)["ok"]
-    assert not fake.dev.sd_files and fake.dev.sd_dirs == {"/"}
+    assert ops.sd_rm(client, "/stick/t/2.txt") == {"ok": True, "path": "/stick/t/2.txt"}
+    assert ops.sd_rm(client, "/stick/t", recursive=True)["ok"]
+    assert not fake.dev.sd_files and fake.dev.sd_dirs == {"/", "/stick"}
     with pytest.raises(StickError) as e:
-        ops.sd_rm(client, "/t")
+        ops.sd_rm(client, "/stick/t")
     assert e.value.code == "not_found"
+
+
+# ---- 只许写删 /stick/ 下 ----
+def test_outside_stick_needs_flag(client, fake, tmp_path):
+    fake.dev.sd_files["/DCIM/a.jpg"] = b"photo"      # 卡上原有的东西
+    fake.dev.sd_dirs.add("/DCIM")
+    src = tmp_path / "x.txt"
+    src.write_text("x", encoding="utf-8")
+    for call in (lambda: ops.sd_rm(client, "/DCIM", recursive=True),   # 主机先拦
+                 lambda: ops.sd_rm(client, "/DCIM/a.jpg"),
+                 lambda: ops.sd_put(client, str(src), "/DCIM/b.txt"),
+                 lambda: ops.sd_put(client, str(src), "/stick")):       # /stick 本身也不算里面
+        with pytest.raises(StickError) as e:
+            call()
+        assert e.value.code == "outside_stick" and e.value.status == 403
+    for call in (lambda: client.sd_delete("/DCIM", recursive=True),    # 设备也拦（绕过主机直接发）
+                 lambda: client.sd_put_chunk("/notes.txt", b"x")):
+        with pytest.raises(StickError) as e:
+            call()
+        assert e.value.code == "outside_stick" and e.value.status == 403
+    assert fake.dev.sd_files["/DCIM/a.jpg"] == b"photo" and "/notes.txt" not in fake.dev.sd_files
+    assert ops.sd_put(client, str(src), "/STICK/x.txt")["ok"]        # FAT 不分大小写：同一个目录
+    assert ops.sd_rm(client, "/DCIM/a.jpg", outside=True)["ok"]
+    assert "/DCIM/a.jpg" not in fake.dev.sd_files
 
 
 def test_list_truncated(client, fake):
@@ -298,20 +325,23 @@ def test_cli_sd(fake, key, tmp_path, capsys):
     src = tmp_path / "big.bin"
     data = os.urandom(600 * 1024)
     src.write_bytes(data)
-    assert main(base + ["sd", "put", str(src), "/x/big.bin"]) == 0
+    assert main(base + ["sd", "put", str(src), "/stick/x/big.bin"]) == 0
     cap = capsys.readouterr()
-    assert "614400 字节 → /x/big.bin" in cap.out and "上传 /x/big.bin" in cap.err and "100%" in cap.err
-    assert main(base + ["--json", "sd", "ls", "/x"]) == 0
+    assert "614400 字节 → /stick/x/big.bin" in cap.out and "上传 /stick/x/big.bin" in cap.err and "100%" in cap.err
+    assert main(base + ["--json", "sd", "ls", "/stick/x"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["entries"] == [{"name": "big.bin", "dir": False, "size": len(data)}]
     dst = tmp_path / "back.bin"
-    assert main(base + ["--json", "sd", "get", "/x/big.bin", str(dst)]) == 0
+    assert main(base + ["--json", "sd", "get", "/stick/x/big.bin", str(dst)]) == 0
     cap = capsys.readouterr()
     assert json.loads(cap.out)["size"] == len(data) and cap.err == "" and dst.read_bytes() == data
-    assert main(base + ["--json", "sd", "rm", "/x"]) == 1
+    assert main(base + ["--json", "sd", "rm", "/stick/x"]) == 1
     assert json.loads(capsys.readouterr().out)["error"] == "not_empty"
-    assert main(base + ["sd", "rm", "-r", "/x"]) == 0
-    assert "已删 /x" in capsys.readouterr().out
+    assert main(base + ["sd", "rm", "-r", "/stick/x"]) == 0
+    assert "已删 /stick/x" in capsys.readouterr().out
+    assert main(base + ["--json", "sd", "put", str(src), "/y.bin"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "outside_stick"
+    assert main(base + ["sd", "put", "--outside", str(src), "/y.bin"]) == 0
 
 
 # ---- MCP ----
@@ -328,8 +358,8 @@ def test_mcp_sd(fake, key, tmp_path):
         async with McpClient(mcp) as c:
             names = {t.name for t in (await c.list_tools()).tools}
             assert {"stick_sd_ls", "stick_sd_get", "stick_sd_put", "stick_sd_rm"} <= names
-            put = await c.call_tool("stick_sd_put", {"local": str(src), "path": "/m/a.txt", **auth})
-            get = await c.call_tool("stick_sd_get", {"path": "/m/a.txt", **auth})
+            put = await c.call_tool("stick_sd_put", {"local": str(src), "path": "/stick/m/a.txt", **auth})
+            get = await c.call_tool("stick_sd_get", {"path": "/stick/m/a.txt", **auth})
             fake.dev.sd_present = False
             bad = await c.call_tool("stick_sd_ls", {"path": "/", **auth})
             return put, get, bad

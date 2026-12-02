@@ -110,6 +110,17 @@ static bool req_path(httpd_req_t *req, char *path, size_t len, bool required)
     return true;
 }
 
+// 写与删默认只许 /stick/ 下（设备自己的目录）：卡上原有的东西是站长的，网页、Agent 或脚本一个错就删掉。
+// 确实要动别处带 outside=1。FAT 不分大小写，/STICK/ 也是同一个目录。没过回 403 outside_stick（已回复）
+static bool stick_only(httpd_req_t *req, const char *path)
+{
+    if (strncasecmp(path, "/stick/", 7) == 0 && path[7]) return true;
+    char v[4];
+    if (query(req, "outside", v, sizeof(v)) && !strcmp(v, "1")) return true;
+    net_reply_error(req, 403, "outside_stick", "卡上 /stick/ 以外是站长自己的东西：写与删默认只许 /stick/ 下，确实要动别处带 outside=1");
+    return false;
+}
+
 // 拿卡；拿不到时已回 503
 static bool need_card(httpd_req_t *req)
 {
@@ -268,6 +279,7 @@ static esp_err_t h_put(httpd_req_t *req)
     char path[SD_PATH_MAX + 1], full[FULL_MAX], tmp[FULL_MAX + 2];
     if (!req_path(req, path, sizeof(path), true)) return ESP_OK;
     if (!strcmp(path, "/") || path[strlen(path) - 1] == '/') return net_reply_error(req, 400, "bad_path", "path 要指向文件");
+    if (!stick_only(req, path)) return ESP_OK;
     uint64_t off = 0, fin = 0;
     bool has_off, has_fin;
     if (query_u64(req, "offset", &off, &has_off) < 0) return net_reply_error(req, 400, "bad_args", "offset 要是非负整数");
@@ -432,6 +444,7 @@ static esp_err_t h_delete(httpd_req_t *req)
     char path[SD_PATH_MAX + 1], full[FULL_MAX], v[8];
     if (!req_path(req, path, sizeof(path), true)) return ESP_OK;
     if (!strcmp(path, "/")) return net_reply_error(req, 400, "bad_path", "不能删根目录");
+    if (!stick_only(req, path)) return ESP_OK;
     const bool recursive = query(req, "recursive", v, sizeof(v)) && !strcmp(v, "1");
     if (!need_card(req)) return ESP_OK;
     path_full(path, full, sizeof(full));
