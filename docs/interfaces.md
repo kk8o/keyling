@@ -100,7 +100,7 @@ Lua 应用订阅了 BOOT 时主机照样收到事件，谁来响应由应用与�
 - 名字要是合法 UTF-8（进日志、黑匣子与 `/v1/status`）。
 - 允许给的就是设备那一把密钥（NVS `auth/key`）；还没有就在领取时生成一把（`net_set_key`，旧 nonce 作废）。`secrets/devices.json` 的用法不变。
 - 按键：单击允许、双击拒绝，这两下不交给应用与主机；HID 正在输出、已解锁或应用输出还排着队时按下仍是急停，不算允许（第 2 节「BOOT 键」）。
-- 屏幕：状态 `PAIRING`（系统页，detail `<4 位数字>\t<名字>`）。内核画专门的配对页（`stick_ui/src/ui_pair.c`，样张 `tools/ui_mockup.py --crystal` 的 11-pair）：卡片左上水晶锁 +「配对请求」+ 名字（单行、超长省略号），左下「单击 BOOT 允许 / 双击拒绝」，右侧 48 号 4 位数字，底部 30 秒倒计时管。允许后发事件 `PAIRED`：主页提示条「已配对 · <名字>」（绿色）。页面只用 20 号字，独有的字只进 20 号子集（`tools/gen_font.py` 的 `SMALL_ONLY_FILES`；其它文件逐条用 `UI_T20` / `UI_T24` 标）。
+- 屏幕：状态 `PAIRING`（系统页，detail `<4 位数字>\t<名字>`）。内核画专门的配对页（`stick_ui/src/ui_pair.c`，样张 `tools/ui_styles.py` 的 11-pair、12-pair-agent）：卡片左上锁图标 +「配对请求」+ 名字（单行，放不下循环滚动），左下「单击 BOOT 允许 / 双击拒绝」，右侧 48 号 4 位数字，底部 30 秒倒计时管。允许后发事件 `PAIRED`：主页提示条「已配对 · <名字>」（绿色）。页面只用 20 号字，独有的字只进 20 号子集（`tools/gen_font.py` 的 `SMALL_ONLY_FILES`；其它文件逐条用 `UI_T20` / `UI_T24` 标）。
 - 主机 `stick pair --wifi`、MCP 与网页走同一套。
 
 ## 4. 设备协议 `/v1`
