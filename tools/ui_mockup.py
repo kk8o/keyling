@@ -12,6 +12,7 @@ L("中文", "English") 同值（docs/interfaces.md 第 4 节「界面语言」�
 from __future__ import annotations
 
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -40,17 +41,30 @@ def T(zh: str, en: str) -> str:
     """同固件的 L(zh, en)：按 --lang 取一句。"""
     return en if EN else zh
 
-CARD_C = 0x1D2636                       # 水晶卡片本色（中性石板蓝）
+def load_tokens() -> dict[str, int]:
+    """设计令牌：解析固件的 components/stick_ui/src/ui_tokens.def（唯一来源），名字 → 默认值。"""
+    src = (ROOT / "components" / "stick_ui" / "src" / "ui_tokens.def").read_text(encoding="utf-8")
+    row = re.compile(r'^UI_TOKEN\(\s*(\w+)\s*,\s*\w+\s*,\s*([^,]+?)\s*,\s*"', re.M)
+    tok = {m[1]: int(m[2], 0) for m in row.finditer(src)}
+    if len(tok) < 20:
+        sys.exit("ui_tokens.def 里没找到足够的令牌")
+    return tok
+
+
+TOK = load_tokens()
+CARD_C = TOK["card"]                    # 水晶卡片本色（中性石板蓝）
 W, H, BAR = 320, 172, 24
 SS = 4
 
-# ---------------- 设计令牌 ----------------
-BG_TOP, BG_BOT = 0x0D1119, 0x06080C     # 底：竖向渐变
-SURF, SURF2, LINE = 0x141A25, 0x1C2433, 0x283245
-T1, T2, T3 = 0xF2F5F9, 0x9AA5B8, 0x5A6478
-ACCENT, ACCENT2 = 0x4CC9FF, 0x8B7CFF     # 冰蓝 → 靛紫
-OK, AMBER, RED = 0x3EE08F, 0xFFB020, 0xFF5A5F
-R_CARD, R_SMALL = 14, 8
+# ---------------- 设计令牌（ui_tokens.def；水晶画法 crystal() 的比例是样张自己的近似，不读令牌） ----------------
+BG_TOP, BG_BOT = TOK["bg_top"], TOK["bg_bot"]     # 底：竖向渐变
+SURF, SURF2, LINE = TOK["surf"], TOK["surf2"], TOK["line"]
+T1, T2, T3 = TOK["t1"], TOK["t2"], TOK["t3"]
+INK = TOK["ink"]                        # 亮色水晶上的深字
+ACCENT, ACCENT2 = TOK["accent"], TOK["accent2"]   # 冰蓝 → 靛紫
+OK, AMBER, RED = TOK["ok"], TOK["amber"], TOK["red"]
+TOAST, GROOVE = TOK["toast"], TOK["groove"]       # 提示条本色、进度管凹槽底
+R_CARD, R_SMALL = TOK["r_card"], TOK["r_small"]
 M = 12                                  # 页边距
 # 极光色块：中心、半径、颜色、不透明度
 AURORA = [(20, 14, 78, 0x2E56E8, 150), (304, 166, 92, 0x6A36E0, 160),
@@ -336,7 +350,7 @@ def crystal(c: Canvas, x, y, w, h, r, color, glow=0.5, gloss=1.0, rim=0.6, rim_c
 def on_text(color: int) -> int:
     """水晶色块上的字：亮色块用深字，暗色块用白字。"""
     r_, g_, b_, _ = rgb(color)
-    return 0x0A0F18 if (0.299 * r_ + 0.587 * g_ + 0.114 * b_) / 255 > 0.55 else T1
+    return INK if (0.299 * r_ + 0.587 * g_ + 0.114 * b_) / 255 > 0.55 else T1
 
 
 def ball(c: Canvas, cx, cy, r, color, glow=0.6):
@@ -440,7 +454,7 @@ def toast(c: Canvas, s=None, icon="keyboard", color=AMBER, t=1.0, left=0.6):
     x, y = (W - w) / 2, H - h - 8 + dy
     if CRYSTAL:
         c.rrect(x + 2, y + 6, w - 4, h, 21, fill=0x000000, a=200, blur=6, opacity=op)
-        crystal(c, x, y, w, h, 21, 0x263247, glow=0, gloss=0.5, rim=0.5, refract=False)
+        crystal(c, x, y, w, h, 21, TOAST, glow=0, gloss=0.5, rim=0.5, refract=False)
         ball(c, x + 22, y + h / 2, 14, color, glow=0.4)
         c.icon(icon, x + 22, y + h / 2, 18, on_text(color))
         for i, ln in enumerate(lines):
@@ -514,7 +528,7 @@ def logo(c: Canvas, cx, cy, s=40, k=1.0):
 
 def tube(c: Canvas, x, y, w, h, frac, color):
     """水晶进度条：凹槽（上沿内阴影）+ 水晶填充。"""
-    c.rrect(x, y, w, h, h / 2, fill=0x05070B)
+    c.rrect(x, y, w, h, h / 2, fill=GROOVE)
     agrad(c, x, y, w, h * 0.6, 0x000000, 160, 0, h / 2)
     c.rrect(x, y, w, h, h / 2, outline=0xFFFFFF, a=28, width=1)
     fw = max(h, w * frac)
@@ -673,8 +687,8 @@ def monitor(c: Canvas, t=0.0, press=1.0, glow=1.0, key="S"):
         x = 94
         if on and CRYSTAL:
             crystal(c, x - 4, y + 1, 58, 18, 9, ACCENT, glow=0.4)
-            c.circle(x + 4, y + 10, 3, fill=0x0A0F18)
-            c.text(x + 12, y + 17, m, 16, 0x0A0F18)
+            c.circle(x + 4, y + 10, 3, fill=INK)
+            c.text(x + 12, y + 17, m, 16, INK)
             continue
         if on:
             c.rrect(x - 4, y + 1, 58, 18, 9, fill=tint(ACCENT, 0.3, SURF))

@@ -1,11 +1,15 @@
 """在设备上逐页叫出系统界面并截屏，和样张（out/ui/crystal/）并排拼成对照图。改了界面、部署之后跑。
 
 靠 POST /v1/debug/status 注入状态、/v1/identify、`stick monitor` 叫出各页，不碰 HID 输出。
-用法（仓库根目录）：uv run --project host python tools/ui_shots.py [场景 ...]
-场景：home toast boot provision ota identify monitor stopped reboot（默认除 reboot 外全部；reboot 页会停 9 秒）
+用法（仓库根目录）：uv run --project host python tools/ui_shots.py [--out 目录] [--tree] [场景 ...]
+场景：home idle ready toast boot provision ota identify monitor stopped pair reboot
+  （默认除 reboot 外全部；reboot 页会停 9 秒；idle 先停掉前台应用、截真正的主页，截完再开回来）
 输出：out/ui/shots/<场景>.png 与 compare.png（左设备、右样张）；设备是英文时放 out/ui/shots-en/、对照 crystal-en。
+--out 目录：截屏放到这个目录（重构前后各存一套，用 tools/ui_diff.py 逐像素比）；--tree 每个场景另存
+  /v1/ui?layer=all 的对象树为 <场景>.json。
 样张先用 tools/ui_mockup.py --crystal（英文加 --lang en）生成。
-刚部署完会有 5 秒「新版本已确认」提示条，等它走完再跑。
+刚部署完会有 5 秒「新版本已确认」提示条，等它走完再跑。跑完会把开始时在前台的应用重新开起来
+（stopped 场景的 `stick monitor --clear` 会清掉应用自己的监视页状态）。
 """
 import json
 import subprocess
@@ -19,11 +23,21 @@ from stick import ops
 
 ROOT = Path(__file__).resolve().parent.parent
 c = ops.make_connect()()
+ARGS = sys.argv[1:]
+TREE = "--tree" in ARGS
+if TREE:
+    ARGS.remove("--tree")
+OUT_DIR = None
+if "--out" in ARGS:
+    i = ARGS.index("--out")
+    OUT_DIR = Path(ARGS[i + 1])
+    del ARGS[i:i + 2]
 # 按设备当前的界面语言对照：英文用 ui_mockup.py --crystal --lang en 的样张，截屏放 shots-en/
 EN = c.get_json("/v1/lang").get("lang") == "en"
-SHOTS = ROOT / "out" / "ui" / ("shots-en" if EN else "shots")
+SHOTS = OUT_DIR or ROOT / "out" / "ui" / ("shots-en" if EN else "shots")
 MOCK = ROOT / "out" / "ui" / ("crystal-en" if EN else "crystal")
 SHOTS.mkdir(parents=True, exist_ok=True)
+APP0 = (c.info().get("apps") or {}).get("running") or ""
 
 
 def inject(id_, op="set", value=-1, detail="", seconds=15):
@@ -40,11 +54,15 @@ def snap(name):
         px[3 * i:3 * i + 3] = bytes(((r * 527 + 23) >> 6, (g * 259 + 33) >> 6, (b * 527 + 23) >> 6))
     im = Image.frombytes("RGB", (w, h), bytes(px))
     im.save(SHOTS / f"{name}.png")
+    if TREE:
+        (SHOTS / f"{name}.json").write_text(json.dumps(c.ui("all"), ensure_ascii=False, indent=1), encoding="utf-8")
     return im
 
 
 def stick(*args):
-    subprocess.run(["uv", "run", "--project", str(ROOT / "host"), "stick", *args], check=True, capture_output=True)
+    # --no-sync：stick-mcp 正在运行时同步环境会因 stick-mcp.exe 被占用失败
+    subprocess.run(["uv", "run", "--project", str(ROOT / "host"), "--no-sync", "stick", *args], check=True,
+                   capture_output=True)
 
 
 def monitor_set(obj, ttl):
@@ -65,6 +83,38 @@ def scen(mock):
 def home():
     time.sleep(1.2)
     return snap("home")
+
+
+@scen("01-home")
+def idle():
+    """真正的主页：先停掉前台应用（宏播放器开着时主页被它盖住），截完开回来。"""
+    if APP0:
+        stick("stop")
+        time.sleep(1.5)
+    im = snap("idle")
+    if APP0:
+        stick("start", APP0)
+        time.sleep(1.5)
+    return im
+
+
+@scen("08-monitor")
+def ready():
+    """宏就绪（监视页 ready 状态，宏播放器平时就是这一屏）。"""
+    monitor_set({"name": "画图测试", "mode": "单次", "source": "设备", "state": "ready", "line1": "271 步",
+                 "line2": "单击运行 · 双击换下一个"}, 30)
+    time.sleep(1.0)
+    return snap("ready")
+
+
+@scen("11-pair")
+def pair():
+    inject("PAIRING", detail="3256\tChrome · Windows", seconds=6)
+    time.sleep(1.0)
+    im = snap("pair")
+    inject("PAIRING", "clear")
+    time.sleep(0.8)
+    return im
 
 
 @scen("02-toast")
@@ -141,15 +191,21 @@ def reboot():
 
 
 def main():
-    names = sys.argv[1:] or [n for n in SCEN if n != "reboot"]
+    names = ARGS or [n for n in SCEN if n != "reboot"]
     pairs = []
-    for n in names:
-        fn, mock = SCEN[n]
-        im = fn()
-        mp = MOCK / f"{mock}.png"
-        m = Image.open(mp).convert("RGB") if mp.exists() else Image.new("RGB", im.size, (0, 0, 0))
-        pairs.append((n, im, m))
-        print(n, "ok", flush=True)
+    try:
+        for n in names:
+            fn, mock = SCEN[n]
+            im = fn()
+            mp = MOCK / f"{mock}.png"
+            m = Image.open(mp).convert("RGB") if mp.exists() else Image.new("RGB", im.size, (0, 0, 0))
+            pairs.append((n, im, m))
+            print(n, "ok", flush=True)
+    finally:
+        # 监视页场景会盖掉、清掉应用自己的监视页状态：重开开始时在前台的应用恢复
+        if APP0 and ({"ready", "monitor", "stopped"} & set(names)):
+            stick("stop")
+            stick("start", APP0)
     sc = 2
     W, H = 320 * sc, 172 * sc
     S = Image.new("RGB", (W * 2 + 30, len(pairs) * (H + 34) + 10), (30, 32, 38))

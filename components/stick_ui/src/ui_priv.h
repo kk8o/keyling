@@ -5,14 +5,13 @@
 #include "lvgl.h"
 #include "stick_status.h"
 #include "stick_ui.h"
+#include "ui_theme.h"
 
 #define UI_W        320
 #define UI_H        172
 #define UI_BAR_H    24
 #define UI_AREA_H   (UI_H - UI_BAR_H)
 #define UI_M        12      // 页边距
-#define UI_R_CARD   14      // 卡片圆角
-#define UI_R_SMALL  8
 
 // ---------- 界面语言 ----------
 // 系统界面里的文字一律写成 L("中文", "English")（stick_ui.h 的 UI_TR）；英文名照 site/i18n/glossary.md「界面文字」。
@@ -20,45 +19,33 @@
 // 换语言后重画：删掉重建常驻部件（主页、状态栏、提示条）并重建当前系统页。持 display_lock 时调（ui_lang.c）。
 void ui_lang_apply(void);
 
-// ---------- 设计令牌（与 ui_mockup.py 同值） ----------
-#define UI_HEX_BG_TOP   0x0D1119   // 底：竖向渐变，上
-#define UI_HEX_BG_BOT   0x06080C   // 下
-#define UI_HEX_SURF     0x141A25
-#define UI_HEX_SURF2    0x1C2433
-#define UI_HEX_LINE     0x283245
-#define UI_HEX_CARD     0x1D2636   // 水晶卡片本色
-#define UI_HEX_TOAST    0x263247   // 提示条本色
-#define UI_HEX_T1       0xF2F5F9   // 主文字
-#define UI_HEX_T2       0x9AA5B8   // 次要
-#define UI_HEX_T3       0x5A6478   // 最弱
-#define UI_HEX_INK      0x0A0F18   // 亮色水晶上的深字
-#define UI_HEX_ACCENT   0x4CC9FF   // 冰蓝
-#define UI_HEX_ACCENT2  0x8B7CFF   // 靛紫
-#define UI_HEX_OK       0x3EE08F
-#define UI_HEX_AMBER    0xFFB020   // 只给 HID 安全与恢复模式
-#define UI_HEX_RED      0xFF5A5F
+// ---------- 设计令牌（ui_tokens.def 是唯一来源；ui_mockup.py、gen_tokens.mjs 也读它） ----------
+// 下面的宏都在运行时读当前主题（ui_theme()），不是编译期常量：不能用在 static 初始化、case 标签、数组长度里。
+#define UI_R_CARD     (ui_theme()->r_card)    // 卡片圆角
+#define UI_R_SMALL    (ui_theme()->r_small)
 
-#define UI_C_BG_TOP   lv_color_hex(UI_HEX_BG_TOP)
-#define UI_C_BG_BOT   lv_color_hex(UI_HEX_BG_BOT)
-#define UI_C_SURF     lv_color_hex(UI_HEX_SURF)
-#define UI_C_SURF2    lv_color_hex(UI_HEX_SURF2)
-#define UI_C_LINE     lv_color_hex(UI_HEX_LINE)
-#define UI_C_CARD     lv_color_hex(UI_HEX_CARD)
-#define UI_C_T1       lv_color_hex(UI_HEX_T1)
-#define UI_C_T2       lv_color_hex(UI_HEX_T2)
-#define UI_C_T3       lv_color_hex(UI_HEX_T3)
-#define UI_C_INK      lv_color_hex(UI_HEX_INK)
-#define UI_C_ACCENT   lv_color_hex(UI_HEX_ACCENT)
-#define UI_C_ACCENT2  lv_color_hex(UI_HEX_ACCENT2)
-#define UI_C_OK       lv_color_hex(UI_HEX_OK)
-#define UI_C_AMBER    lv_color_hex(UI_HEX_AMBER)
-#define UI_C_RED      lv_color_hex(UI_HEX_RED)
+#define UI_C_BG_TOP   lv_color_hex(ui_theme()->bg_top)
+#define UI_C_BG_BOT   lv_color_hex(ui_theme()->bg_bot)
+#define UI_C_SURF     lv_color_hex(ui_theme()->surf)
+#define UI_C_SURF2    lv_color_hex(ui_theme()->surf2)
+#define UI_C_LINE     lv_color_hex(ui_theme()->line)
+#define UI_C_CARD     lv_color_hex(ui_theme()->card)
+#define UI_C_TOAST    lv_color_hex(ui_theme()->toast)
+#define UI_C_T1       lv_color_hex(ui_theme()->t1)
+#define UI_C_T2       lv_color_hex(ui_theme()->t2)
+#define UI_C_T3       lv_color_hex(ui_theme()->t3)
+#define UI_C_INK      lv_color_hex(ui_theme()->ink)
+#define UI_C_ACCENT   lv_color_hex(ui_theme()->accent)
+#define UI_C_ACCENT2  lv_color_hex(ui_theme()->accent2)
+#define UI_C_OK       lv_color_hex(ui_theme()->ok)
+#define UI_C_AMBER    lv_color_hex(ui_theme()->amber)
+#define UI_C_RED      lv_color_hex(ui_theme()->red)
 
 // 动效时长（ms）
-#define UI_ANIM_ENTER   220     // 换页：滑入 + 淡入
-#define UI_ANIM_TOAST   320     // 提示条上浮（带回弹）
-#define UI_ANIM_FADE    180     // 淡出
-#define UI_ANIM_VALUE   300     // 进度、数值过渡
+#define UI_ANIM_ENTER (ui_theme()->anim_enter)   // 换页：滑入 + 淡入
+#define UI_ANIM_TOAST (ui_theme()->anim_toast)   // 提示条上浮（带回弹）
+#define UI_ANIM_FADE  (ui_theme()->anim_fade)    // 淡出
+#define UI_ANIM_VALUE (ui_theme()->anim_value)   // 进度、数值过渡
 
 // ---------- 颜色小工具 ----------
 lv_color_t ui_mix(lv_color_t a, lv_color_t b, uint8_t t);   // a → b 按 t/255 混合（t=0 得 a）

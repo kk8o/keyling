@@ -46,42 +46,45 @@ int32_t ui_crystal_inset(int32_t h) { return xtl_inset(h); }
 
 static void xtl_layout(lv_obj_t *o, int32_t h)
 {
+    const ui_theme_t *t = ui_theme();
     const uint32_t fl = xtl_flags(o);
     const int32_t gi = xtl_inset(h);
     const int32_t r = lv_obj_get_style_radius(o, 0);
     lv_obj_set_style_pad_all(o, gi - 1, 0);
     lv_obj_t *gloss = lv_obj_get_child(o, 0);
-    lv_obj_set_size(gloss, lv_pct(100), h * 48 / 100);
+    lv_obj_set_size(gloss, lv_pct(100), h * t->xtl_hi_h / 100);
     lv_obj_set_style_radius(gloss, r > gi ? r - gi : 0, 0);
     if (fl & UI_XTL_REFRACT) {
         lv_obj_t *rf = lv_obj_get_child(o, 1);
-        lv_obj_set_pos(rf, lv_pct(15), h * 60 / 100 - gi);
-        lv_obj_set_size(rf, lv_pct(70), h * 34 / 100);
-        lv_obj_set_style_radius(rf, LV_MIN(r, h * 17 / 100), 0);
+        lv_obj_set_pos(rf, lv_pct(t->xtl_rf_x), h * t->xtl_rf_y / 100 - gi);
+        lv_obj_set_size(rf, lv_pct(t->xtl_rf_w), h * t->xtl_rf_h / 100);
+        lv_obj_set_style_radius(rf, LV_MIN(r, h * t->xtl_rf_r / 100), 0);
     }
-    if (lv_obj_get_style_shadow_opa(o, 0)) lv_obj_set_style_shadow_width(o, LV_MAX(6, h * 3 / 10), 0);
+    if (lv_obj_get_style_shadow_opa(o, 0)) lv_obj_set_style_shadow_width(o, LV_MAX(t->xtl_glow_w_min, h * t->xtl_glow_w / 100), 0);
 }
 
 void ui_crystal_set_color(lv_obj_t *o, lv_color_t c)
 {
+    const ui_theme_t *t = ui_theme();
     const uint32_t fl = xtl_flags(o);
-    lv_obj_set_style_bg_color(o, ui_mix(c, WHITE, 41), 0);    // 16%
-    lv_obj_set_style_bg_grad_color(o, ui_mix(c, BLACK, 107), 0);   // 42%
-    if (!(fl & XTL_RIMSET)) lv_obj_set_style_border_color(o, ui_mix(c, WHITE, 140), 0);
+    lv_obj_set_style_bg_color(o, ui_mix(c, WHITE, t->xtl_top_white), 0);
+    lv_obj_set_style_bg_grad_color(o, ui_mix(c, BLACK, t->xtl_bot_black), 0);
+    if (!(fl & XTL_RIMSET)) lv_obj_set_style_border_color(o, ui_mix(c, WHITE, t->xtl_rim_white), 0);
     lv_obj_set_style_shadow_color(o, c, 0);
     if (fl & UI_XTL_REFRACT) {
         lv_obj_t *rf = lv_obj_get_child(o, 1);
-        lv_obj_set_style_bg_color(rf, ui_mix(c, WHITE, 89), 0);
-        lv_obj_set_style_bg_grad_color(rf, ui_mix(c, WHITE, 89), 0);
+        lv_obj_set_style_bg_color(rf, ui_mix(c, WHITE, t->xtl_rf_white), 0);
+        lv_obj_set_style_bg_grad_color(rf, ui_mix(c, WHITE, t->xtl_rf_white), 0);
     }
 }
 
 void ui_crystal_set_glow(lv_obj_t *o, lv_opa_t opa)
 {
+    const ui_theme_t *t = ui_theme();
     lv_obj_set_style_shadow_opa(o, opa, 0);
     if (opa) {
-        lv_obj_set_style_shadow_width(o, LV_MAX(6, lv_obj_get_style_height(o, 0) * 3 / 10), 0);
-        lv_obj_set_style_shadow_offset_y(o, 3, 0);
+        lv_obj_set_style_shadow_width(o, LV_MAX(t->xtl_glow_w_min, lv_obj_get_style_height(o, 0) * t->xtl_glow_w / 100), 0);
+        lv_obj_set_style_shadow_offset_y(o, t->xtl_glow_dy, 0);
     }
 }
 
@@ -101,6 +104,7 @@ void ui_crystal_set_size(lv_obj_t *o, int32_t w, int32_t h)
 lv_obj_t *ui_crystal(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, lv_color_t color,
                      uint32_t flags)
 {
+    const ui_theme_t *t = ui_theme();
     const bool soft = flags & UI_XTL_SOFT;
     lv_obj_t *o = ui_box(parent);
     lv_obj_set_user_data(o, (void *)(uintptr_t)flags);
@@ -111,24 +115,24 @@ lv_obj_t *ui_crystal(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t 
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_border_width(o, 1, 0);
-    lv_obj_set_style_border_opa(o, soft ? 115 : 153, 0);
+    lv_obj_set_style_border_opa(o, soft ? t->xtl_rim_opa_soft : t->xtl_rim_opa, 0);
 
     lv_obj_t *gloss = ui_box(o);
     lv_obj_set_style_bg_color(gloss, WHITE, 0);
     lv_obj_set_style_bg_grad_color(gloss, WHITE, 0);
     lv_obj_set_style_bg_grad_dir(gloss, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(gloss, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_main_opa(gloss, soft ? 50 : 150, 0);
-    lv_obj_set_style_bg_grad_opa(gloss, soft ? 6 : 22, 0);
+    lv_obj_set_style_bg_main_opa(gloss, soft ? t->xtl_hi_top_soft : t->xtl_hi_top, 0);
+    lv_obj_set_style_bg_grad_opa(gloss, soft ? t->xtl_hi_bot_soft : t->xtl_hi_bot, 0);
     if (flags & UI_XTL_REFRACT) {
         lv_obj_t *rf = ui_box(o);
         lv_obj_set_style_bg_grad_dir(rf, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(rf, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_main_opa(rf, 0, 0);
-        lv_obj_set_style_bg_grad_opa(rf, 80, 0);
+        lv_obj_set_style_bg_grad_opa(rf, t->xtl_rf_opa, 0);
     }
     ui_crystal_set_color(o, color);
-    ui_crystal_set_glow(o, (flags & UI_XTL_GLOW) ? 90 : 0);
+    ui_crystal_set_glow(o, (flags & UI_XTL_GLOW) ? t->xtl_glow : 0);
     xtl_layout(o, h);
     return o;
 }
@@ -198,24 +202,25 @@ static void tube_fill_w(void *var, int32_t w)
 
 lv_obj_t *ui_tube(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t color)
 {
+    const ui_theme_t *th = ui_theme();
     lv_obj_t *t = ui_box(parent);
     lv_obj_set_overflow_visible(t, true);
     lv_obj_set_pos(t, x, y);
     lv_obj_set_size(t, w, h);
     lv_obj_set_style_radius(t, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(t, lv_color_hex(0x05070B), 0);
+    lv_obj_set_style_bg_color(t, lv_color_hex(th->groove), 0);
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(t, 1, 0);
     lv_obj_set_style_border_color(t, WHITE, 0);
-    lv_obj_set_style_border_opa(t, 28, 0);
+    lv_obj_set_style_border_opa(t, th->groove_rim, 0);
     lv_obj_t *sh = ui_box(t);   // 上沿内阴影
-    lv_obj_set_size(sh, lv_pct(100), h * 6 / 10);
+    lv_obj_set_size(sh, lv_pct(100), h * th->groove_sh_h / 100);
     lv_obj_set_style_radius(sh, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(sh, BLACK, 0);
     lv_obj_set_style_bg_grad_color(sh, BLACK, 0);
     lv_obj_set_style_bg_grad_dir(sh, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(sh, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_main_opa(sh, 160, 0);
+    lv_obj_set_style_bg_main_opa(sh, th->groove_sh, 0);
     lv_obj_set_style_bg_grad_opa(sh, 0, 0);
     lv_obj_t *fill = ui_crystal(t, -1, -1, h, h, LV_RADIUS_CIRCLE, color, UI_XTL_GLOW);
     lv_obj_set_user_data(t, (void *)(intptr_t)-1);   // 当前百分比

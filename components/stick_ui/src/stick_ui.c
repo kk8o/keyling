@@ -1,15 +1,15 @@
-// 系统界面核心：状态模型、状态栏、提示条、安全描边、主页、灯珠视图、背光。
-// 线程模型：状态回调（状态任务）只改内存模型并置脏；LVGL 定时器（LVGL 任务内，已持锁）每 50 ms 把模型画出来。
+// 系统界面核心：状态栏、提示条、安全描边、主页、灯珠视图、背光。
+// 线程模型：状态缓冲与「该显示什么」的裁决在 ui_model.c；LVGL 定时器（LVGL 任务内，已持锁）每 50 ms
+// 先让 ui_model 出一份快照，各视图只读快照把它画出来。
 // 画法照水晶样张（tools/ui_mockup.py --crystal：status_bar、toast、hid_glow、home）。
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
-#include "freertos/FreeRTOS.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "stick_display.h"
 #include "stick_led.h"
+#include "ui_model.h"
 #include "ui_priv.h"
 
 static const char *TAG = "ui";
@@ -20,25 +20,22 @@ LV_FONT_DECLARE(ui_font_32);
 LV_FONT_DECLARE(ui_font_48);
 
 #define TICK_MS          50
-#define TOAST_MS         2500
-#define TOAST_QUEUE      6
+#define TOAST_MS         UI_MODEL_TOAST_MS
 #define TOAST_H          42
 #define TOAST_TEXT_W     (UI_W - 16 - 64)  // 提示条文字最宽：屏宽减两侧 8 px、球与左右留白 64
-#define BAR_SLOTS        4
+#define BAR_SLOTS        UI_MODEL_BAR_SLOTS
 #define BL_ON            80
 #define BL_DIM           20
 #define BL_FADE_MS       400
-#define IDLE_DIM_MS      (60 * 1000)
-#define IDLE_OFF_MS      (300 * 1000)
 
-// ---------- 静态表 ----------
-static const uint8_t s_led[STATUS__COUNT] = {
-#define STATUS(id, kind, view, prio, led, icon, text, text_en) [STATUS_##id] = UI_LED_##led,
-#include "status_map.def"
-#undef STATUS
-};
+// 灯珠信号：ui_model 的枚举与 ui_priv.h 的 ui_led_sig_t 必须同序同值
+_Static_assert((int)UI_MODEL_LED_NONE == (int)UI_LED_NONE && (int)UI_MODEL_LED_RESCUE == (int)UI_LED_RESCUE &&
+                   (int)UI_MODEL_LED_PROVISION == (int)UI_LED_PROVISION && (int)UI_MODEL_LED_BUSY == (int)UI_LED_BUSY &&
+                   (int)UI_MODEL_LED_FAULT == (int)UI_LED_FAULT && (int)UI_MODEL_LED_IDENTIFY == (int)UI_LED_IDENTIFY &&
+                   (int)UI_MODEL_LED_HID == (int)UI_LED_HID,
+               "ui_model_led_t 与 ui_led_sig_t 不一致");
 
-ui_led_sig_t ui_led_of(status_id_t id) { return id < STATUS__COUNT ? (ui_led_sig_t)s_led[id] : UI_LED_NONE; }
+ui_led_sig_t ui_led_of(status_id_t id) { return (ui_led_sig_t)ui_model_led_of(id); }
 
 // 事件细节：组件上报的是机器代码（接口与日志照旧用它），界面上按界面语言换成文字；不认识的原样显示
 static const struct {
@@ -107,51 +104,6 @@ lv_color_t ui_color_of(status_id_t id)
     return UI_C_T1;
 }
 
-// 事件在页面 / 灯珠上停留多久
-static uint32_t event_page_ms(status_id_t id)
-{
-    switch (id) {
-    case STATUS_IDENTIFY: return 5000;
-    case STATUS_REBOOTING: return 15000;
-    default: return 3000;
-    }
-}
-static uint32_t event_led_ms(status_id_t id)
-{
-    return id == STATUS_IDENTIFY ? 5000 : 3000;
-}
-
-// ---------- 模型 ----------
-typedef struct {
-    bool     on;
-    int32_t  value;
-    char     detail[STATUS_DETAIL_MAX];
-    uint32_t seq;
-} st_t;
-typedef struct {
-    uint32_t page_until, led_until;
-    int32_t  value;
-    char     detail[STATUS_DETAIL_MAX];
-    uint32_t seq;
-} ev_t;
-typedef struct {
-    status_id_t id;
-    char        detail[STATUS_DETAIL_MAX];
-} toast_t;
-
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static st_t s_st[STATUS__COUNT];
-static ev_t s_ev[STATUS__COUNT];
-static toast_t s_tq[TOAST_QUEUE];
-static int s_tq_head, s_tq_count;
-static uint32_t s_seq;
-static volatile bool s_home_want = true;
-static volatile uint32_t s_last_activity;
-
-// 只在 LVGL 任务里用的快照
-static st_t s_st_snap[STATUS__COUNT];
-static ev_t s_ev_snap[STATUS__COUNT];
-
 static ui_mode_t s_mode;
 static char s_name[32];
 const ui_mon_hooks_t *g_ui_mon;   // 监视页登记数据源后才有
@@ -162,47 +114,7 @@ const char *ui_name(void) { return s_name; }
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-static void on_status(const status_msg_t *m, void *ctx)
-{
-    (void)ctx;
-    const status_info_t *in = status_info(m->id);
-    if (!in) return;
-    uint32_t now = now_ms();
-    taskENTER_CRITICAL(&s_mux);
-    uint32_t seq = ++s_seq;
-    if (m->op == STATUS_OP_SET) {
-        st_t *s = &s_st[m->id];
-        s->on = true;
-        s->value = m->value;
-        memcpy(s->detail, m->detail, sizeof(s->detail));
-        s->seq = seq;
-    } else if (m->op == STATUS_OP_CLEAR) {
-        s_st[m->id].on = false;
-    } else {
-        ev_t *e = &s_ev[m->id];
-        e->page_until = in->view == STATUS_VIEW_PAGE ? now + event_page_ms(m->id) : 0;
-        e->led_until = ui_led_of(m->id) != UI_LED_NONE ? now + event_led_ms(m->id) : 0;
-        e->value = m->value;
-        memcpy(e->detail, m->detail, sizeof(e->detail));
-        e->seq = seq;
-        if (in->view == STATUS_VIEW_TOAST) {
-            if (s_tq_count == TOAST_QUEUE) {  // 满了丢最旧的
-                s_tq_head = (s_tq_head + 1) % TOAST_QUEUE;
-                s_tq_count--;
-            }
-            toast_t *t = &s_tq[(s_tq_head + s_tq_count) % TOAST_QUEUE];
-            t->id = m->id;
-            memcpy(t->detail, m->detail, sizeof(t->detail));
-            s_tq_count++;
-        }
-    }
-    taskEXIT_CRITICAL(&s_mux);
-}
-
-void ui_activity(void)
-{
-    s_last_activity = now_ms();
-}
+void ui_activity(void) { ui_model_activity(); }
 
 // ---------- 小工具 ----------
 lv_obj_t *ui_box(lv_obj_t *parent)
@@ -439,11 +351,11 @@ static ui_icon_t bar_icon(int id, uint32_t now, lv_color_t *c)
     }
 }
 
-static void bar_update(uint32_t now)
+static void bar_update(const ui_model_t *m, uint32_t now)
 {
-    lv_obj_set_hidden(s_bar, ui_pages_fullscreen());   // 开机页整屏时不显示
+    lv_obj_set_hidden(s_bar, m->page.fullscreen);   // 开机页整屏时不显示
 
-    const bool mon = g_ui_mon && g_ui_mon->visible();
+    const bool mon = m->mon.visible && g_ui_mon;
     const char *name = s_name;
     if (mon) {
         const char *n = g_ui_mon->bar_name();
@@ -455,26 +367,11 @@ static void bar_update(uint32_t now)
     }
     color_if(s_name_lbl, mon ? UI_C_T1 : UI_C_T2);
 
-    const bool badge = s_mode == UI_MODE_RESCUE || s_st_snap[STATUS_RESCUE_MODE].on;
+    const bool badge = s_mode == UI_MODE_RESCUE || m->bar.rescue;
     lv_obj_set_hidden(s_badge, !badge);
 
-    // 选出 BAR 类的置位状态，按 prio 高到低（同级新的在前），最多 BAR_SLOTS 个
-    int pick[BAR_SLOTS], n = 0;
-    bool used[STATUS__COUNT] = {0};
-    for (int k = 0; k < BAR_SLOTS; k++) {
-        int best = -1;
-        for (int i = 0; i < STATUS__COUNT; i++) {
-            const status_info_t *in = status_info(i);
-            if (used[i] || !s_st_snap[i].on || in->view != STATUS_VIEW_BAR || i == STATUS_RESCUE_MODE) continue;
-            if (best < 0 || in->prio > status_info(best)->prio ||
-                (in->prio == status_info(best)->prio && s_st_snap[i].seq > s_st_snap[best].seq)) best = i;
-        }
-        if (best < 0) break;
-        used[best] = true;
-        pick[n++] = best;
-    }
-
-    // 从右往左摆：pick[0] 优先级最高，贴右边
+    // 从右往左摆：图标由 ui_model 选好（BAR 类置位状态，prio 高到低），[0] 优先级最高，贴右边
+    const int n = m->bar.n;
     int32_t right = UI_W - UI_M;
     bool pill = false;
     for (int k = 0; k < BAR_SLOTS; k++) {
@@ -483,10 +380,10 @@ static void bar_update(uint32_t now)
             ui_icon_set(ic, UI_IC_NONE, UI_C_T2);
             continue;
         }
-        const int id = pick[k];
-        if (id == STATUS_OTA_PENDING && s_st_snap[id].value >= 0) {
+        const int id = m->bar.id[k];
+        if (id == STATUS_OTA_PENDING && m->bar.value[k] >= 0) {
             char txt[16];
-            snprintf(txt, sizeof(txt), "%lds", (long)s_st_snap[id].value);
+            snprintf(txt, sizeof(txt), "%lds", (long)m->bar.value[k]);
             text_if(s_pill_lbl, txt);
             const int32_t w = text_w(txt, UI_FONT_SMALL) + 30;
             lv_obj_set_width(s_pill, w);
@@ -511,11 +408,12 @@ static void bar_update(uint32_t now)
 }
 
 // ---------- 提示条（layer_top）：底部浮起的水晶胶囊，左球 + 文字 + 底边倒计时细线 ----------
+// 显示哪一条、显示多久、何时淡出由 ui_model 定（toast 段），这里只跟着它的阶段放动画
 static lv_obj_t *s_toast, *s_toast_ball, *s_toast_icon, *s_toast_lbl, *s_toast_line;
-static uint32_t s_toast_until;
-static bool s_toast_on, s_toast_fading;
-static toast_t s_toast_cur;   // 正在显示的那条（换语言时重排）
-static int32_t toast_layout(const toast_t *t);
+static uint32_t s_toast_seq;                     // 画过的 toast 段序号
+static ui_toast_phase_t s_toast_ph;              // 画过的阶段
+static uint32_t s_toast_n;                       // 画过的是第几条
+static int32_t toast_layout(status_id_t id, const char *detail);
 
 static void anim_y(void *o, int32_t v) { lv_obj_set_style_translate_y(o, v, 0); }
 static void anim_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)LV_CLAMP(0, v, 255), 0); }
@@ -538,7 +436,7 @@ static void anim_go(void *var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, 
 
 static void toast_create(void)
 {
-    s_toast = ui_crystal(lv_layer_top(), 0, 0, 100, TOAST_H, TOAST_H / 2, lv_color_hex(UI_HEX_TOAST), UI_XTL_SOFT);
+    s_toast = ui_crystal(lv_layer_top(), 0, 0, 100, TOAST_H, TOAST_H / 2, UI_C_TOAST, UI_XTL_SOFT);
     // 黑色投影：set_glow 把阴影色设成本色，之后改回黑
     ui_crystal_set_glow(s_toast, 200);
     lv_obj_set_style_shadow_color(s_toast, lv_color_black(), 0);
@@ -559,39 +457,27 @@ static void toast_create(void)
     lv_obj_set_hidden(s_toast, true);
 }
 
-static void toast_update(uint32_t now)
+static void toast_update(const ui_model_t *m)
 {
-    if (s_toast_on && (int32_t)(now - s_toast_until) >= 0) {
-        if (!s_toast_fading) {   // 到时：淡出，淡完再取下一条
-            s_toast_fading = true;
-            s_toast_until = now + UI_ANIM_FADE;
-            ui_anim_fade_out(s_toast, true);
-            return;
-        }
-        s_toast_on = s_toast_fading = false;
+    const struct ui_model_toast *t = &m->toast;
+    if (t->seq == s_toast_seq) return;
+    s_toast_seq = t->seq;
+    const ui_toast_phase_t ph = s_toast_ph;
+    const uint32_t n = s_toast_n;
+    s_toast_ph = t->phase;
+    s_toast_n = t->n;
+    if (ph == UI_TOAST_SHOW && t->phase == UI_TOAST_FADE && t->n == n) {   // 到时：淡出，淡完再取下一条
+        ui_anim_fade_out(s_toast, true);
+        return;
+    }
+    if (ph == UI_TOAST_FADE && (t->phase != UI_TOAST_FADE || t->n != n)) {   // 淡完：收起（下一条可能紧接着出来）
         lv_anim_delete(s_toast, NULL);
         lv_anim_delete(s_toast_line, NULL);
         lv_obj_set_hidden(s_toast, true);
         lv_obj_remove_local_style_prop(s_toast, LV_STYLE_OPA, 0);
     }
-    if (s_toast_on) return;
-    toast_t t;
-    bool have = false;
-    // 监视页开着时「HID 已急停」由监视页的停止面板显示，不再弹提示条
-    const bool mon = g_ui_mon && g_ui_mon->visible();
-    taskENTER_CRITICAL(&s_mux);
-    while (s_tq_count) {
-        t = s_tq[s_tq_head];
-        s_tq_head = (s_tq_head + 1) % TOAST_QUEUE;
-        s_tq_count--;
-        if (mon && t.id == STATUS_HID_STOPPED) continue;
-        have = true;
-        break;
-    }
-    taskEXIT_CRITICAL(&s_mux);
-    if (!have) return;
-    s_toast_cur = t;
-    const int32_t w = toast_layout(&t);
+    if (t->phase != UI_TOAST_SHOW || t->n == n) return;
+    const int32_t w = toast_layout(t->id, t->detail);
 
     // 倒计时细线：与球同色，TOAST_MS 里从全宽线性缩到 0
     lv_anim_delete(s_toast_line, NULL);
@@ -604,28 +490,25 @@ static void toast_update(uint32_t now)
     anim_go(s_toast, anim_y, 22, 0, UI_ANIM_TOAST, lv_anim_path_overshoot, NULL);
     anim_go(s_toast, anim_opa, 0, 255, UI_ANIM_TOAST * 5 / 8, lv_anim_path_ease_out, anim_opa_done);
     lv_obj_set_hidden(s_toast, false);
-    s_toast_on = true;
-    s_toast_fading = false;
-    s_toast_until = now + TOAST_MS;
 }
 
 // 换语言：正在显示的提示条按新语言重排（不重放入场，倒计时照旧）
 static void toast_relang(void)
 {
-    if (s_toast_on && !s_toast_fading) toast_layout(&s_toast_cur);
+    const ui_model_t *m = ui_model_get();
+    if (s_toast_ph == UI_TOAST_SHOW) toast_layout(m->toast.id, m->toast.detail);
 }
 
 // 提示条的文字、尺寸、颜色（不含动画）；返回宽度
-static int32_t toast_layout(const toast_t *tp)
+static int32_t toast_layout(status_id_t id, const char *detail)
 {
-    const toast_t t = *tp;
     char txt[STATUS_DETAIL_MAX + 48];
-    const char *title = ui_status_text(t.id);
-    if (t.detail[0]) snprintf(txt, sizeof(txt), "%s · %s", title, ui_detail_text(t.id, t.detail));
+    const char *title = ui_status_text(id);
+    if (detail[0]) snprintf(txt, sizeof(txt), "%s · %s", title, ui_detail_text(id, detail));
     else snprintf(txt, sizeof(txt), "%s", title);
-    const lv_color_t c = ui_color_of(t.id);
+    const lv_color_t c = ui_color_of(id);
     ui_crystal_set_color(s_toast_ball, c);
-    ui_icon_set(s_toast_icon, ui_icon_of(t.id), ui_on_color(c));
+    ui_icon_set(s_toast_icon, ui_icon_of(id), ui_on_color(c));
     lv_label_set_text(s_toast_lbl, txt);
 
     // 按文字定尺寸：一行放得下就一行；放不下折两行，再长的在第二行末尾加省略号
@@ -643,8 +526,9 @@ static int32_t toast_layout(const toast_t *tp)
     const int32_t o = lv_obj_get_style_space_left(s_toast, 0);
     lv_obj_set_y(s_toast_ball, h / 2 - 14 - o);
     // 故障类亮边改红
-    if (ui_led_of(t.id) == UI_LED_FAULT) ui_crystal_set_rim(s_toast, UI_C_RED, 200);
-    else ui_crystal_set_rim(s_toast, ui_mix(lv_color_hex(UI_HEX_TOAST), lv_color_white(), 140), 115);
+    if (ui_led_of(id) == UI_LED_FAULT) ui_crystal_set_rim(s_toast, UI_C_RED, 200);
+    else ui_crystal_set_rim(s_toast, ui_mix(UI_C_TOAST, lv_color_white(), ui_theme()->xtl_rim_white),
+                            ui_theme()->xtl_rim_opa_soft);
 
     lv_obj_set_style_bg_color(s_toast_line, c, 0);
     lv_obj_set_pos(s_toast_line, 21 - o, h - 3 - o);
@@ -694,9 +578,9 @@ static void border_create(void)
     lv_obj_set_hidden(s_border, true);
 }
 
-static void border_update(void)
+static void border_update(const ui_model_t *m)
 {
-    bool on = s_st_snap[STATUS_HID_ACTIVE].on;
+    const bool on = m->hid.border;
     if (on == s_border_on) return;
     s_border_on = on;
     lv_anim_delete(s_border, glow_exec);
@@ -801,28 +685,25 @@ static void home_build(void)
     }
 }
 
-static void clock_update(void)
+static void clock_update(const ui_model_t *m)
 {
     static const char *const wd[7] = {UI_T20("日"), UI_T20("一"), UI_T20("二"), UI_T20("三"), UI_T20("四"), UI_T20("五"), UI_T20("六")};
     static const char *const wd_en[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     static const char *const mon_en[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     const bool en = ui_lang() == UI_LANG_EN;
-    time_t t = time(NULL);
-    struct tm tm;
-    localtime_r(&t, &tm);
-    const int synced = tm.tm_year + 1900 >= 2024;   // 还没对时：时钟停在 1970 年
+    const int synced = m->clock.synced;   // 还没对时：时钟停在 1970 年（ui_model 判断）
     char hh[12] = "--", mm[12] = "--", date[32], wday[16] = "";
     snprintf(date, sizeof(date), "%s", L(UI_T20("未对时"), "Time not set"));
     if (synced) {
-        snprintf(hh, sizeof(hh), "%d", tm.tm_hour);
-        snprintf(mm, sizeof(mm), "%02d", tm.tm_min);
+        snprintf(hh, sizeof(hh), "%d", m->clock.hour);
+        snprintf(mm, sizeof(mm), "%02d", m->clock.min);
         if (en) {   // 「Dec 1」「Monday」
-            snprintf(date, sizeof(date), "%s %d", mon_en[tm.tm_mon % 12], tm.tm_mday);
-            snprintf(wday, sizeof(wday), "%s", wd_en[tm.tm_wday % 7]);
+            snprintf(date, sizeof(date), "%s %d", mon_en[m->clock.mon % 12], m->clock.mday);
+            snprintf(wday, sizeof(wday), "%s", wd_en[m->clock.wday % 7]);
         } else {
-            snprintf(date, sizeof(date), UI_T20("%d月%d日"), tm.tm_mon + 1, tm.tm_mday);
-            snprintf(wday, sizeof(wday), UI_T20("星期%s"), wd[tm.tm_wday % 7]);
+            snprintf(date, sizeof(date), UI_T20("%d月%d日"), m->clock.mon + 1, m->clock.mday);
+            snprintf(wday, sizeof(wday), UI_T20("星期%s"), wd[m->clock.wday % 7]);
         }
     }
     if (synced != s_synced) {
@@ -840,18 +721,17 @@ static void clock_update(void)
     text_if(s_wday, wday);
 }
 
-static void net_update(void)
+static void net_update(const ui_model_t *m)
 {
+    // 下标即 ui_net_state_t：0 在线、1 连接中、2 配网中、3 未联网（ui_model 判断）
     static const char *const st_zh[4] = {UI_T20("在线"), UI_T20("连接中"), UI_T20("配网中"), UI_T20("未联网")};
     static const char *const st_en[4] = {"Online", "Connecting", "Setup", "Offline"};
-    const st_t *up = &s_st_snap[STATUS_WIFI_UP];
-    const int st = up->on ? 0 : s_st_snap[STATUS_PROVISIONING].on ? 2 : s_st_snap[STATUS_WIFI_CONNECTING].on ? 1 : 3;
+    const int st = m->net.state;
     const char *st_txt = L(st_zh[st], st_en[st]);
-    char ip[40];
-    if (up->on && up->detail[0]) snprintf(ip, sizeof(ip), "%.39s", up->detail);
-    else snprintf(ip, sizeof(ip), "%s", st == 2   ? L(UI_T24("配网中"), "Wi-Fi setup")
-                                        : st == 1 ? L(UI_T24("正在连接"), "Connecting")
-                                                  : L(UI_T24("未联网"), "Not connected"));
+    const char *ip = m->net.ip[0]                ? m->net.ip
+                     : st == UI_NET_SETUP      ? L(UI_T24("配网中"), "Wi-Fi setup")
+                     : st == UI_NET_CONNECTING ? L(UI_T24("正在连接"), "Connecting")
+                                               : L(UI_T24("未联网"), "Not connected");
     set_text_if(s_ip, s_ip_txt, sizeof(s_ip_txt), ip);
     if (st == s_net_st) return;
     s_net_st = st;
@@ -865,13 +745,13 @@ static void net_update(void)
     lv_obj_set_width(s_ip, cx - 5 - 8 - CX(46));
 }
 
-static void home_update(uint32_t now)
+static void home_update(const ui_model_t *m, uint32_t now)
 {
-    const bool want = s_home_want;
+    const bool want = m->home.want;
     lv_obj_set_hidden(s_home, !want);
     if (!want) return;
-    // 冒号每 500 ms 亮暗交替（只重画冒号）；没对时一直暗
-    const int ph = s_synced == 1 ? (int)(now / 500 % 2) : 1;
+    // 冒号每 500 ms 亮暗交替（只重画冒号，相位由 ui_model 算）；没对时一直暗。跟着已显示的数字：还是「--」时不闪
+    const int ph = s_synced == 1 && m->clock.colon_on ? 0 : 1;
     if (ph != s_colon_ph) {
         s_colon_ph = ph;
         lv_obj_set_style_text_color(s_colon, ph ? UI_C_T3 : UI_C_T1, 0);
@@ -879,8 +759,8 @@ static void home_update(uint32_t now)
     if ((int32_t)(now - s_home_next) < 0) return;
     s_home_next = now + 1000;
 
-    clock_update();
-    net_update();
+    clock_update(m);
+    net_update(m);
     if (s_up) {
         const uint32_t s = now / 1000, d = s / 86400, h = s / 3600 % 24, m = s / 60 % 60;
         char up[32];
@@ -892,7 +772,7 @@ static void home_update(uint32_t now)
 
 lv_obj_t *ui_app_root(void) { return s_app; }
 lv_obj_t *ui_screen_area(void) { return lv_screen_active(); }
-void ui_home_show(bool show) { s_home_want = show; }
+void ui_home_show(bool show) { ui_model_home_want(show); }
 
 // 换语言（ui_lang.c 持 display_lock 时调）：主页清掉重建，状态栏徽标换字，正在显示的提示条重排，当前系统页重建。
 // 监视页的文字每个刷新周期按语言重算（只在变了时改），不用管。
@@ -906,72 +786,35 @@ void ui_lang_apply(void)
     ui_pages_relang(now_ms());
 }
 
-// ---------- 系统页选择 ----------
-static void page_update(uint32_t now)
+// ---------- 系统页：选哪一页由 ui_model 定，这里每个周期都调（页内动效要 now） ----------
+static void page_update(const ui_model_t *m, uint32_t now)
 {
-    int best = -1;
-    uint32_t best_seq = 0;
-    int32_t value = -1;
-    const char *detail = "";
-    for (int i = 0; i < STATUS__COUNT; i++) {
-        const status_info_t *in = status_info(i);
-        if (in->view != STATUS_VIEW_PAGE) continue;
-        bool on;
-        uint32_t seq;
-        if (in->kind == STATUS_KIND_STATE) {
-            on = s_st_snap[i].on;
-            seq = s_st_snap[i].seq;
-        } else {
-            on = s_ev_snap[i].page_until && (int32_t)(now - s_ev_snap[i].page_until) < 0;
-            seq = s_ev_snap[i].seq;
-        }
-        if (!on) continue;
-        if (best < 0 || in->prio > status_info(best)->prio || (in->prio == status_info(best)->prio && seq > best_seq)) {
-            best = i;
-            best_seq = seq;
-            value = in->kind == STATUS_KIND_STATE ? s_st_snap[i].value : s_ev_snap[i].value;
-            detail = in->kind == STATUS_KIND_STATE ? s_st_snap[i].detail : s_ev_snap[i].detail;
-        }
-    }
-    if (best < 0) ui_pages_hide();
-    else ui_pages_show(best, value, detail, now);
+    if (m->page.id < 0) ui_pages_hide();
+    else ui_pages_show((status_id_t)m->page.id, m->page.value, m->page.detail, now);
 }
 
 // ---------- 灯珠视图 ----------
 static int s_led_cur = -1;
 
-static void led_update(uint32_t now)
+// 信号由 ui_model 选好（有灯效的状态里按 prio、seq），这里只映射成灯效；颜色是主题令牌 led_*
+static void led_rgb(led_pattern_t pat, uint32_t rgb)
 {
-    int best = -1;
-    uint32_t best_seq = 0;
-    for (int i = 0; i < STATUS__COUNT; i++) {
-        if (ui_led_of(i) == UI_LED_NONE) continue;
-        const status_info_t *in = status_info(i);
-        bool on;
-        uint32_t seq;
-        if (in->kind == STATUS_KIND_STATE) {
-            on = s_st_snap[i].on;
-            seq = s_st_snap[i].seq;
-        } else {
-            on = s_ev_snap[i].led_until && (int32_t)(now - s_ev_snap[i].led_until) < 0;
-            seq = s_ev_snap[i].seq;
-        }
-        if (!on) continue;
-        if (best < 0 || in->prio > status_info(best)->prio || (in->prio == status_info(best)->prio && seq > best_seq)) {
-            best = i;
-            best_seq = seq;
-        }
-    }
-    int sig = best < 0 ? UI_LED_NONE : ui_led_of(best);
+    led_show(pat, rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF);
+}
+
+static void led_update(const ui_model_t *m)
+{
+    const int sig = m->led.sig;
     if (sig == s_led_cur) return;
     s_led_cur = sig;
+    const ui_theme_t *t = ui_theme();
     switch (sig) {
-    case UI_LED_RESCUE:    led_show(LED_PAT_SLOW, 255, 140, 0); break;
-    case UI_LED_PROVISION: led_show(LED_PAT_BREATHE, 0, 90, 255); break;
-    case UI_LED_BUSY:      led_show(LED_PAT_FLASH, 0, 200, 200); break;
-    case UI_LED_FAULT:     led_show(LED_PAT_BLINK, 255, 0, 0); break;
-    case UI_LED_IDENTIFY:  led_show(LED_PAT_FLASH, 255, 255, 255); break;
-    case UI_LED_HID:       led_show(LED_PAT_SOLID, 255, 140, 0); break;
+    case UI_LED_RESCUE:    led_rgb(LED_PAT_SLOW, t->led_rescue); break;
+    case UI_LED_PROVISION: led_rgb(LED_PAT_BREATHE, t->led_provision); break;
+    case UI_LED_BUSY:      led_rgb(LED_PAT_FLASH, t->led_busy); break;
+    case UI_LED_FAULT:     led_rgb(LED_PAT_BLINK, t->led_fault); break;
+    case UI_LED_IDENTIFY:  led_rgb(LED_PAT_FLASH, t->led_identify); break;
+    case UI_LED_HID:       led_rgb(LED_PAT_SOLID, t->led_hid); break;
     default:               led_show(LED_PAT_OFF, 0, 0, 0); break;
     }
 }
@@ -985,11 +828,10 @@ static void bl_exec(void *var, int32_t v)
     display_backlight((uint8_t)v);
 }
 
-static void backlight_update(uint32_t now)
+// 目标档（亮 / 暗 / 关）由 ui_model 按闲暇算（light 段），这里只换成亮度
+static void backlight_update(const ui_model_t *m)
 {
-    if (ui_pages_visible() || s_toast_on || s_border_on) s_last_activity = now;
-    uint32_t idle = now - s_last_activity;
-    int target = idle < IDLE_DIM_MS ? BL_ON : idle < IDLE_OFF_MS ? BL_DIM : 0;
+    const int target = m->light.level == UI_LIGHT_ON ? BL_ON : m->light.level == UI_LIGHT_DIM ? BL_DIM : 0;
     if (target == s_bl_cur) return;
     s_bl_cur = target;
     lv_anim_delete(&s_bl_cur, bl_exec);
@@ -1000,24 +842,19 @@ static void backlight_update(uint32_t now)
 static void ui_tick(lv_timer_t *t)
 {
     (void)t;
-    uint32_t now = now_ms();
-    taskENTER_CRITICAL(&s_mux);
-    memcpy(s_st_snap, s_st, sizeof(s_st));
-    memcpy(s_ev_snap, s_ev, sizeof(s_ev));
-    taskEXIT_CRITICAL(&s_mux);
+    const uint32_t now = now_ms();
+    const ui_model_t *m = ui_model_update(now);   // 快照与不依赖监视页的结论
+    if (g_ui_mon) g_ui_mon->tick(now, m->hid.stop_new, m->hid.stop_why);
+    // 监视页 tick 之后才知道它在不在显示：据此选提示条，再算闲暇、背光档、特效档
+    m = ui_model_finish(now, g_ui_mon && g_ui_mon->visible(), UI_ANIM_FADE);
 
-    static uint32_t stop_seq;
-    const bool stopped_new = s_ev_snap[STATUS_HID_STOPPED].seq != stop_seq;
-    stop_seq = s_ev_snap[STATUS_HID_STOPPED].seq;
-    if (g_ui_mon) g_ui_mon->tick(now, stopped_new, s_ev_snap[STATUS_HID_STOPPED].detail);
-
-    page_update(now);   // 先定系统页，状态栏才知道要不要让位给整屏开机页
-    bar_update(now);
-    toast_update(now);
-    border_update();
-    home_update(now);
-    led_update(now);
-    backlight_update(now);
+    page_update(m, now);
+    bar_update(m, now);
+    toast_update(m);
+    border_update(m);
+    home_update(m, now);
+    led_update(m);
+    backlight_update(m);
 }
 
 esp_err_t ui_init(ui_mode_t mode, const char *name)
@@ -1025,7 +862,7 @@ esp_err_t ui_init(ui_mode_t mode, const char *name)
     if (s_inited) return ESP_OK;
     s_mode = mode;
     snprintf(s_name, sizeof(s_name), "%s", name ? name : "stick");
-    s_last_activity = now_ms();
+    ui_model_init();
 
     if (!display_lock(0)) return ESP_ERR_TIMEOUT;
     home_create();
@@ -1037,7 +874,7 @@ esp_err_t ui_init(ui_mode_t mode, const char *name)
     display_unlock();
 
     s_inited = true;
-    esp_err_t err = status_subscribe(on_status, NULL);
+    esp_err_t err = ui_model_subscribe();
     if (err != ESP_OK) ESP_LOGE(TAG, "status_subscribe: %s", esp_err_to_name(err));
     ESP_LOGI(TAG, "ui ready (%s, %s)", mode == UI_MODE_RESCUE ? "rescue" : "kernel", s_name);
     return err;

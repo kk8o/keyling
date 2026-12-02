@@ -1,0 +1,73 @@
+// 系统界面的设计令牌（docs/ui-arch.md 第 2.2 节）：唯一来源。ui_theme.h 展开成 ui_theme_t，ui_theme.c 展开成默认主题；
+// web/tools/gen_tokens.mjs 与 tools/ui_mockup.py 也解析这一份，所以每个令牌占一行、写法固定：
+//   UI_TOKEN(名字, 类型, 默认值, "说明")   // css[: 注释]
+// 名字按语义起（不按元素），以后主题文件的键名就是它。类型：
+//   COLOR 0xRRGGBB 界面颜色   RGB 0xRRGGBB 灯珠颜色   PX 像素   OPA 透明度 0–255
+//   MIX   混色比例 0–255（ui_mix 的 t，t/255）       PCT 百分比（按整数 × 值 / 100 算）   MS 毫秒
+// 行尾 `// css` 表示导出到 web/src/core/tokens.css（--名字，下划线换成连字符），CSS 注释取说明；
+// `// css: 文字` 用冒号后的文字作 CSS 注释，`// css:` 不带注释（这两种只为让 tokens.css 与原来一字不差）。
+// 几何骨架（UI_W、UI_H、UI_BAR_H、UI_M、字号阶梯）不是令牌，仍在 ui_priv.h 里 #define。
+// 本文件不加 include 保护：用的地方先定义 UI_TOKEN 再 #include，用完 #undef。
+
+// ---------- 颜色 ----------
+UI_TOKEN(bg_top,   COLOR, 0x0D1119, "底：竖向渐变，上")                 // css
+UI_TOKEN(bg_bot,   COLOR, 0x06080C, "底：竖向渐变，下")                 // css: 下
+UI_TOKEN(surf,     COLOR, 0x141A25, "面板底")                           // css:
+UI_TOKEN(surf2,    COLOR, 0x1C2433, "面板底，亮一档")                   // css:
+UI_TOKEN(line,     COLOR, 0x283245, "分隔线、淡边")                     // css:
+UI_TOKEN(card,     COLOR, 0x1D2636, "水晶卡片本色")                     // css
+UI_TOKEN(toast,    COLOR, 0x263247, "提示条本色")                       // css
+UI_TOKEN(t1,       COLOR, 0xF2F5F9, "主文字")                           // css
+UI_TOKEN(t2,       COLOR, 0x9AA5B8, "次要")                             // css
+UI_TOKEN(t3,       COLOR, 0x5A6478, "最弱")                             // css
+UI_TOKEN(ink,      COLOR, 0x0A0F18, "亮色水晶上的深字")                 // css
+UI_TOKEN(accent,   COLOR, 0x4CC9FF, "冰蓝")                             // css
+UI_TOKEN(accent2,  COLOR, 0x8B7CFF, "靛紫")                             // css
+UI_TOKEN(ok,       COLOR, 0x3EE08F, "成功、正常")                       // css:
+UI_TOKEN(amber,    COLOR, 0xFFB020, "只给 HID 安全与恢复模式")          // css
+UI_TOKEN(red,      COLOR, 0xFF5A5F, "错误、急停")                       // css:
+UI_TOKEN(groove,   COLOR, 0x05070B, "凹槽底（进度管）")
+
+// ---------- 圆角 ----------
+UI_TOKEN(r_card,   PX,    14,       "卡片圆角")                         // css:
+UI_TOKEN(r_small,  PX,    8,        "小圆角")                           // css:
+
+// ---------- 水晶质感（ui_kit.c） ----------
+UI_TOKEN(xtl_top_white,   MIX, 41,  "本体上端：本色混白（≈16%）")
+UI_TOKEN(xtl_bot_black,   MIX, 107, "本体下端：本色混黑（≈42%）")
+UI_TOKEN(xtl_rim_white,   MIX, 140, "亮边：本色混白（≈55%）")
+UI_TOKEN(xtl_rim_opa,     OPA, 153, "亮边透明度")
+UI_TOKEN(xtl_rim_opa_soft, OPA, 115, "亮边透明度：面板（SOFT）")
+UI_TOKEN(xtl_hi_h,        PCT, 48,  "镜面高光高度，占本体高")
+UI_TOKEN(xtl_hi_top,      OPA, 150, "镜面高光（白）透明度：上")
+UI_TOKEN(xtl_hi_bot,      OPA, 22,  "镜面高光透明度：下")
+UI_TOKEN(xtl_hi_top_soft, OPA, 50,  "镜面高光透明度：上，面板（SOFT）")
+UI_TOKEN(xtl_hi_bot_soft, OPA, 6,   "镜面高光透明度：下，面板（SOFT）")
+UI_TOKEN(xtl_glow,        OPA, 90,  "同色投光透明度（GLOW 旗标）")
+UI_TOKEN(xtl_glow_w,      PCT, 30,  "投光模糊宽度，占本体高")
+UI_TOKEN(xtl_glow_w_min,  PX,  6,   "投光模糊宽度下限")
+UI_TOKEN(xtl_glow_dy,     PX,  3,   "投光下移")
+UI_TOKEN(xtl_rf_white,    MIX, 89,  "底部回光：本色混白（≈35%）")
+UI_TOKEN(xtl_rf_opa,      OPA, 80,  "底部回光透明度：下（上端全透明）")
+UI_TOKEN(xtl_rf_x,        PCT, 15,  "底部回光左边，占本体宽")
+UI_TOKEN(xtl_rf_w,        PCT, 70,  "底部回光宽，占本体宽")
+UI_TOKEN(xtl_rf_y,        PCT, 60,  "底部回光顶边，占本体高")
+UI_TOKEN(xtl_rf_h,        PCT, 34,  "底部回光高，占本体高")
+UI_TOKEN(xtl_rf_r,        PCT, 17,  "底部回光圆角上限，占本体高")
+UI_TOKEN(groove_rim,      OPA, 28,  "凹槽淡边（白）透明度")
+UI_TOKEN(groove_sh_h,     PCT, 60,  "凹槽上沿内阴影高，占凹槽高")
+UI_TOKEN(groove_sh,       OPA, 160, "凹槽上沿内阴影（黑）透明度：上（下端全透明）")
+
+// ---------- 动效时长 ----------
+UI_TOKEN(anim_enter, MS, 220, "换页：滑入 + 淡入")
+UI_TOKEN(anim_toast, MS, 320, "提示条上浮（带回弹）")
+UI_TOKEN(anim_fade,  MS, 180, "淡出")
+UI_TOKEN(anim_value, MS, 300, "进度、数值过渡")
+
+// ---------- 灯珠（stick_ui.c 的 led_update） ----------
+UI_TOKEN(led_rescue,    RGB, 0xFF8C00, "灯珠：恢复模式（慢闪）")
+UI_TOKEN(led_provision, RGB, 0x005AFF, "灯珠：配网（呼吸）")
+UI_TOKEN(led_busy,      RGB, 0x00C8C8, "灯珠：忙，如接收更新（快闪）")
+UI_TOKEN(led_fault,     RGB, 0xFF0000, "灯珠：故障（闪）")
+UI_TOKEN(led_identify,  RGB, 0xFFFFFF, "灯珠：找设备、配对请求（快闪）")
+UI_TOKEN(led_hid,       RGB, 0xFF8C00, "灯珠：HID 输出中（常亮）")
