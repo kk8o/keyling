@@ -17,20 +17,26 @@
 #define TOAST_PAD     56    // 宽 = 文字宽 + 56（左边色圆与留白 40，右边 16）
 #define TOAST_TEXT_W  (UI_W - 16 - TOAST_PAD)   // 文字最宽：屏宽减两侧 8 px
 #define TOAST_RIM_OPA 120   // 亮边 = 状态色
-#define TOAST_FILL    36    // 玻璃面：白色叠加（比卡片厚一点，盖在应用上也看得清字）
+#define TOAST_TINT    41    // B 胶囊：不透明实底，提示条本色里掺 16% 状态色（站长 12-02 定的方案 D：玻璃半透明会透出重影）
 #define BAND_A        8     // 底色带顶边在胶囊顶上多少：A
 #define BAND_C        20    // C（C1 的日期顶在 y≈114）
+#define BAND_B        42    // B 渐隐底幕：顶边在胶囊顶上 42 px，往下渐到实色
+#define BAND_B_SOLID  14    //   胶囊顶上 14 px 起是实色（被挡的那行字整行淡掉，不露半截）
+#define BAND_B_OPA    245   //   实色段的不透明度
 
 static lv_obj_t *s_toast, *s_toast_ball, *s_toast_icon, *s_toast_lbl;
 static lv_obj_t *s_toast_lbl2;                   // 两行还放不下时的第二行：循环滚动（站长 12-02：不截断）
-static lv_obj_t *s_band, *s_band_line;           // A、C 的底色带与（C）带顶细线；B 没有
+static lv_obj_t *s_band, *s_band_line;           // 底色带：A、C 实色（C 带顶细线），B 渐隐底幕
 static uint32_t s_toast_seq;                     // 画过的 toast 段序号
 static ui_toast_phase_t s_toast_ph;              // 画过的阶段
 static uint32_t s_toast_n;                       // 画过的是第几条
 
-// ---------- A、C 的底色带（只在内核：经 g_ui_kit_ext->band 调，恢复固件不链接） ----------
-// 跟着胶囊动：位移同步，透明度改它自己的 bg_opa（不走整块图层）
+// ---------- 底色带（只在内核：经 g_ui_kit_ext->band 调，恢复固件不链接） ----------
+// 盖住主屏、应用里被提示条挡住的那一截，免得透出重影：A、C 是实色带（C 带顶一条细线），B 是从透明渐到底色的
+// 渐隐底幕（后面的内容自然淡出）。跟着胶囊动：位移同步，透明度改它自己的 bg_opa（不走整块图层；B 的竖向渐变
+// 各段透明度与 bg_opa 相乘，见 LVGL lv_draw_sw_fill.c）
 enum { BAND_BUILD, BAND_Y, BAND_OPA, BAND_TOP, BAND_FADE, BAND_RESET, BAND_SHOW };
+enum { BAND_KIND_A, BAND_KIND_C, BAND_KIND_B };   // BAND_BUILD 的 v
 
 static void band_opa(int32_t v)
 {
@@ -43,11 +49,17 @@ static void band_fade_done(lv_anim_t *a) { lv_obj_set_hidden(a->var, true); }
 void ui_toast_band(int op, int32_t v, lv_obj_t *parent)
 {
     switch (op) {
-    case BAND_BUILD:   // 先建，压在胶囊下面；C（v）带顶一条细线
+    case BAND_BUILD:   // 先建，压在胶囊下面；C 带顶一条细线，B 是竖向渐变（渐变终点在 BAND_TOP 里按高度定）
         s_band = ui_box(parent);
         lv_obj_set_style_bg_color(s_band, UI_C_BG_TOP, 0);
         lv_obj_set_hidden(s_band, true);
-        if (v) {
+        if (v == BAND_KIND_B) {
+            lv_obj_set_style_bg_grad_color(s_band, UI_C_BG_TOP, 0);
+            lv_obj_set_style_bg_grad_dir(s_band, LV_GRAD_DIR_VER, 0);
+            lv_obj_set_style_bg_main_opa(s_band, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_bg_grad_opa(s_band, BAND_B_OPA, 0);
+            lv_obj_set_style_bg_main_stop(s_band, 0, 0);
+        } else if (v == BAND_KIND_C) {
             s_band_line = ui_box(s_band);
             lv_obj_set_pos(s_band_line, UI_M, 0);
             lv_obj_set_size(s_band_line, UI_W - 2 * UI_M, 1);
@@ -57,10 +69,13 @@ void ui_toast_band(int op, int32_t v, lv_obj_t *parent)
         break;
     case BAND_Y: lv_obj_set_style_translate_y(s_band, v, 0); break;
     case BAND_OPA: band_opa(v); break;
-    case BAND_TOP: {   // v = 胶囊顶边：带顶在它上面 A 8 px、C 20 px，到屏底
-        const int32_t top = v - (ui_theme()->surface == UI_SURFACE_LINE ? BAND_C : BAND_A);
+    case BAND_TOP: {   // v = 胶囊顶边：带顶在它上面 A 8 px、C 20 px、B 42 px，到屏底
+        const uint8_t sf = ui_theme()->surface;
+        const int32_t top = v - (sf == UI_SURFACE_LINE ? BAND_C : sf == UI_SURFACE_GLASS ? BAND_B : BAND_A);
         lv_obj_set_pos(s_band, 0, top);
         lv_obj_set_size(s_band, UI_W, UI_H - top);
+        if (sf == UI_SURFACE_GLASS)   // 渐变到胶囊顶上 BAND_B_SOLID 处为止，再往下是实色
+            lv_obj_set_style_bg_grad_stop(s_band, (int32_t)((BAND_B - BAND_B_SOLID) * 255 / (UI_H - top)), 0);
         break;
     }
     case BAND_FADE: ui_anim_go(s_band, band_fade, LV_OPA_COVER, 0, UI_ANIM_FADE, lv_anim_path_ease_in, band_fade_done); break;
@@ -77,9 +92,11 @@ void ui_toast_band(int op, int32_t v, lv_obj_t *parent)
     }
 }
 
+static bool s_band_off;   // 这一条不用底色带（B 的主页：日期与胶囊已让开，底幕只会把时钟下半截淡掉）
+
 static void band(int op, int32_t v)
 {
-    if (s_band) g_ui_kit_ext->band(op, v, NULL);
+    if (s_band && !s_band_off) g_ui_kit_ext->band(op, v, NULL);
 }
 
 static void anim_y(void *o, int32_t v)
@@ -99,9 +116,11 @@ static void toast_build(lv_obj_t *parent)
     const uint8_t sf = ui_theme()->surface;
     const bool plain = sf >= UI_SURFACE_FLAT && g_ui_kit_ext;
     s_band = s_band_line = NULL;
-    if (plain) g_ui_kit_ext->band(BAND_BUILD, sf == UI_SURFACE_LINE, parent);
+    if (g_ui_kit_ext && (plain || sf == UI_SURFACE_GLASS))
+        g_ui_kit_ext->band(BAND_BUILD, sf == UI_SURFACE_LINE ? BAND_KIND_C : sf == UI_SURFACE_GLASS ? BAND_KIND_B : BAND_KIND_A,
+                           parent);
     s_toast = ui_crystal(parent, 0, 0, 100, TOAST_H, TOAST_H / 2, UI_C_TOAST, UI_XTL_SOFT);
-    if (sf == UI_SURFACE_GLASS) lv_obj_set_style_bg_opa(s_toast, TOAST_FILL, 0);
+    if (sf == UI_SURFACE_GLASS) lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);   // 实底，颜色随状态（toast_layout）
     if (plain) {   // 面板默认不填充：提示条要盖住下面的内容（A #141414、C 底色）
         lv_obj_set_style_bg_color(s_toast, sf == UI_SURFACE_LINE ? UI_C_BG_TOP : UI_C_SURF, 0);
         lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
@@ -176,6 +195,8 @@ static void toast_layout(status_id_t id, const char *detail)
     const int32_t o = lv_obj_get_style_space_left(s_toast, 0);
     lv_obj_set_y(s_toast_ball, h / 2 - TOAST_BALL_R - o);
     ui_crystal_set_rim(s_toast, c, TOAST_RIM_OPA);   // 亮边 = 状态色（故障红、急停琥珀、成功绿）
+    if (ui_theme()->surface == UI_SURFACE_GLASS)      // B 的实底掺一点状态色，一眼分得出是哪类消息
+        lv_obj_set_style_bg_color(s_toast, lv_color_mix(c, UI_C_TOAST, TOAST_TINT), 0);
     band(BAND_TOP, TOAST_Y + TOAST_H - h);
 }
 
@@ -201,6 +222,8 @@ static void toast_update(const ui_model_t *m, uint32_t now)
         band(BAND_RESET, 0);
     }
     if (t->phase != UI_TOAST_SHOW || t->n == n) return;
+    // 底色带每条入场时定：B 主页在显示（没有前台应用、监视页没开）就不加，见 ui_home.c 的 home_b_update
+    s_band_off = ui_theme()->surface == UI_SURFACE_GLASS && m->home.want && !m->mon.visible;
     toast_layout(t->id, t->detail);
 
     // 入场：从下方 22 px 上浮到位（轻微回弹）并淡入
