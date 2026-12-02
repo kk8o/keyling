@@ -196,6 +196,8 @@ SITE_GLOWS = [  # (中心 x, 中心 y, 半径 x, 半径 y, 颜色, 不透明度)
     (0.82, 0.18, 0.48, 0.60, 0x8B7CFF, 0.16),
     (0.60, 0.70, 0.40, 0.50, 0x4CC9FF, 0.14),
 ]
+# 设备上不透明度是官网的 3 倍（ui_theme_b.def；RGB565 屏暗部被压扁，原值真机看不出颜色，站长 12-02 选定）
+DEVICE_GLOW_GAIN = 3
 
 
 def site_bg_image() -> Image.Image:
@@ -206,7 +208,7 @@ def site_bg_image() -> Image.Image:
             r, g, b = px[x, y]
             for gx, gy, rx, ry, col, op in reversed(SITE_GLOWS):   # CSS 里先写的在上层
                 d = math.hypot((x + 0.5 - gx * W) / (rx * W), (y + 0.5 - gy * H) / (ry * H))
-                a = op * max(0.0, 1 - d / 0.7)
+                a = min(1.0, op * DEVICE_GLOW_GAIN) * max(0.0, 1 - d / 0.7)
                 if a > 0:
                     cr, cg, cb = col >> 16 & 255, col >> 8 & 255, col & 255
                     r, g, b = r + (cr - r) * a, g + (cg - g) * a, b + (cb - b) * a

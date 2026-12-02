@@ -117,7 +117,9 @@ static void toast_build(lv_obj_t *parent)
     s_toast_icon = ui_icon(s_toast_ball, UI_IC_NONE, 18, UI_C_INK);
     lv_obj_center(s_toast_icon);
     s_toast_lbl = ui_label(s_toast, ui_font(UI_FONT_SMALL), UI_C_T1, "");
-    lv_label_set_long_mode(s_toast_lbl, LV_LABEL_LONG_MODE_CLIP);   // 折行；字数按两行量好，不会被裁
+    // 折行（WRAP）；高度由 toast_layout 按量好的行数定，字数按两行量好，不会被裁。
+    // 不能用 CLIP：LVGL 9 的 CLIP 不折行（lv_label_set_long_mode 里 expand = 1），两行的字会挤在第一行被裁掉
+    lv_label_set_long_mode(s_toast_lbl, LV_LABEL_LONG_MODE_WRAP);
     ui_label_base(s_toast_lbl, TOAST_TEXT_X - o, TOAST_BASE - o);
     s_toast_lbl2 = ui_label(s_toast, ui_font(UI_FONT_SMALL), UI_C_T1, "");
     lv_obj_set_width(s_toast_lbl2, TOAST_TEXT_W);

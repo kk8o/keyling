@@ -191,9 +191,12 @@ static void home_build(lv_obj_t *box)
 #define PILL_IC  18
 #define PILL_GAP 6
 
+static int s_b_toast = -1;   // B：提示条在显示时日期与胶囊藏起来（-1 = 还没设过）
+
 static void home_b_build(lv_obj_t *box)
 {
     state_reset(box, 'b');
+    s_b_toast = -1;
     clock_build(box, ui_font_display(), -1, -1, 98);
     s_date = mq(ui_label_center(box, UI_FONT_SMALL, UI_C_T2, "", HY(128)));
     // 网络胶囊：白色淡底 + 细亮边，里面图标 + 地址（或连接状态），宽度随字、居中
@@ -419,6 +422,19 @@ static void home_update(const ui_model_t *m, uint32_t now)
     net_update(m);
 }
 
+// B：提示条（y 130 起，折两行时往上长）落在日期与网络胶囊上，玻璃面透出底下的字。提示条在（入场、显示、淡出）
+// 期间藏起日期与胶囊，主页只剩时钟，同样张（tools/ui_styles.py 的 toast() 叠在只有时钟、日期的主页上）
+static void home_b_update(const ui_model_t *m, uint32_t now)
+{
+    const int t = m->toast.phase != UI_TOAST_NONE;
+    if (t != s_b_toast) {
+        s_b_toast = t;
+        lv_obj_t *const o[] = {s_date, s_pill, s_net_ic, s_ip};
+        for (size_t i = 0; i < sizeof(o) / sizeof(o[0]); i++) lv_obj_set_hidden(o[i], t);
+    }
+    home_update(m, now);
+}
+
 static void home_a_update(const ui_model_t *m, uint32_t now)
 {
     colon_update(m);
@@ -466,7 +482,7 @@ const ui_view_t ui_view_home = {
 };
 
 const ui_view_t ui_view_home_b = {
-    .name = "home.b", .layer = UI_LAYER_SCREEN, .build = home_b_build, .update = home_update, .destroy = home_destroy,
+    .name = "home.b", .layer = UI_LAYER_SCREEN, .build = home_b_build, .update = home_b_update, .destroy = home_destroy,
 };
 
 const ui_view_t ui_view_home_a = {

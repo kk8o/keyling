@@ -19,16 +19,18 @@ UI_SET(accent2,  0xA397FF)   // --accent-2
 UI_SET(r_card,   20)
 
 UI_SET(surface,  1)          // 玻璃
+// 柔光：位置、半径、颜色照官网 hero，不透明度是官网的 3 倍（站长 12-02 真机选定）。这块屏是 RGB565、暗部被压扁，
+// 照官网的 .16 / .14 只比底色高几级，真机上看不出颜色。改官网时位置与颜色两边一起改，不透明度保持 3 倍。
 // hero：radial-gradient(48% 60% at 82% 18%, rgba(139,124,255,.16), transparent 70%)
 UI_SET(glow_a,     0x8B7CFF)
-UI_SET(glow_a_opa, 41)       // .16 × 255
+UI_SET(glow_a_opa, 122)      // .16 × 3 × 255
 UI_SET(glow_a_x,   82)
 UI_SET(glow_a_y,   18)
 UI_SET(glow_a_rx,  48)
 UI_SET(glow_a_ry,  60)
 //       radial-gradient(40% 50% at 60% 70%, rgba(76,201,255,.14), transparent 70%)
 UI_SET(glow_b,     0x4CC9FF)
-UI_SET(glow_b_opa, 36)       // .14 × 255
+UI_SET(glow_b_opa, 107)      // .14 × 3 × 255
 UI_SET(glow_b_x,   60)
 UI_SET(glow_b_y,   70)
 UI_SET(glow_b_rx,  40)
