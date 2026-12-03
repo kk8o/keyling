@@ -282,6 +282,6 @@ def test_connect_real_screen_persists(client, monkeypatch):
     import sys
     if sys.platform != "win32":
         pytest.skip("只有 Windows 能读本机光标")
-    with connect(client=client) as s:                                 # 只建会话、读显示器，不执行
+    with connect(client=client, local=True) as s:                     # 只建会话、读显示器，不执行；local=True：不看设备插在哪
         assert s.persist_gain and s.caps.cursor
         assert s.gain_sig["mouse"] == MOUSE

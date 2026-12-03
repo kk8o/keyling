@@ -68,13 +68,14 @@ F13–F17 一般没有程序响应，但前台程序若绑了这些键会被触�
   再相对移动、读光标闭环逼近（增益按每帧计数分档记忆，会话内越用越准，`stick_sdk/pointing.py`），每步一次往返，比主屏慢一些。
   设备不在本机且目标不在主屏才报 `no_pointing`；闭环在上限步数内没到报 `not_reached`。
   「设备在不在本机」由 `connect()` 自动判断（Windows 上查 Raw Input 设备列表里的 `VID_303A&PID_82F0`，`stick_sdk.device_local`），
-  不在本机时只指主屏、`verify` 跳过；MCP 的 `screen` 结果里的 `device_local` 也是它。
+  不在本机时坐标指的是设备那台电脑的主屏：只指主屏、`verify` 跳过，用了 `guard` 或窗口 `frame` 的计划报 `not_local`
+  （它们查的是本机窗口，不是设备那台的；什么都不执行，`dry_run` 也报）；MCP 的 `screen` 结果与每次执行结果里的 `device_local` 也是它。
 - **鼠标 + 修饰键**：`click` / `drag` / `scroll` 可带 `mods`（如 `["ctrl"]`）：先按下修饰键再做鼠标动作、最后松开（ctrl+点击多选、
   shift+点击连选、ctrl+滚轮缩放）；`click` 的 `count` 1–3（3 = 三击选中整行）；`media` 步骤发多媒体键（`volume_up`、`mute` 等）。
 - **键**：默认只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU），与常见无小键盘键盘一致；
   F13–F24、NUMLOCK 要计划带 `"keyset": "full"`（Python：`Plan(keyset="full")` / `dev.plan(keyset="full")`），只给体检与演练用。
-- **巡检**：`guard` 开始前查一次，执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次；
-  不满足立即急停（约 20 ms 生效，已下发的段一起清掉）并报 `guard_failed`，带执行到哪一段。
+- **巡检**：`guard` 开始前查一次，执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前，否则 20–600000）在本机再查一次；
+  不满足立即急停（约 20 ms 生效，已下发的段一起清掉）并报 `guard_failed`，带执行到第几段（`segment`，从 1 起）。
 - **核对**：计划带 `"verify": true`（Python：`dev.plan(verify=True)`）时，执行期间用 Raw Input 只收本设备的输入，结束后与编译出的记录比对，
   结果多一个 `verify` 段：`keys` / `buttons`（按下 / 松开序列）、`pointer`（绝对坐标误差、相对位移总和）、`timing`（只报不判），
   `verify.ok` = 键、鼠标键、指针都对上（格式见 `docs/sdk.md` 第 8 节）。只在 Windows、设备插在本机时有效，
@@ -125,8 +126,8 @@ MCP（`stick-sdk-mcp`，`.mcp.json` 已注册硬件层 `stick` 与本包 `stick-
 | 工具 | 说明 |
 |---|---|
 | `screen` | 只读：显示器、绝对指针覆盖范围、前台窗口、光标；按 `cls` / `process` / `title` 找窗口，返回 `rect` 与 `client` |
-| `windows` | 只读：可见顶层窗口，Z 序从上到下，最多 `limit` 个（默认 30）；每项 `hwnd` `title` `class` `process` `rect` `client` `foreground` `display`（`primary` / `secondary` / `null`）；可按 `cls` / `process` / `title`（+`match`）过滤，返回 `total`、`truncated` |
-| `run_plan` | 交一份计划（上面的 JSON），一次执行完；`checkpoint_ms` 是巡检间隔；`dry_run: true` 只编译；`verify: true` 结果带 `verify` 段。多步操作首选 |
+| `windows` | 只读：可见顶层窗口，Z 序从上到下，最多 `limit` 个（默认 30）；每项 `hwnd` `title` `class` `process` `rect` `client` `foreground` `display`（`primary` / `secondary` / `null`）；可按 `cls` / `process` / `title`（+`match`）过滤，返回 `total`、`truncated`（即 Python 的 `Screen.windows()`） |
+| `run_plan` | 交一份计划（上面的 JSON），一次执行完；`checkpoint_ms` 是巡检间隔；`dry_run: true` 只编译（不连设备；先校验计划，坏计划直接报 `bad_plan`）；`verify: true` 结果带 `verify` 段。多步操作首选 |
 | `move_to` `click_at` `drag_path` `type_text` `press_keys` `scroll` | 一步的计划，参数与步骤相同，可带 `style`、`verify`；`click_at` / `drag_path` / `scroll` 可带 `mods` |
 | `stop` | 立即急停（清队列、松开、上锁；会暂停设备上应用的 HID）。与硬件层 stick-mcp 的 `stick_stop`（停 Lua 应用）不同 |
 
@@ -142,7 +143,7 @@ Agent 推荐流程（也写在 MCP 的 instructions 里）：
 4. `run_plan` 执行，需要确认设备真的发出了这些输入时加 `"verify": true`。
 5. 看结果里的 `cursor`（结束时光标）、`pointing`（副屏闭环明细）、`verify`（核对结论）。
 
-失败时 `ok: false`，`error` 为 `bad_plan` `bad_text` `guard_failed` `unreachable_point` `no_pointing` `not_reached` 或硬件层的码（`hid_stopped` 等）。
+失败时 `ok: false`，`error` 为 `bad_plan` `bad_text` `not_local` `guard_failed` `unreachable_point` `no_pointing` `not_reached` 或硬件层的码（`hid_stopped` 等）。
 打字前确认目标电脑的输入法是英文：中文输入法在中文模式时会把英文字母吞进候选框。
 
 原来的意图级接口 `stick_sdk.intents`（`hid_type` / `hid_point` 等）与 MCP 旧工具 `stick_sdk_type` / `_move` / `_point` / `_click` / `_drag`

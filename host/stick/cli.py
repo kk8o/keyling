@@ -512,6 +512,23 @@ def cmd_macro_run(a, out):
     return out.emit(r, h)
 
 
+def cmd_macro_plan(a, out):
+    from . import webops
+
+    r = webops.macro_plan(make_connect(a)(), a.name, sd=a.sd, file=a.file, trace=a.trace)
+
+    def h(r):
+        mode = "LOOP" if r.get("mode") == "loop" else "单次"
+        est = f"，一轮约 {r['est_ms'] / 1000:.1f} 秒" if r.get("est_ms") else ""
+        lines = [f"试走 {r.get('name') or a.file or '宏'}（{mode}）：{r.get('objects', '?')} 个步骤对象，"
+                 f"展开后一轮 {r.get('total', '?')} 步{est}。没有按键"]
+        lines += [f"  {t}" for t in r.get("trace") or []]
+        if r.get("trace_cut"):
+            lines.append("  …（事件放不下，后面的步骤没带回）")
+        return _macro_done(r, "\n".join(lines))
+    return out.emit(r, h)
+
+
 def cmd_macro_stop(a, out):
     from . import webops
 
@@ -1394,6 +1411,12 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--sd", action="store_true", help="试运行 TF 卡上的")
     f.add_argument("--rounds", type=int, metavar="N", help="跑 N 轮后停（1–20），用来试跑 loop 宏")
     f.set_defaults(fn=cmd_macro_run)
+    f = mc.add_parser("plan", help="试走一个宏：报每步会发什么、一轮几步、约多久，不按键、不改当前宏")
+    f.add_argument("name", nargs="?", help="设备上的宏名（与 --file 二选一）")
+    f.add_argument("--sd", action="store_true", help="试走 TF 卡上的")
+    f.add_argument("--file", metavar="宏.json", help="试走本机的宏文件（不上传）")
+    f.add_argument("--trace", type=int, default=20, metavar="N", help="走前 N 步（0–200，默认 20）")
+    f.set_defaults(fn=cmd_macro_plan)
     f = mc.add_parser("stop", help="停下正在跑的宏（松开全部）")
     f.set_defaults(fn=cmd_macro_stop)
     s = add("fonts", None, "完整字库")

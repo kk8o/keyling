@@ -28,9 +28,21 @@ English: /llms.en.txt
 
        claude mcp add stick -e STICK_URL=http://<设备地址> -- uvx --from http://<设备地址>/{{wheel}} stick-mcp
 
-   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）/ `stick_hid_lock`（用完收尾：松开并上锁，不影响设备上的宏播放器；`stick_hid_disarm` 是急停）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
+   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）/ `stick_hid_lock`（用完收尾：松开并上锁，不影响设备上的宏播放器；`stick_hid_disarm` 是急停）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_plan`（试走：报每步会发什么，不按键）/ `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
 
 命令行帮助：`stick --help`；每个命令 `stick <命令> --help`。
+
+### 按屏幕坐标操作：stick-sdk（可选）
+
+`stick-mcp` 发的是键码和相对 / 百分比位移。要按屏幕像素坐标移动、点击、拖动，按窗口定位并守着前台窗口，或者像人一样打字，再装软件层 SDK（MCP 服务 `stick-sdk`，设备同样自己提供安装包）。它读的是**本机**的显示器与窗口，所以只支持 Windows，而且跑它的电脑就是设备插着的那台。
+
+它依赖上面的主机工具：安装时用 `--with` 把两个包一起给，不要只给 SDK 包（否则 uv 会去 PyPI 找同名的别人的包）：
+
+    claude mcp add stick-sdk -e STICK_URL=http://<设备地址> -- uvx --from http://<设备地址>/{{sdk_wheel}} --with http://<设备地址>/{{wheel}} stick-sdk-mcp
+
+要比设备上更新的版本：GitHub Release（https://github.com/kk8o/keyling/releases/latest）的附件里有同样两个安装包，把上面两个地址换成附件地址即可。
+
+配对与上面共用，不用再配。用法：先调 `screen`（显示器、前台窗口、光标）与 `windows`（选目标窗口）；多步操作组成一份计划交给 `run_plan`（先带 `"dry_run": true` 看规划时长，计划格式见该工具的说明）；单步的 `click_at` / `type_text` / `press_keys` 等只适合一两步；`stop` 是急停。它自己解锁、续期，结束时一定松开并上锁。
 
 ## 2. 宏
 
@@ -85,7 +97,7 @@ def call(base, key_hex, method, uri, obj=None):
 | `POST /v1/hid/arm` `{"seconds":60}` | 解锁 HID 输出（租约，到期自动上锁并松开所有键） |
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | 发键盘鼠标动作 |
 | `POST /v1/hid/lock` | 用完收尾：松开所有键并上锁（不急停，不影响宏播放器） |
-| `POST /v1/hid/disarm` | 急停并上锁（会暂停宏播放器的按键，用户按一下 BOOT 恢复） |
+| `POST /v1/hid/disarm` | 急停并上锁（会暂停宏播放器的按键：请用户长按 BOOT 约 1 秒恢复；单击也能恢复，但会同时运行当前宏） |
 | `GET /v1/monitor` / `POST /v1/monitor` | 设备屏幕监视页的状态 |
 | `GET /v1/fs/list?path=/data/macro`、`GET` / `PUT` / `DELETE /v1/fs?path=..` | 存储区文件；宏是 `/data/macro/<宏名>.json` |
 | `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload |

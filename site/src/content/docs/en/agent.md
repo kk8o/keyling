@@ -76,7 +76,7 @@ Tools map one-to-one to CLI commands: add the `stick_` prefix and replace `-` wi
 | `stick_push`, `stick_try`, `stick_eval` | Push and debug Lua apps |
 | `stick_fs_*`, `stick_sd_*` | Files in storage and on the microSD card |
 
-Tools that press keys, reboot or delete data are marked as destructive, for example `stick_hid_send`, `stick_macro_run`, `stick_sd_play`, `stick_fs_rm` and `stick_wifi_forget`. The tools that build and update firmware need the full repository; see [Build the firmware yourself](/en/docs/build).
+Tools that press keys, reboot or delete data are marked as destructive, for example `stick_hid_send`, `stick_macro_run`, `stick_msg`, `stick_eval`, `stick_sd_play`, `stick_reboot`, `stick_deploy`, `stick_fs_rm` and `stick_wifi_forget`. Before running a macro you have written, dry-walk it with `stick_macro_plan`: it reports what each step would send without pressing keys. The tools that build and update firmware need the full repository; see [Build the firmware yourself](/en/docs/build).
 
 Action syntax:
 
@@ -121,4 +121,4 @@ An agent can also call the HTTP API directly: request pairing, sign requests, ar
 
 ## Software-layer SDK
 
-To click, drag and type by screen coordinates, or to check the foreground window, use the software layer's `stick-sdk-mcp`. It runs on the computer the device is plugged into and currently supports Windows only. For its tools, installation and recommended workflow, see [Software-layer SDK](/en/docs/sdk); for every plan field, see [Plan format](/en/docs/sdk-plan).
+To click, drag and type by screen coordinates, or to check the foreground window, use the software layer's `stick-sdk-mcp`. It runs on the computer the device is plugged into and currently supports Windows only; the device serves its install package too, and `llms.en.txt` has the install command with the file names filled in. For its tools, installation and recommended workflow, see [Software-layer SDK](/en/docs/sdk); for every plan field, see [Plan format](/en/docs/sdk-plan).

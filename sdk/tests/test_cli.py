@@ -89,7 +89,7 @@ def test_preview(capsys, backend, tmp_path, fake, local_verify):
     f = plan_file(tmp_path, {**TYPE_PLAN, "steps": TYPE_PLAN["steps"] + [{"do": "move_to", "at": [2500, 500]}]})
     code, out, _ = call(capsys, "preview", f)
     assert code == 0, out
-    assert "规划" in out and "段 0：步骤 1–" in out and "条记录" in out and "同步点" in out and "编译" in out
+    assert "规划" in out and "段 1：步骤 1–" in out and "条记录" in out and "同步点" in out and "编译" in out
     assert "按住 ms" in out and "同步点 1 个" in out and "含闭环，估计" in out and "副屏闭环：第 3 步 → [2500, 500]" in out
     code, out, _ = call(capsys, "preview", f, "--json")
     d = json.loads(out)
@@ -133,7 +133,7 @@ def test_run_env_vars(capsys, backend, tmp_path, fake, key, monkeypatch):
 
 def test_run_dry_run(capsys, backend, tmp_path, fake, dev):
     code, out, _ = call(capsys, "run", plan_file(tmp_path, TYPE_PLAN), "--dry-run", *dev)
-    assert code == 0 and "规划" in out and "段 0" in out
+    assert code == 0 and "规划" in out and "段 1" in out
     assert fake.dev.timeline_recs() == []
 
 

@@ -1,6 +1,6 @@
 ---
 title: Plan format
-summary: "Reference for the software-layer SDK's plan JSON: top-level fields, the eight step types, guard, frame, style, results, verification output, and error codes."
+summary: "Reference for the software-layer SDK's plan JSON: top-level fields, the nine step types, guard, frame, style, results, verification output, and error codes."
 group: integrate
 order: 106
 ---
@@ -38,14 +38,14 @@ The JSON Schema is in the repository at [sdk/docs/plan-schema.json](https://gith
 | `style` | No | `{"kind": "robot"}` | Style for the whole plan; each step can override it |
 | `guard` | No | None | Guards, see below |
 | `frame` | No | None | Coordinate system, see below. Without it, coordinates are physical screen pixels |
-| `checkpoint_ms` | No | `200` | Interval in milliseconds for checking `guard` during the run; `0` means check only before the run |
+| `checkpoint_ms` | No | `200` | Interval in milliseconds for checking `guard` during the run, 20–600000; `0` means check only before the run |
 | `keyset` | No | `"87"` | Which keys `key` steps accept: `"87"` is the standard 87-key set; `"full"` also allows F13–F24 and NumLock |
 | `verify` | No | `false` | Verify the input the device actually sent after the run |
 | `dry_run` | No | `false` | Compile without running |
 
 ## Coordinates
 
-- Without `frame`: `[x, y]` is in physical screen pixels, with `[0, 0]` at the top-left of the primary display. Secondary displays follow their position on the virtual desktop, so coordinates can be negative.
+- Without `frame`: `[x, y]` is in physical screen pixels, with `[0, 0]` at the top-left of the primary display. Secondary displays follow their position on the virtual desktop, so coordinates can be negative. When the device is plugged into another computer, coordinates refer to that computer's primary display.
 - With `frame`: `[x, y]` is in units within that area.
 - All points are checked at compile time. A point outside every display reports `unreachable_point`, along with which step it is in.
 
@@ -84,6 +84,8 @@ If `type` contains any non-ASCII character, the whole plan reports `bad_text`; n
 ## guard: guards
 
 `guard` states the conditions for running. It is checked once before the run and again every `checkpoint_ms` milliseconds during it; if a check fails, the SDK triggers an emergency stop immediately and returns `guard_failed`. You can use both items together.
+
+`guard` looks at windows on the computer running the SDK. When the device is plugged into another computer, a plan with a `guard` fails with `not_local` and does not run; so does a `frame` that uses `window`.
 
 | Item | Meaning |
 |---|---|
@@ -153,29 +155,40 @@ On success:
 ```json
 {
   "ok": true,
-  "run": "r_20261130_1530_ab12",
+  "run": "r_20261130_153012_ab12",
   "planned_ms": 8949,
   "elapsed_ms": 9063,
-  "segments": [{"seq": 6, "tag": "r_20261130_1530_ab12.0", "records": 1950, "planned_ms": 8949, "checkpoint": null}],
+  "seed": null,
+  "segments": [{"seq": 6, "tag": "r_20261130_153012_ab12.1", "records": 1950, "planned_ms": 8949,
+                "steps": [1, 24], "checkpoint": null, "sync": false}],
   "cursor": [1500, 600],
-  "stopped": null
+  "stopped": null,
+  "syncs": 0,
+  "pointing": [],
+  "guard_checks": 46,
+  "renewals": 0,
+  "device_local": true
 }
 ```
 
 | Field | Description |
 |---|---|
-| `run` | ID of this run. Each segment's `tag` is `<run>.<segment>`, which matches the batch in the device log |
+| `run` | ID of this run, in the form `r_YYYYMMDD_HHMMSS_xxxx` (4 random characters). Each segment's `tag` is `<run>.<segment>`, with segments numbered from 1, which matches the batch in the device log |
 | `planned_ms`, `elapsed_ms` | Planned and actual duration, in milliseconds |
-| `segments` | The segments sent: record count and planned duration |
+| `segments` | The segments sent: record count, planned duration, and `steps`, the first and last step the segment covers (numbered from 1) |
 | `cursor` | Cursor position at the end, in screen pixels. `null` if it couldn't be read |
 | `seed` | The seed used by the human style |
-| `syncs`, `pointing` | Number of syncs and details for feedback-loop pointing on secondary displays |
+| `syncs`, `pointing` | Number of syncs and details for feedback-loop pointing on secondary displays; `0` and `[]` when there is none |
+| `guard_checks` | How many times `guard` was checked, including the check before the run |
+| `renewals` | How many times the lease was renewed during the run |
+| `device_local` | Whether the device is plugged into this computer: `true`, `false`, or `null` if unknown |
 | `stopped` | The reason if the run was stopped, otherwise `null` |
+| `app_paused`, `resume` | Present when there was an emergency stop during the run: the app's keys on the device are paused, and `resume` says how to resume them (hold BOOT for about 1 second) |
 | `verify` | Verification results when the plan has `verify`, see below |
 
-With `"dry_run": true`, nothing runs. The result contains `"dry_run": true`, per-segment statistics in `stats` (distributions of hold times, gaps between keys, and peak speed), and the expected end position.
+With `"dry_run": true`, nothing runs and the device is not contacted. The result contains `"dry_run": true`, per-segment statistics in `stats` (distributions of hold times, gaps between keys, and peak speed), and the expected end position.
 
-On failure, `ok` is `false`, `error` is the error code, `message` is a description, and `step` is the number of the failing step, starting from 1.
+On failure, `ok` is `false`, `error` is the error code, `message` is a description, and `step` is the number of the failing step, starting from 1. Failures during the run also include `segment`, the segment the run had reached, numbered from 1.
 
 ## Verification results
 
@@ -205,13 +218,14 @@ On failure, `ok` is `false`, `error` is the error code, `message` is a descripti
 |---|---|---|
 | `bad_plan` | The plan format is invalid | Read `message`; check with `preview` first |
 | `bad_text` | The `type` text contains characters that can't be typed | Use ASCII only |
+| `not_local` | The device is plugged into another computer, but the plan uses a `guard` or a window `frame`. Nothing runs | Plug the device into the computer running the SDK, or drop `guard` and the window `frame` and use pixel coordinates on that computer's primary display |
 | `guard_failed` | A guard was not met. Includes which item and on which check | Bring the target window to the foreground and run again |
 | `unreachable_point` | A coordinate is outside every display | Check the coordinates and `frame` |
 | `no_pointing` | Pointing by coordinates is not possible: the target is not on the primary display and the device is not plugged in locally | When the device is not local, only the primary display can be targeted |
 | `not_reached` | Feedback-loop pointing on a secondary display didn't arrive within the step limit | Retry; if it still fails, run `stick-sdk gain --reset` and try again |
 | `hid_stopped` | Output was stopped: someone pressed BOOT, or the host sent a stop | Check the situation, then run again |
 | `unreachable` | Cannot reach the device | See [FAQ](/en/docs/faq) |
-| Other hardware-layer codes | `hid_locked`, `not_mounted`, `queue_full`, `hid_lease_expired`, and others, passed through as-is | See [HTTP API](/en/docs/http-api) |
+| Other hardware-layer codes | `hid_locked`, `not_mounted`, `hid_lease_expired`, and others, passed through as-is | See [HTTP API](/en/docs/http-api) |
 
 `not_mounted` means the computer hasn't recognized the device as a keyboard and mouse: the USB cable isn't seated properly, the computer is asleep, or the device has switched to serial mode.
 

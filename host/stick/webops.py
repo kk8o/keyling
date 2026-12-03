@@ -564,6 +564,46 @@ def macro_run(c: Client, name: Optional[str] = None, sd: bool = False, rounds: O
     return res
 
 
+PLAN_TRACE_MAX = 200
+
+
+def macro_plan(c: Client, name: Optional[str] = None, sd: bool = False, file: Optional[str] = None,
+               doc: Optional[dict] = None, trace: int = 20, json_out: bool = False) -> dict:
+    """试走一个宏：播放器按真正播放的规则解析、展开，报会做什么（每步换成的 HID 调用、一轮步数与估计用时），
+    **不按键**、不改当前宏、不停正在跑的。宏取设备上的（name，sd 取 TF 卡上的），或本机文件 / 宏对象（file / doc，
+    不上传）。trace：走前几步（0–200，默认 20）；json_out：带回播放器规范化后的 JSON。宏不合规抛 bad_macro。
+    播放器没在跑会先启动它（和 select、run 一样；前台若是别的应用会被停掉，结果带 stopped_app）。"""
+    given = [x is not None for x in (name, file, doc)]
+    if sum(given) != 1:
+        raise StickError("bad_args", "name、file、doc 给一个：设备上的宏名，或本机宏文件，或宏对象")
+    if isinstance(trace, bool) or not isinstance(trace, int) or not 0 <= trace <= PLAN_TRACE_MAX:
+        raise StickError("bad_args", f"trace 要是 0–{PLAN_TRACE_MAX} 的整数（走前几步）")
+    data: dict = {"cmd": "plan", "trace": trace}
+    if json_out:
+        data["json"] = True
+    if name is not None:
+        data.update(name=_name(name), where=_where(sd))
+    else:
+        if sd:
+            raise StickError("bad_args", "sd 只和宏名一起用")
+        if file is not None:
+            try:
+                doc = json.loads(Path(file).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raise StickError("not_found", f"本机没有这个文件：{file}")
+            except ValueError as e:
+                raise StickError("bad_macro", f"{file} 不是合法 JSON：{e}")
+        data["doc"] = doc
+    res = _cmd(c, data, ("plan",))
+    ev = res.get("event") or {}
+    if ev.get("ok") is False:
+        raise StickError("bad_macro", ev.get("message") or "宏不合规", data={"event": ev})
+    for k in ("name", "where", "mode", "objects", "total", "est_ms", "trace", "trace_cut", "json", "json_bytes", "json_cut"):
+        if k in ev:
+            res[k] = ev[k]
+    return res
+
+
 def macro_stop(c: Client) -> dict:
     """停下正在跑的宏（松开全部）；播放器没在跑就什么都不做。running 说的是宏播放器（应用 macro）在不在跑，
     was_running 说的是停之前有没有宏在跑；sent_keys 是这一轮实际发出的 HID 动作数（新播放器的 stopped 事件带）。"""

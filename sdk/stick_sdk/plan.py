@@ -260,6 +260,7 @@ CLICK_COUNTS = (1, 2, 3)
 _DO_OF = {cls: name for name, cls in STEP_NAMES.items()}
 WAIT_MAX = 600000
 CHECKPOINT_MAX = 600000
+CHECKPOINT_MIN = 20       # 巡检间隔下限（0 另算：只在开始前查）；再小就是空转读窗口，也快不过急停本身约 20 ms
 _OP_OF = {name: op for op, name in hidtl.OP_NAMES.items()}
 _PLAN_KEYS = {"$schema", "plan", "style", "guard", "frame", "dry_run", "verify", "checkpoint_ms", "keyset", "steps"}
 _QUERY_KEYS = {"class", "process", "title", "match"}
@@ -596,8 +597,9 @@ class Plan:
             raise _bad(None, "dry_run 必须是 true / false")
         if not isinstance(self.verify, bool):
             raise _bad(None, "verify 必须是 true / false")
-        if not (_is_int(self.checkpoint_ms) and 0 <= self.checkpoint_ms <= CHECKPOINT_MAX):
-            raise _bad(None, f"checkpoint_ms 必须是 0–{CHECKPOINT_MAX} 的整数")
+        if not (_is_int(self.checkpoint_ms) and
+                (self.checkpoint_ms == 0 or CHECKPOINT_MIN <= self.checkpoint_ms <= CHECKPOINT_MAX)):
+            raise _bad(None, f"checkpoint_ms 必须是 0（只在开始前查）或 {CHECKPOINT_MIN}–{CHECKPOINT_MAX} 的整数")
         if self.keyset not in KEYSETS:
             raise _bad(None, f"keyset 必须是 {' / '.join(KEYSETS)} 之一，不是 {self.keyset!r}")
         if not isinstance(self.steps, list):

@@ -7,7 +7,7 @@
 ## 目录
 
 1. [约定](#1-约定)
-2. [会话与执行](#2-会话与执行)：`connect` `device_local` `run_plan` `Session` `PlanContext` `PlanFailed` `new_run_id`
+2. [会话与执行](#2-会话与执行)：`connect` `device_local` `local_only` `run_plan` `Session` `PlanContext` `PlanFailed` `new_run_id`
 3. [计划](#3-计划)：`Plan`、步骤类、`parse_key` `parse_keys` `parse_mods` `style_from_json`
 4. [风格](#4-风格)：`Robot` `Human`
 5. [屏幕](#5-屏幕)：`Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `WinInfo`、屏幕后端
@@ -27,13 +27,14 @@
 - **时间**：毫秒；时间线记录是硬件层的 `stick.hidtl.Rec`。
 - **错误**：构造、校验、编译类接口抛 `stick.client.StickError`（`code`、`message`、`data`）；执行类接口（`Session.run`、`run_plan`、`Sim.run_plan`）不抛，返回 `{"ok": false, "error": 码, ...}`；`with dev.plan() as p:` 的写法默认（`check=True`）执行失败抛 `PlanFailed`（`StickError` 的子类，完整结果在 `.result`）。码表见[第 13 节](#13-错误码)。
 - **步骤序号**：返回结果与 `compile_plan` 抛出的错误里，`step` 从 1 起；`Plan.validate` / `Plan.from_json` 直接抛出的错误里，`data["step"]` 是下标，从 0 起。
+- **段号**：返回结果里的段号（`segment`、段标签 `<run>.<段号>`、消息里的「第 N 段」）与段覆盖的步骤（`segments[].steps` = `[第一步, 最后一步]`，含两端）都从 1 起；Python 对象 `Segment.steps` / `owners` 仍是从 0 起的下标（第 6 节）。
 
 ## 2. 会话与执行
 
 ### `connect`
 
 ```python
-connect(device=None, url=None, key=None, screen=None, client=None, local=None) -> Session
+connect(device=None, url=None, key=None, screen=None, client=None, local=None, connector=None) -> Session
 ```
 
 建会话。不解锁、不连设备，第一次用到设备时才连，执行时按需解锁。没给的 `device` / `url` / `key` 取环境变量 `STICK_DEVICE` / `STICK_URL` / `STICK_KEY`（同命令行与 MCP）。
@@ -46,8 +47,11 @@ connect(device=None, url=None, key=None, screen=None, client=None, local=None) -
 | `screen` | `Screen` | 替身屏幕；给了就不读本机光标 |
 | `client` | `stick.client.Client` | 现成的客户端（测试用）；给了就不按 `device` 解析 |
 | `local` | `bool` | 设备是否插在本机；省略 = 自动判断（`device_local`） |
+| `connector` | `() -> Client` | 第一次用到设备时调它取客户端（MCP 用：沿用 stick-mcp 的连接方式，又不在 dry_run、坏计划时连设备）；省略 = 按 `device` / `url` / `key` 解析 |
 
-返回：`Session`。`caps.abs_area` = 主屏；`caps.cursor` = Windows、没传 `screen`、且设备不是确定不在本机（`local` 不为 `False`）；`device_local` 属性记下判断结果。设备不在本机时只能指主屏（副屏报 `no_pointing`），`verify` 跳过。能读本机光标时打开 `persist_gain`（第 11 节）。
+返回：`Session`。`caps.abs_area` = 主屏；`caps.cursor` = Windows、没传 `screen`、且设备不是确定不在本机（`local` 不为 `False`）；`device_local` 属性记下判断结果。能读本机光标时打开 `persist_gain`（第 11 节）。
+
+设备确定不在本机（`local` 为 `False`，插在另一台电脑上）时：屏幕坐标指的是**设备那台电脑的主屏**，而 `dev.screen` 读到的显示器、窗口、前台都是本机的。所以只能指主屏（副屏报 `no_pointing`），`verify` 跳过，用了 `guard` 或窗口 `frame` 的计划（`local_only` 不为空）一律报 `not_local`、什么都不执行（`dry_run` 也一样）；只用主屏物理像素坐标（或 `rect` 形式的 `frame`）的计划照常执行，执行前要自己确认那台电脑的前台窗口。
 
 错误：连接在第一次用到设备时发生，`no_device` `unknown_device` `ambiguous_device` `unreachable` 由 `Session.run` 以 `ok:false` 返回。
 
@@ -79,13 +83,31 @@ with Sim() as sim:
     assert device_local(sim.screen) is None               # 替身屏幕：不判断
 ```
 
+### `local_only`
+
+```python
+local_only(plan) -> list[str]
+```
+
+计划里只有设备插在本机时才有意义的部分：`"guard"`（查本机窗口）、`"frame.window"`（按本机窗口换算坐标：JSON 里带 `window` 的 `frame`，或经 `Window.frame()` 建的 `Frame`）。`rect` 形式的 `frame` 只是坐标换算，不算。设备不在本机时 `Session.run` 用它判断要不要报 `not_local`，结果里的 `uses` 就是它。
+
+```python run
+from stick_sdk import Plan
+from stick_sdk.run import local_only
+
+assert local_only(Plan().click((10, 10))) == []
+assert local_only(Plan(frame={"rect": [0, 0, 800, 600], "units": [100, 100]})) == []
+assert local_only(Plan(guard={"foreground": {"class": "Notepad"}},
+                       frame={"window": {"class": "Notepad"}, "units": [100, 100]})) == ["guard", "frame.window"]
+```
+
 ### `run_plan`
 
 ```python
-run_plan(d, device=None, url=None, key=None, screen=None, client=None) -> dict
+run_plan(d, device=None, url=None, key=None, screen=None, client=None, connector=None) -> dict
 ```
 
-执行一份计划 JSON：`Plan.from_json(d)` → `connect(...)` → `Session.run`。MCP 的 `run_plan` 工具走同一条路。
+执行一份计划 JSON：`Plan.from_json(d)` → `connect(...)` → `Session.run`。MCP 的 `run_plan` 工具走同一条路。先校验计划再建会话，设备惰性连接：坏计划、`dry_run`、编译就失败（如 `unreachable_point`）、`not_local` 都不碰网络。连过设备时结果多一个 `app_paused`（收尾后设备上应用的 HID 是否处于急停暂停，执行中急停过才是 `true`）。
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -153,17 +175,19 @@ Session(client=None, screen=None, caps=None, connect=None, persist_gain=False)
 | 键 | 说明 |
 |---|---|
 | `ok` | `True` |
-| `run` | 运行编号 `r_YYYYMMDD_HHMMSS_xxxx`；段标签是 `<run>.<段号>` |
+| `run` | 运行编号 `r_YYYYMMDD_HHMMSS_xxxx`；段标签是 `<run>.<段号>`，段号从 1 起 |
 | `planned_ms` `elapsed_ms` | 规划时长、实际用时 |
 | `seed` | Human 用到的种子（自动生成时回报），没用到为 `None` |
-| `segments` | `[{"seq","tag","records","planned_ms","steps","checkpoint","sync"}]` |
+| `segments` | `[{"seq","tag","records","planned_ms","steps","checkpoint","sync"}]`；`steps` 是这段覆盖的 `[第一步, 最后一步]`（从 1 起，含两端） |
 | `cursor` | 结束时光标 `[x, y]`；读不到本机光标时是编译估计 |
 | `stopped` | `None` |
-| `syncs` `pointing` | 同步点个数；每个闭环目标的明细 `{step,target,from,steps,error_px,gain}` |
+| `syncs` `pointing` | 同步点个数（没有副屏闭环时为 0）；每个闭环目标的明细 `{step,target,from,steps,error_px,gain}`（没有时为 `[]`） |
 | `guard_checks` `renewals` | 巡检次数、租约续期次数 |
+| `device_local` | 会话的 `device_local`：`True` / `False` / `None`（不知道），成功、失败、`dry_run` 都带 |
 | `verify` | 只在计划带 `verify` 时有，格式见 sdk.md 第 8 节 |
+| `app_paused` | 只在 `run_plan`（含 MCP）里、连过设备时有：收尾后设备上应用的 HID 是否处于急停暂停 |
 
-`dry_run` 时返回 `{"ok","dry_run":true,"run","planned_ms","segments":[{"records","planned_ms","steps","stats","sync"}],"stats","seed","syncs","pointing","cursor"}`，不碰设备。失败时的字段见[第 13 节](#13-错误码)。
+`dry_run` 时返回 `{"ok","dry_run":true,"run","planned_ms","segments":[{"records","planned_ms","steps","stats","sync"}],"stats","seed","syncs","pointing","cursor","device_local"}`，不碰设备。失败时的字段见[第 13 节](#13-错误码)。
 
 ```python run
 from stick_sdk import Human
@@ -506,6 +530,7 @@ Screen(backend=None)
 | `root_at(x, y)` | `int \| None` | 该点最上层的顶层窗口 hwnd |
 | `frame_from_json(d)` | `Frame` | 计划 JSON 的 `frame` → `Frame`；格式不对抛 `bad_plan`，窗口找不到抛 `guard_failed` |
 | `check_guard(guard, points=())` | `str \| None` | 满足返回 `None`，否则返回中文原因；`within` 还要求每个点没被别的窗口挡住 |
+| `windows(query=None, limit=None)` | `list[dict]` | 可见顶层窗口，Z 序从上到下；`query` 是 `WindowQuery`、计划 JSON 的窗口条件 dict 或 `None`（全部），`limit` 最多几个（`None` = 全部）。每项 `{"hwnd","title","class","process","rect","client","foreground","display"}`，`display` 是 `"primary"` / `"secondary"` / `None`（不在任何显示器上，如最小化，按重叠面积最大的显示器算）。条件不对抛 `ValueError`。MCP `windows` 工具与 `stick-sdk windows` 用它 |
 | `to_json()` | `dict` | `{"displays","abs_area","foreground","cursor"}`，即 MCP `screen` 工具的格式 |
 
 ```python run
@@ -521,6 +546,8 @@ assert scr.check_guard(w.foreground()) is None
 assert scr.check_guard(w.within(), [(50, 50)]) is not None      # 点不在客户区里
 assert scr.check_guard({"foreground": {"class": "MSPaintApp"}}) is not None
 assert scr.to_json()["abs_area"] == [0, 0, 1920, 1080]
+ws = scr.windows({"class": "Notepad"})
+assert ws[0]["display"] == "primary" and ws[0]["foreground"] and scr.windows(limit=1) == ws
 ```
 
 ### `Window`
@@ -727,7 +754,7 @@ Segment(records, planned_ms, steps, checkpoint=None, stats={}, sync=False, owner
 |---|---|
 | `records` | `list[stick.hidtl.Rec]`，最多 4096 条 |
 | `planned_ms` | 这段的规划时长 |
-| `steps` | 覆盖的步骤下标 `[起, 止)`，从 0 起 |
+| `steps` | 覆盖的步骤下标 `[起, 止)`，从 0 起（结果 JSON 里换成从 1 起、含两端的 `[第一步, 最后一步]`） |
 | `checkpoint` | 保留，恒为 `None` |
 | `stats` | 这段的统计（同 `humanize.stats`） |
 | `sync` | 这段后面是同步点 |
@@ -1115,7 +1142,8 @@ assert gainstore.reset() == 1 and gainstore.entries() == []
 
 | 码 | 含义 | 附带 |
 |---|---|---|
-| `guard_failed` | 前提不满足：开始前或巡检时前台不对、点不在窗口里或被挡住；`frame` 的窗口找不到也报它。执行中发现时立即急停 | `checkpoint`（第几次巡检，0 = 开始前）、`segment`（执行到第几段）、`guard_checks` |
+| `not_local` | 设备不在本机（插在另一台电脑上），计划却用了 `guard` 或窗口 `frame`：它们查的是本机窗口，不是设备那台的，所以什么都不执行（`dry_run` 也报）。改法：设备插到本机，或在设备那台电脑上运行 SDK，或改用主屏物理像素坐标（`rect` 形式的 `frame`） | `uses`（`local_only` 的结果）、`device_local` |
+| `guard_failed` | 前提不满足：开始前或巡检时前台不对、点不在窗口里或被挡住；`frame` 的窗口找不到也报它。执行中发现时立即急停 | `checkpoint`（第几次巡检，0 = 开始前）、`segment`（执行到第几段，从 1 起）、`guard_checks` |
 | `unreachable_point` | 坐标不在任何显示器内 | `step`、`point` |
 | `no_pointing` | 目标不在绝对指针范围，且读不到本机光标；同步点读不到光标也报 | `step`、`point` |
 | `bad_plan` | 计划格式不合法，或编译自检失败 | `step`（步骤错误时） |
@@ -1136,7 +1164,6 @@ SDK 模块的其他码：
 |---|---|
 | `hid_locked` | 设备没解锁（会话自动解锁，一般见不到） |
 | `not_mounted` | 设备没作为 HID 枚举：USB 没插、模式不是 hid |
-| `queue_full` | 设备队列装不下（执行器会等空间再传，一般见不到） |
 | `hid_stopped` | 设备被急停（按键、`stop`、别的主机）；带 `stopped` |
 | `hid_lease_expired` | 解锁租约到期，设备已清队列、松开并上锁 |
 | `unreachable` | 连不上设备 |
@@ -1148,9 +1175,9 @@ SDK 模块的其他码：
 执行失败的结果：
 
 ```json
-{"ok": false, "error": "guard_failed", "message": "前台不是 Notepad（现在是 …）", "run": "r_20261130_1530_ab12",
- "planned_ms": 1200, "seed": null, "elapsed_ms": 214, "segments": [...], "checkpoint": 1, "segment": 0,
- "guard_checks": 2, "stopped": {"why": "host"}}
+{"ok": false, "error": "guard_failed", "message": "前台不是 Notepad（现在是 …）", "run": "r_20261130_153012_ab12",
+ "planned_ms": 1200, "seed": null, "elapsed_ms": 214, "segments": [...], "checkpoint": 1, "segment": 1,
+ "guard_checks": 2, "stopped": {"why": "host"}, "device_local": true}
 ```
 
 | 键 | 说明 |
@@ -1159,5 +1186,6 @@ SDK 模块的其他码：
 | `step` | 出错的第几步，从 1 起（步骤相关的错误才有） |
 | `run` `planned_ms` `seed` | 同成功结果；预编译就失败时只有 `run` |
 | `elapsed_ms` `segments` | 失败前的用时与已上传的段 |
-| `segment` `guard_checks` | 执行到第几段、巡检次数 |
+| `segment` `guard_checks` | 执行到第几段（从 1 起）、巡检次数 |
+| `device_local` | 同成功结果 |
 | `stopped` | 设备停下的原因（`{"why": ...}`），没停为 `None` |

@@ -213,7 +213,7 @@ def stick_release(kernel: Annotated[Optional[str], Field(description="归档里�
                                     verified=verified, build=build))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_deploy(target: Annotated[Literal["kernel", "rescue"],
                                    Field(description="kernel（默认）；rescue 会重写恢复固件，见说明")] = "kernel",
                  no_build: Annotated[bool, Field(description="不构建，用最近一次构建")] = False,
@@ -222,7 +222,7 @@ def stick_deploy(target: Annotated[Literal["kernel", "rescue"],
                  timeout: Annotated[float, Field(description="等重启的秒数")] = 40,
                  settle: Annotated[float, Field(description="上线后等几秒再做健康检查")] = 3.0,
                  device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """改完固件后用：构建 → 经 Wi-Fi 上传 → 等重启 → 核对构建号 → 健康检查 → 确认。
+    """危险（会重启设备）：改完固件后用：构建 → 经 Wi-Fi 上传 → 等重启 → 核对构建号 → 健康检查 → 确认。
     失败时 error 为 rolled_back（新版本没起来）或 unhealthy（主动回滚），附日志；再用 stick_crash decode=true 看崩溃。
     wrong_key：设备认的签名密钥（stick_info 的 ota.sign_key）与镜像的不同（比如设备在跑官网安装的官方固件），上传前就停、什么也没写；
     Wi-Fi 推不进去，换钥只能经 USB：请用户按住 BOOT 插上 USB 后 stick_usb_flash，再 stick_deploy。不要反复重试。
@@ -385,9 +385,9 @@ def stick_identify(device: Device = None, url: Url = None, key: Key = None) -> C
     return _do(lambda: _simple("identify")(device, url, key))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_reboot(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """重启设备（回复后 0.5 秒）。待确认的内核重启等于回滚。"""
+    """危险：重启设备（回复后 0.5 秒）。正在输出的按键中断、松开；约 5 秒内设备离线。待确认的内核重启等于回滚。"""
     return _do(lambda: _simple("reboot")(device, url, key))
 
 
@@ -423,11 +423,11 @@ def stick_wifi_forget(ssid: Annotated[Optional[str], Field(
     return _do(run)
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_boot(target: Annotated[Literal["rescue", "kernel", "kernel_a", "kernel_b"],
                                  Field(description="切到哪个固件")],
                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """切固件并重启，等设备回来（约 5 秒，最多 40 秒）再按它实际在跑的核对：返回 mode、running（分区）、build。
+    """危险：切固件并重启（正在输出的按键中断），等设备回来（约 5 秒，最多 40 秒）再按它实际在跑的核对：返回 mode、running（分区）、build。
     rescue = 恢复固件（有 USB 串口、没有应用与 HID）；kernel = 有效的内核。切换请求偶尔收不到回复但设备已在切：
     照样等它回来核对，切成了 ok=true 并带 note；没切成 error=boot_failed；设备根本没重启才报 unreachable。
     切到恢复固件后，没在跑的那个内核槽 state 会显示 undefined（镜像还在，照样能 stick_boot 或 stick_rollback 过去）。"""
@@ -519,7 +519,7 @@ def stick_hid_send(actions: Annotated[list[dict[str, Any]], Field(
                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """经设备向插着的电脑发键盘、鼠标、多媒体输入（要先 stick_hid_arm）。会真的在那台电脑上打字、点击、移动鼠标，
     只在用户要求时用。键默认只认标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU、PAUSE、SCROLLLOCK）。
-    结果的 sent 是入队的项数（wait 也算一项）；wait=true 时新固件另带这批的 executed / dropped（实际执行与被清掉的项数）。
+    结果的 queued 是入队的项数（wait 也算一项）；wait=true 时新固件另带这批的 executed / dropped（实际执行与被清掉的项数）。
     wait=false 且规划时长超过剩余租约时带 warning（到期没执行的会被丢掉：先 stick_hid_arm 加长，或改用 stick_hid_play）。
     没解锁 error=hid_locked；写法不对或键不在 87 键里 bad_action（整批不发）；电脑没枚举 not_mounted；
     等待中租约到期 hid_lease_expired、急停 hid_stopped（data 带这批的 executed / dropped）。"""
@@ -607,8 +607,9 @@ def stick_drill(name: Annotated[str, Field(description="演练名（同 stick.dr
                 minutes: Annotated[Optional[float], Field(description="演练时长（分钟，soak 用，0.1–600）；省略用默认")] = None,
                 lease: Annotated[Optional[int], Field(description="解锁租约秒数 1–600；省略用演练自己的默认")] = None,
                 device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """危险：跑一项故障演练（stick.drills），可能持续数分钟（soak 默认 30 分钟）；有的要人配合（如拔插 USB、断 Wi-Fi），
-    有的会重启设备。会真的往插着的电脑按 F13–F24（不点鼠标），前台程序收得到；只在用户要求时用。结束时 disarm 并核对 held；
+    """危险：跑一项故障演练（stick.drills），可能持续数分钟（soak 默认 30 分钟）。usb 要人拔插 USB；wifi 让设备自己断网
+    （POST /v1/debug/net_drop，全自动，期间设备离线）；reboot 会重启设备；crash / crash-wdt 让设备真的崩溃重启（在按住 F19 时），
+    核对电脑端松开、开机原因、转储与黑匣子，结束前等开机满 31 秒。会真的往插着的电脑按 F13–F24（不点鼠标），前台程序收得到；只在用户要求时用。结束时 disarm 并核对 held；
     disarm 会暂停应用来源的 HID，结果带 app_paused=true 与 resume 时，请人长按 BOOT 约 1 秒恢复（单击也能恢复，
     但会同时运行当前宏），或 stick_start 那个应用（如 macro）。
     返回 ok（true / false / null = 没观测到要的动作）、name、detail、observed。未知名称 error=bad_args；
@@ -650,7 +651,8 @@ def stick_push(dir: Annotated[str, Field(description="本地应用目录（manif
                settle: Annotated[float, Field(description="启动后收日志与事件的秒数")] = 1.0,
                snap: Annotated[bool, Field(description="之后截屏并附上图片")] = False,
                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """改完应用后用：校验清单 → 上传全部文件到 /apps/<id>/ → 删掉本地已没有的 → 启动 → 带回启动结果、
+    """改完应用后用：校验清单 → 上传全部文件到 /apps/<id>/ → 删掉本地已没有的 → 启动（会先停掉正在跑的别的应用，
+    比如宏播放器：停了之后人单击 BOOT 不再跑宏，用完 stick_start id=macro 开回来）→ 带回启动结果、
     新日志（logs）、本应用错误行（errors）、app.emit 事件、运行状态，可选截屏（等界面切换完再截）。
     启动失败 error=app_error，message 是 Lua 错误。Lua API 见 docs/lua.md。最小应用（目录 apps/hi/）：
     manifest.json 写 {"id":"hi","name":"你好","version":"0.1.0","main":"main.lua"}（要发 HID 加 "perms":["hid"]）；
@@ -690,10 +692,11 @@ def stick_rm_app(id: Annotated[str, Field(description="应用编号")],
     return _do(lambda: ops.rm_app(_client(device, url, key), id))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_msg(data: Annotated[Any, Field(description="任意 JSON 值，交给应用的 app.on_message")],
               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """给当前运行的应用发消息，交给它的 app.on_message(fn)（docs/lua.md）。没有应用在跑 error=no_app_running；
+    """危险：给当前运行的应用发消息，交给它的 app.on_message(fn)（docs/lua.md）。应用收到后可能按键：比如宏播放器的
+    {"cmd":"run"} 会真的往插着的电脑按键（跑宏用 stick_macro_run，试走用 stick_macro_plan，都更直接）。没有应用在跑 error=no_app_running；
     应用出错停着 error=app_error（消息没送到，message 带应用的报错；stick_logs 看回溯，stick_start 重启）；
     应用没注册 app.on_message error=no_handler（收不了消息）。旧固件这两种情况也回 ok。"""
     return _do(lambda: ops.msg(_client(device, url, key), data))
@@ -719,7 +722,7 @@ def stick_events(since: Annotated[Optional[int], Field(description="从这个序
     return _do(run)
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_try(code: Annotated[Optional[str], Field(description="Lua 代码（与 file 二选一）")] = None,
               file: Annotated[Optional[str], Field(description="本地 .lua 文件（与 code 二选一）")] = None,
               seconds: Annotated[float, Field(description="跑几秒再收结果（0–60）")] = 3.0,
@@ -727,17 +730,20 @@ def stick_try(code: Annotated[Optional[str], Field(description="Lua 代码（与
               hid: Annotated[bool, Field(description="清单带 hid 权限（应用能直接发 HID，不用 arm）")] = False,
               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """试一段应用代码：作为临时应用 _try 推上去启动，跑 seconds 秒，带回启动结果、日志、错误行、事件与截屏。
+    启动会先停掉正在跑的应用（比如宏播放器：停了之后人单击 BOOT 不再跑宏，用完 stick_start id=macro 开回来）。
+    hid=true 时代码里的 hid.* 会直接往插着的电脑按键（不用先解锁），只在用户要求时用。
     跑完不停（stick_stop 停）。临时应用留在设备的 /apps/_try/（stick_apps 里看得到），下次 stick_try 覆盖；
     不要了用 stick_rm_app _try 删。验证 Lua API 或界面写法用它，正式应用用 stick_push。"""
     return _do(lambda: ops.try_(_client(device, url, key), code=code, file=file, seconds=seconds,
                                 snap_path=snap, hid=hid))
 
 
-@mcp.tool(annotations=WRITE)
+@mcp.tool(annotations=DANGER)
 def stick_eval(code: Annotated[str, Field(description="Lua 代码，用 return 带回值，如 return sys.heap()")],
                timeout_ms: Annotated[int, Field(description="超时毫秒 1–10000")] = 2000,
                device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """在当前应用的 Lua 状态里跑一段代码（没有应用就用临时状态），返回 result 与 prints。查看或改应用内部状态用。
+    """危险：在当前应用的 Lua 状态里跑一段代码（没有应用就用临时状态），返回 result 与 prints。查看或改应用内部状态用。
+    应用有 hid 权限时（如宏播放器），代码里的 hid.* 会直接往插着的电脑按键，不用先解锁；只读的查看用 return 取值。
     超时 error=timeout（代码可能有死循环，或加大 timeout_ms）；Lua 出错 error=lua_error。"""
     return _do(lambda: ops.eval_(_client(device, url, key), code, timeout_ms))
 
@@ -1105,6 +1111,24 @@ def stick_macro_run(name: Annotated[Optional[str], Field(description="试运行�
     from . import webops
 
     return _do(lambda: webops.macro_run(_client(device, url, key), name, sd=sd, rounds=rounds))
+
+
+@mcp.tool(annotations=WRITE)
+def stick_macro_plan(name: Annotated[Optional[str], Field(description="设备上的宏名（name、file、doc 给一个）")] = None,
+                     sd: Sd = False,
+                     file: Annotated[Optional[str], Field(description="本机的宏 JSON 文件（不上传）")] = None,
+                     doc: Annotated[Optional[dict[str, Any]], Field(description="宏对象（同 stick_macro_put 的 doc，不上传）")] = None,
+                     trace: Annotated[int, Field(description="走前几步（0–200）")] = 20,
+                     json_out: Annotated[bool, Field(description="带回播放器规范化后的 JSON")] = False,
+                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """试走一个宏，**不按键**：设备上的宏播放器按真正播放的规则解析、展开，报每步会换成什么 HID 调用（trace）、
+    步骤对象数（objects）、展开后一轮步数（total）、一轮估计用时（est_ms）。不改当前宏、不停正在跑的宏。
+    写完或改完宏、真跑（stick_macro_run，会按键）之前先用它核对。宏不合规 error=bad_macro（message 说哪一步、怎么改）。
+    宏播放器没在跑会先启动它，前台若是别的应用会被停掉（结果带 stopped_app）。"""
+    from . import webops
+
+    return _do(lambda: webops.macro_plan(_client(device, url, key), name, sd=sd, file=file, doc=doc,
+                                         trace=trace, json_out=json_out))
 
 
 @mcp.tool(annotations=WRITE)

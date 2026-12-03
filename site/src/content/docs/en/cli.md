@@ -132,7 +132,7 @@ For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v
 
 ## Macros
 
-`stick macro ls|get|put|select|run|stop|rm`: list, download, validate and upload, set as current, run, stop, delete. See [Macros](/en/docs/macros).
+`stick macro ls|get|put|select|plan|run|stop|rm`: list, download, validate and upload, set as current, dry-walk (report what each step would send, steps per round and roughly how long, without pressing keys), run, stop, delete. See [Macros](/en/docs/macros).
 
 ## Apps
 
@@ -148,8 +148,8 @@ For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v
 | `stick fs rm <path> [-r]` | Delete |
 | `stick sd ls [path]` | List a microSD card directory |
 | `stick sd get <path> [local]` | Download a file; rerunning after an interruption resumes |
-| `stick sd put <local> <path>` | Upload a file; if the local path is a directory, uploads the whole tree |
-| `stick sd rm <path> [-r]` | Delete |
+| `stick sd put <local> <path>` | Upload a file; if the local path is a directory, uploads the whole tree. The target must be under `/stick/` by default (whatever was already on the card is left alone); add `--outside` to write elsewhere |
+| `stick sd rm <path> [-r]` | Delete; likewise only under `/stick/` by default, add `--outside` for elsewhere |
 | `stick sd play <path> [--wait]` | Have the device play a timeline file from the card; `--status` shows progress, `--stop` stops playback |
 
 > **Tip** In Git Bash, run `export MSYS_NO_PATHCONV=1` before commands that take device paths such as `/stick/...`; otherwise the paths are rewritten as Windows paths. PowerShell does not have this problem.

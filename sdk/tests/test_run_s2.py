@@ -56,7 +56,7 @@ def test_second_screen_click(fake, client, live):
     assert recs[first].op == OP_MOVETO and any(x.op == OP_MOVE for x in recs)
     segs = r["segments"]
     assert [x["sync"] for x in segs] == [True] * (len(segs) - 1) + [False]
-    assert all(fake.dev.hid_tags[x["seq"]] == x["tag"] == f"{r['run']}.{k}" for k, x in enumerate(segs))
+    assert all(fake.dev.hid_tags[x["seq"]] == x["tag"] == f"{r['run']}.{k}" for k, x in enumerate(segs, 1))
     assert s.gain.gains != GainModel().gains                           # 增益按实测更新
     s.close()
     assert not fake.dev.armed and fake.dev.held_buttons == 0
@@ -138,7 +138,7 @@ def test_guard_fails_mid_run(fake, client, live):
     r = s.run(plan)
     took = time.monotonic() - t0
     assert not r["ok"] and r["error"] == "guard_failed" and "MSPaintApp" in r["message"], r
-    assert r["segment"] == 0 and r["checkpoint"] >= 1 and r["guard_checks"] == r["checkpoint"] + 1
+    assert r["segment"] == 1 and r["checkpoint"] >= 1 and r["guard_checks"] == r["checkpoint"] + 1
     assert took < 1.0 and r["elapsed_ms"] < 1000                        # 没等 2 秒的 wait 走完
     assert not fake.dev.armed and fake.dev.hid_stopped["why"] == "host"  # 急停 + 上锁
     assert fake.dev.hid_queue() == 0 and fake.dev.held_keys == []       # 已传的段一起清掉

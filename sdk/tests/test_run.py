@@ -46,7 +46,7 @@ def test_run_arms_plays_and_closes(fake, client, scr):
         assert r["stopped"] is None and r["cursor"] == [200, 200]
         assert r["planned_ms"] == compile_plan(plan, scr, s.caps).planned_ms
         seg = r["segments"][0]
-        assert seg["tag"] == f"{r['run']}.0" and dev.hid_tags[seg["seq"]] == seg["tag"]
+        assert seg["tag"] == f"{r['run']}.1" and dev.hid_tags[seg["seq"]] == seg["tag"]
         recs = dev.timeline_recs(seg["seq"])
         assert recs == compile_plan(plan, scr, s.caps).records
         assert recs[-1].op == OP_RELEASE_ALL

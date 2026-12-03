@@ -82,6 +82,7 @@ Lua 应用订阅了 BOOT 时主机照样收到事件，谁来响应由应用与�
   3. `mac` = 小写十六进制 `HMAC-SHA256(key, "stick-v1\n" + 方法 + "\n" + URI + "\n" + nonce + "\n" + 体哈希)`。方法大写；URI 是请求行里原样的路径加查询串（如 `/v1/logs?since=10`）。
   4. 设备先核 nonce 与 mac（请求体之前），读完请求体再核体哈希，不符就丢弃（OTA 不切分区）。比较用恒定时间。
 - 连接：HTTP/1.1 持久连接，主机应复用（新建 TCP 连接约 30 ms，复用约 0）；设备每个连接都设 `TCP_NODELAY`。主机 `stick.client` 按设备地址维护连接池与 nonce 缓存，复用的连接被设备关掉时换新连接重发一次。
+- 拒收鉴权时设备另发状态事件 `AUTH_REJECTED`（`/v1/status` 的 recent，detail 是下面的错误码）：`bad_nonce`（nonce 过期或已用过，常见于刚重启、隔了一阵才发、几个主机同时用）主机换新的重发即可、不用管；`bad_mac`（这台主机的配对密钥和设备认的不同，设备另配对过）与 `unpaired` 要重新配对；`auth_required` 是请求没带签名头。主机 `stick status` / MCP `stick_status` 给这些事件加了说明 `note`（2026-12-03）。
 - 错误：没带或格式错 401 `auth_required`；nonce 无效 401 `bad_nonce`；mac 错 401 `bad_mac`；设备没配对 403 `unpaired`；体哈希不符 400 `body_mismatch`。
 
 ### 按 BOOT 配对（2026-12-01）

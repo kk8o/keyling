@@ -1,9 +1,12 @@
 """会话与执行（docs/sdk.md 第 4、6 节）。
 
-with connect() as dev:  —— 按需解锁；退出（正常、异常、Ctrl+C）一定 RELEASE_ALL + disarm。
-设备连接是惰性的：只编译（dry_run）不碰设备。
+with connect() as dev:  —— 建会话不解锁；执行计划时按需解锁，执行中出错或巡检不满足才急停（disarm）；
+退出（正常、异常、Ctrl+C）一定正常上锁（POST /v1/hid/lock：松开全部、上锁，不急停）。
+设备连接是惰性的：只编译（dry_run）、坏计划都不碰设备。
+设备不在本机（device_local 为 False）时，用了 guard 或窗口 frame 的计划一律先报 not_local（查的是本机窗口，不是设备那台）。
 
 执行（Session.run）：
+    0. 设备不在本机而计划用了 guard / 窗口 frame：报 not_local，什么都不做。
     1. 预编译（compile_plan，同步点假设到达目标）：先挡住坏计划、算规划时长与全部指向点、定下自动种子。
     2. guard 查一次（不满足什么都不发），按规划时长解锁。
     3. 驱动 iter_compile：Segment 一产出就上传（队列满才等，流水线）；Sync 等到已传的段执行完、读本机光标、send 回去。
@@ -27,7 +30,7 @@ from . import gainstore
 from .compile import Caps, Compiled, Segment, Sync, compile_plan, iter_compile, step_one_based
 from .plan import Plan, Robot, Style
 from .pointing import GainModel
-from .screen import Screen
+from .screen import Frame, Screen
 from .verify import NO_DEVICE, Recorder
 
 log = logging.getLogger(__name__)
@@ -44,6 +47,30 @@ def new_run_id() -> str:
     """r_YYYYMMDD_HHMMSS_<4 位随机>。"""
     tail = "".join(random.choices(string.ascii_lowercase + string.digits, k=4))
     return time.strftime("r_%Y%m%d_%H%M%S_") + tail
+
+
+NOT_LOCAL_MSG = ("设备没插在跑本程序的这台电脑上（插在另一台电脑上），而计划用了 {what}：guard 与 frame.window 查的是这台电脑的"
+                 "窗口，不是设备那台电脑的，前台检查会在这里「通过」、按键却打进那台电脑的前台窗口，所以这份计划不执行。"
+                 "改法：把设备插到跑 SDK 的这台电脑上，或在设备插着的那台电脑上运行 SDK；"
+                 "或者去掉 guard 与窗口 frame，改用设备那台电脑主屏上的物理像素坐标（frame 可用 rect 形式），执行前自己确认那台电脑的前台窗口。")
+
+
+def local_only(plan: Plan) -> list[str]:
+    """计划里只有设备插在本机时才有意义的部分：guard（查本机窗口）、窗口 frame（按本机窗口换算坐标）。
+    返回用到的项（"guard"、"frame.window"）；rect 形式的 frame 只是坐标换算，不算。"""
+    used = []
+    if plan.guard:
+        used.append("guard")
+    f = plan.frame
+    if (isinstance(f, dict) and "window" in f) or (isinstance(f, Frame) and f.source):
+        used.append("frame.window")
+    return used
+
+
+def _seg_steps(seg: Segment) -> list[int]:
+    """结果里段覆盖的步骤：[第一步, 最后一步]，从 1 起、含两端（Segment.steps 是从 0 起的 [起, 止)）。"""
+    a, b = seg.steps
+    return [a + 1, max(a + 1, b)]
 
 
 def _fail(e: StickError, **extra) -> dict:
@@ -168,19 +195,19 @@ class _Exec:
         self._wait(lambda st: seq is None or int(st.get("done_seq") or 0) >= seq)
 
     def executing(self) -> Optional[int]:
-        """按最近一次查到的 done_seq，正在执行（或刚执行完）的是第几段（从 0 起）。"""
+        """按最近一次查到的 done_seq，正在执行（或刚执行完）的是第几段（从 1 起，同 segments 里的次序与 tag 的段号）。"""
         if not self.seqs:
             return None
-        return next((k for k, q in enumerate(self.seqs) if q > self.done_seq), len(self.seqs) - 1)
+        return next((k for k, q in enumerate(self.seqs, 1) if q > self.done_seq), len(self.seqs))
 
     def pending(self) -> bool:
         return self.last_seq is not None and self.done_seq < self.last_seq
 
     # ---- 上传 ----
     def upload(self, seg: Segment) -> None:
-        """一段 → POST /v1/hid/timeline（tag = run_id.段号）。比队列上限还大就分批（不拆 ABS_X 与 MOVETO）；
+        """一段 → POST /v1/hid/timeline（tag = run_id.段号，段号从 1 起）。比队列上限还大就分批（不拆 ABS_X 与 MOVETO）；
         queue_full 就等空间再传。"""
-        i = len(self.segs)
+        i = len(self.segs) + 1
         tag = f"{self.run_id}.{i}"
         recs = seg.records
         k, seq, started = 0, None, None
@@ -204,7 +231,7 @@ class _Exec:
         self.last_seq = seq
         self.seqs.append(seq)
         self.segs.append({"seq": seq, "tag": tag, "records": len(recs), "planned_ms": seg.planned_ms,
-                          "steps": list(seg.steps), "checkpoint": seg.checkpoint, "sync": seg.sync})
+                          "steps": _seg_steps(seg), "checkpoint": seg.checkpoint, "sync": seg.sync})
 
 
 class Session:
@@ -320,15 +347,27 @@ class Session:
         """预编译 → guard → 按需解锁 → 边编译边下发（同步点处读光标闭环）。结果见 docs/sdk.md 第 6 节；
         失败返回 ok:false（不抛 StickError）。持久化增益时：结束后（成功、失败都算；dry_run 除外）增益变了就写回。"""
         if self.gain_sig is None or plan.dry_run:
-            return self._run(plan)
-        before = self.gain.to_dict()
-        try:
-            return self._run(plan)
-        finally:
-            self._save_gain(before)
+            r = self._run(plan)
+        else:
+            before = self.gain.to_dict()
+            try:
+                r = self._run(plan)
+            finally:
+                self._save_gain(before)
+        r.setdefault("device_local", self.device_local)
+        return r
 
     def _run(self, plan: Plan) -> dict:
         run_id = new_run_id()
+        if self.device_local is False:
+            try:
+                plan.validate()                      # 坏计划先报 bad_plan
+            except StickError as e:
+                return _fail(e, run=run_id)
+            used = local_only(plan)
+            if used:
+                return {"ok": False, "error": "not_local", "message": NOT_LOCAL_MSG.format(what=" 与 ".join(used)),
+                        "uses": used, "run": run_id}
         cursor = self._cursor()
         try:
             pre = self.compile(plan, cursor)
@@ -336,7 +375,7 @@ class Session:
             return _fail(e, run=run_id)
         if plan.dry_run:
             return {"ok": True, "dry_run": True, "run": run_id, "planned_ms": pre.planned_ms,
-                    "segments": [{"records": len(s.records), "planned_ms": s.planned_ms, "steps": list(s.steps),
+                    "segments": [{"records": len(s.records), "planned_ms": s.planned_ms, "steps": _seg_steps(s),
                                   "stats": s.stats, "sync": s.sync} for s in pre.segments],
                     "stats": pre.stats, "seed": pre.seed, "syncs": pre.syncs, "pointing": pre.pointing,
                     "cursor": list(pre.end_cursor) if pre.end_cursor else None}
@@ -460,36 +499,41 @@ def device_local(screen: Optional[Screen] = None) -> Optional[bool]:
 
 def connect(device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None,
             screen: Optional[Screen] = None, client: Optional[Client] = None,
-            local: Optional[bool] = None) -> Session:
+            local: Optional[bool] = None, connector: Optional[Callable[[], Client]] = None) -> Session:
     """建会话。设备按硬件层 stick.ops.make_connect 解析（第一次用到时才连；没给的取 STICK_DEVICE / STICK_URL /
-    STICK_KEY）；给了 client 就直接用（测试用）。不在这里解锁（run 时按需解锁）。
+    STICK_KEY）；给了 client 就直接用（测试用），给了 connector 就在第一次用到设备时调它（MCP 用：沿用 stick-mcp 的
+    连接方式，又不在 dry_run、坏计划时连设备）。不在这里解锁（run 时按需解锁）。
     caps：abs_area = 主屏；cursor = 能读本机光标且设备插在本机——local 省略时自动判断（device_local：Windows 上查
-    Raw Input 设备列表；查不出当作在本机），设备不在本机时不做副屏闭环（报 no_pointing）、verify 跳过。
+    Raw Input 设备列表；查不出当作在本机），设备不在本机时不做副屏闭环（报 no_pointing）、verify 跳过，
+    用了 guard 或窗口 frame 的计划报 not_local。
     能读本机光标时持久化增益（persist_gain=True，按显示器布局 + 鼠标设置跨会话复用），替身屏幕不读不写。"""
     if local is None:
         local = device_local(screen)
     can_cursor = sys.platform == "win32" and screen is None and local is not False
     scr = screen if screen is not None else Screen()
     caps = Caps(abs_area=scr.primary().rect, cursor=can_cursor)
-    conn = None if client is not None else (lambda: ops.make_connect(device, url, key)())
+    conn = None if client is not None else (connector or (lambda: ops.make_connect(device, url, key)()))
     s = Session(client=client, screen=scr, caps=caps, connect=conn, persist_gain=can_cursor)
     s.device_local = local
     return s
 
 
 def run_plan(d: dict, device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None,
-             screen: Optional[Screen] = None, client: Optional[Client] = None) -> dict:
-    """MCP 用：Plan.from_json(d) → with connect(...) as s: s.run(plan)。bad_plan 等也以 {"ok":false,..} 返回。"""
+             screen: Optional[Screen] = None, client: Optional[Client] = None,
+             connector: Optional[Callable[[], Client]] = None) -> dict:
+    """MCP 用：Plan.from_json(d) → with connect(...) as s: s.run(plan)。bad_plan 等也以 {"ok":false,..} 返回。
+    先校验计划再建会话；设备惰性连接，dry_run 与坏计划不碰网络。连过设备时结果带 app_paused（收尾后设备上应用的 HID
+    是否处于急停暂停）。"""
     try:
         plan = Plan.from_json(d)
     except StickError as e:
         return _fail(e)
     try:
-        with connect(device, url, key, screen=screen, client=client) as s:
+        with connect(device, url, key, screen=screen, client=client, connector=connector) as s:
             r = s.run(plan)
     except StickError as e:
         return _fail(e)
     lk = s.last_lock
     if isinstance(lk, dict) and "app_paused" in lk and not plan.dry_run:
-        r["app_paused"] = bool(lk["app_paused"])   # 收尾后设备上应用的 HID 是否处于急停暂停（执行中急停过才会是 true）
+        r["app_paused"] = bool(lk["app_paused"])   # 执行中急停过才会是 true
     return r

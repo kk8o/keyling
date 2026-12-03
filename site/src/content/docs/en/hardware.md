@@ -156,7 +156,7 @@ The microSD card is optional. Without one, the keyboard and mouse, macros, the d
 |---|---|---|
 | Black-box log: one file per boot, so you can read the logs from before a restart, power loss, or crash | `/stick/logs/` | Only recent logs in memory (`stick logs`), lost on restart |
 | Macros on the card: backups and long recordings | `/stick/data/macro/` | The **microSD card** group in the macro list shows **No microSD card**; macros on the device are unaffected |
-| Large timeline files that the device streams as it plays, up to 16 MB each | Any path, for example `/stick/macros/` | The host sends long sequences over the network in batches |
+| Large timeline files that the device streams as it plays, up to 16 MB each | Under `/stick/`, for example `/stick/macros/` (the host tools write only under `/stick/` by default) | The host sends long sequences over the network in batches |
 | App data and assets (images and so on) | `/stick/data/<app ID>/` | An app's `sd.*` calls return `no_card` |
 
 ### Choosing and formatting a card

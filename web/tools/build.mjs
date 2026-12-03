@@ -35,19 +35,27 @@ const html = readFileSync(join(WEB, 'src/index.html'), 'utf8')
   .replace('{{sprite}}', sprite).replace('{{js}}', `/${js}`);
 writeFileSync(join(TMP, 'index.html'), html);
 
-// 主机工具安装包（stick 命令行 + stick-mcp）：uv build 出 wheel，原样（不压缩）放 sdk/，给 Agent 用
-// uvx --from http://设备/sdk/<wheel> 装。llms.txt（中文）与 llms.en.txt（英文）里的 {{wheel}} 换成它的路径，
-// 和其它文件一样 gzip、进清单、计入体积预算。
+// 两个安装包，原样（不压缩）放 sdk/，给 Agent 用 uvx --from http://设备/sdk/<wheel> 装：
+// - 硬件层主机工具（仓库 host/）：命令行 stick + MCP stick-mcp → llms 里的 {{wheel}}
+// - 软件层 SDK（仓库 sdk/，2026-12-03 起）：按屏幕坐标操作、拟人输入，MCP stick-sdk-mcp → {{sdk_wheel}}。
+//   它依赖名为 stick 的硬件层包，装的时候要用 --with 同时给上面那个 wheel（不然 uv 会去 PyPI 找同名的别人的包）
+// llms.txt（中文）与 llms.en.txt（英文）里的占位换成路径后，和其它文件一样 gzip、进清单、计入体积预算；安装包本身不计入。
 const SDK_TMP = join(DIST, '.sdk');
-execFileSync('uv', ['build', '--wheel', '--project', join(WEB, '..', 'host'), '-o', SDK_TMP, '-q'], { stdio: 'inherit' });
-const wheel = readdirSync(SDK_TMP).find(f => f.endsWith('.whl'));
-if (!wheel) throw new Error('uv build 没产出 wheel');
+function buildWheel(project) {
+  const out = join(SDK_TMP, project);
+  execFileSync('uv', ['build', '--wheel', '--project', join(WEB, '..', project), '-o', out, '-q'], { stdio: 'inherit' });
+  const name = readdirSync(out).find(f => f.endsWith('.whl'));
+  if (!name) throw new Error(`uv build ${project} 没产出 wheel`);
+  return { name, data: readFileSync(join(out, name)) };
+}
+const host = buildWheel('host'), sdkPy = buildWheel('sdk');
+const wheel = host.name;
 mkdirSync(join(DIST, 'sdk'), { recursive: true });
-const wheelData = readFileSync(join(SDK_TMP, wheel));
-writeFileSync(join(DIST, 'sdk', wheel), wheelData);
+for (const w of [host, sdkPy]) writeFileSync(join(DIST, 'sdk', w.name), w.data);
 rmSync(SDK_TMP, { recursive: true, force: true });
 for (const name of ['llms.txt', 'llms.en.txt']) {
-  const text = readFileSync(join(WEB, 'src', name), 'utf8').replaceAll('{{wheel}}', `sdk/${wheel}`);
+  const text = readFileSync(join(WEB, 'src', name), 'utf8').replaceAll('{{wheel}}', `sdk/${wheel}`)
+    .replaceAll('{{sdk_wheel}}', `sdk/${sdkPy.name}`);
   if (text.includes('{{')) throw new Error(`${name} 里还有没换掉的占位`);
   writeFileSync(join(TMP, name), text);
 }
@@ -88,14 +96,18 @@ for (const f of readdirSync(TMP, { recursive: true, withFileTypes: true })) {
 rmSync(TMP, { recursive: true, force: true });
 
 // 安装包：不压缩（plain），不计入网页体积预算
-files[`sdk/${wheel}`] = { sha256: createHash('sha256').update(wheelData).digest('hex'), size: wheelData.length, gz: null, plain: true };
-all.update(`sdk/${wheel}` + files[`sdk/${wheel}`].sha256);
-const manifest = { version: `${pkg.version}+${all.digest('hex').slice(0, 8)}`, api: 1, built: new Date().toISOString(), sdk: `sdk/${wheel}`, files };
+for (const w of [host, sdkPy]) {
+  files[`sdk/${w.name}`] = { sha256: createHash('sha256').update(w.data).digest('hex'), size: w.data.length, gz: null, plain: true };
+  all.update(`sdk/${w.name}` + files[`sdk/${w.name}`].sha256);
+}
+// sdk = 主机工具（接口页的 Python 示例用它）；sdk_py = 软件层 SDK
+const manifest = { version: `${pkg.version}+${all.digest('hex').slice(0, 8)}`, api: 1, built: new Date().toISOString(),
+  sdk: `sdk/${wheel}`, sdk_py: `sdk/${sdkPy.name}`, files };
 writeFileSync(join(DIST, 'manifest.json'), JSON.stringify(manifest, null, 1));
 
 const kb = n => (n / 1024).toFixed(1) + ' KB';
 const rows = Object.entries(files).filter(([, f]) => !f.plain).sort((a, b) => b[1].gz - a[1].gz);
 for (const [p, f] of rows) console.log(`${kb(f.gz).padStart(9)}  ${p}`);
 console.log(`网页 ${manifest.version}：${rows.length} 个文件，gzip 后共 ${kb(total)}（预算 ${kb(BUDGET_ALL)}），首屏 ${kb(first)}（预算 ${kb(BUDGET_FIRST)}）`);
-console.log(`安装包 sdk/${wheel}：${kb(wheelData.length)}（不压缩、不计入预算）`);
+for (const w of [host, sdkPy]) console.log(`安装包 sdk/${w.name}：${kb(w.data.length)}（不压缩、不计入预算）`);
 if (!dev && (total > BUDGET_ALL || first > BUDGET_FIRST)) { console.error('超出体积预算'); process.exit(1); }

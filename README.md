@@ -1,63 +1,106 @@
+<div align="center">
+
 # 键灵 Keyling
 
-给 Agent 一双手。插上 USB，它是一副真实的键盘鼠标；连上 Wi-Fi，由你的脚本或 Agent 驱动。按时间线准时执行，执行完可以核对，任何时候按一下 BOOT 就停。
+**给 Agent 一双手**
 
-官网：<https://keyling.dev>
+把一块 ESP32-S3 开发板变成 Wi-Fi 可编程的 USB 键盘鼠标：插上电脑免驱可用，由脚本或 AI Agent 经局域网驱动；屏幕上看得见它在做什么，按一下 BOOT 就停。
 
-*Keyling is an open-source USB keyboard-and-mouse device driven over Wi-Fi by scripts or AI agents (MCP). It runs input timelines with millisecond timing, verifies what was sent, and stops instantly on a button press.*
+[![Release](https://img.shields.io/github/v/release/kk8o/keyling)](https://github.com/kk8o/keyling/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Website](https://img.shields.io/badge/website-keyling.dev-5ccbff)](https://keyling.dev)
 
-## 能做什么
+[官网](https://keyling.dev) · [在线安装](https://keyling.dev/install) · [文档](https://keyling.dev/docs/) · [下载](https://github.com/kk8o/keyling/releases/latest) · [English](README.en.md)
 
-- **真实的 USB 键鼠**：复合 HID（键盘、鼠标、多媒体键），免驱。
-- **按时间线准时执行**：最小 4 ms 一帧，设备按理想时刻调度，长序列分批下发不断档。
-- **Agent 直接接入**：命令行 `stick` 与 MCP 工具同一套；设备网页自带 `llms.txt`。
-- **安全闸门**：输出前必须解锁（1–600 秒），BOOT 键随时急停，控制接口逐请求 HMAC 签名。
-- **执行完可以核对**：SDK 在电脑端只收这台设备的原始输入，逐键比对（Windows）。
-- **远程更新不怕砖**：签名固件、A/B 双槽、确认才生效、失败自动回滚，恢复固件常驻。
+![键灵 Keyling：输出中的设备屏幕与三种界面风格](docs/img/cover.png)
 
-## 目录
+</div>
+
+## 它是什么
+
+对电脑来说，键灵就是一副普通的 USB 键盘鼠标：不装驱动，也不装任何软件。指令走局域网，输入走 USB。
+
+- **宏键盘**：在设备网页的积木编辑器里拼出点按、打字、等待、点击与重复，存在设备上。单击 BOOT 运行，双击换下一个，电脑上不用开任何程序。
+- **Agent 的手**：MCP 服务 `stick-mcp` 把设备状态、键盘鼠标动作、宏、监视页与截屏交给 Claude Code 等 Agent；软件层 SDK（MCP 服务 `stick-sdk`）再加上按屏幕坐标点击、按窗口定位与拟人打字。
+- **可编程设备**：Lua 应用存在设备上，推送后热加载；HTTP 接口逐请求签名，命令行 `stick` 覆盖设备、宏、文件与键盘鼠标输出。
+
+![示例宏「画图测试」：271 步，在画图里画出一只骑自行车的鹈鹕](site/public/assets/img/demo-pelican.png)
+
+*仓库自带的示例宏「画图测试」：271 步，打开画图，用鼠标画一只骑自行车的鹈鹕，再用键盘打一行字。画和字都是设备经 USB 输出的。*
+
+## 看得见，停得下
+
+- **先解锁再输出**：解锁是 1–600 秒的租约，到期设备自动松开所有键。
+- **屏幕同步**：输出期间整屏琥珀色描边，画出进度、当前步和刚发出的键。
+- **随时急停**：输出中按一下 BOOT，清空队列、松开所有键、上锁。
+- **准时**：设备按时间线逐帧执行（最短 4 毫秒一帧），长序列分批下发不断档；SDK 能在电脑端逐键核对实际收到的输入（Windows）。
+- **不怕变砖**：签名固件、内核 A / B 双槽、确认后才生效、失败自动回滚；恢复固件常驻，任何时候都能按住 BOOT 插 USB 重装。
+
+## 三种界面风格
+
+![柔光（默认）、极简、仪器三种界面风格](docs/img/styles.png)
+
+柔光（默认）、极简、仪器三种风格内置在固件里，在设备网页「设置 → 屏幕」切换，立即生效；界面中英双语。
+
+## 快速开始
+
+需要一块 [微雪 ESP32-S3-LCD-1.47](https://docs.waveshare.net/ESP32-S3-LCD-1.47/)（USB-A 版），以及一台装有桌面版 Chrome 或 Edge 的电脑。
+
+1. **安装固件**：打开 <https://keyling.dev/install>，按住 BOOT 键插上 USB，选「全新安装」。固件由浏览器直接写入，一两分钟完成。也可以从 [Releases](https://github.com/kk8o/keyling/releases/latest) 下载完整镜像，用 esptool 从 0x0 写入。
+2. **配网**：设备屏幕显示二维码，手机扫码连上设备热点，选 2.4 GHz Wi-Fi。
+3. **用起来**：电脑浏览器打开设备屏幕上的地址，单击 BOOT 允许配对，就能编辑宏、在线调试接口、修改设置。
+
+详细步骤见 [快速上手](https://keyling.dev/docs/quick-start)。
+
+## 接入 Agent 与 SDK
+
+在设备网页首页复制「接入 Agent」的提示语发给 Agent：它读取设备自己提供的 `llms.txt`，装好工具并请求配对，你在设备上单击 BOOT 允许。
+
+工具的安装包由设备自己提供，运行环境与依赖由电脑提供（要有 [uv](https://docs.astral.sh/uv/)）：
+
+| 安装包 | 内容 | 从哪里装 |
+|---|---|---|
+| `stick` | 硬件层主机工具：命令行 `stick`、MCP 服务 `stick-mcp` | 默认从设备（`http://<设备地址>/sdk/`），最新版在 [Releases](https://github.com/kk8o/keyling/releases/latest) |
+| `stick-sdk` | 软件层 SDK：按屏幕坐标操作、拟人输入、MCP 服务 `stick-sdk`（Windows） | 同上；装的时候要用 `--with` 一起给 `stick` |
+
+见 [接入 AI Agent](https://keyling.dev/docs/agent) 与 [软件层 SDK](https://keyling.dev/docs/sdk)。
+
+## 文档
+
+| 想做什么 | 去哪里 |
+|---|---|
+| 使用说明：安装、配网、宏、Agent、SDK、HTTP 接口、Lua 应用、排错 | <https://keyling.dev/docs/> |
+| 接口定义（OpenAPI 3.1） | 设备上的 `/openapi.json`，源文件 [`web/spec/openapi.json`](web/spec/openapi.json) |
+| 设计与实现细节 | [`docs/design.md`](docs/design.md)、[`docs/interfaces.md`](docs/interfaces.md)、[`docs/lua.md`](docs/lua.md)、[`docs/ui-arch.md`](docs/ui-arch.md) |
+| 从一块新开发板自己编译 | [`docs/getting-started.md`](docs/getting-started.md) |
+
+## 仓库结构
 
 | 目录 | 内容 |
 |---|---|
 | `firmware/` `components/` `partitions.csv` | 固件（ESP-IDF v6.1.1）：`firmware/kernel` 内核、`firmware/rescue` 恢复固件，`components/` 是共用组件 |
-| `apps/` `examples/` | 设备上的 Lua 应用与示例宏 |
+| `apps/` `examples/` | 设备上的 Lua 应用（宏播放器、时钟等）与示例宏 |
+| `host/` | 硬件层主机工具 Python 包 `stick`：设备客户端、命令行、`stick-mcp`、假设备 |
+| `sdk/` | 软件层 SDK `stick_sdk`：计划、编译、执行、核对，`stick-sdk` 命令行与 MCP |
+| `web/` | 设备自带的网页（宏、积木编辑器、接口调试、设置） |
+| `site/` `deploy/` | 官网 keyling.dev（Astro 静态站，中英双语）与部署脚本 |
 | `tools/` | 字库、图标、界面样张生成脚本 |
-| `host/` | 主机工具 Python 包 `stick`：设备客户端、命令行、`stick-mcp`、假设备 |
-| `web/` | 设备自带的网页（存储区 `/fs/www/`） |
-| `sdk/` | 软件层 `stick_sdk`：计划、编译、执行、核对，`stick-sdk` 命令行与 MCP |
-| `site/` `deploy/` | 官网 keyling.dev（静态站：首页、在线安装、文档）与部署脚本 |
 | `docs/` | 设计、接口、Lua API、各阶段实测记录 |
 
-代号：仓库、命令行、包名、协议头里沿用早期代号 `stick` / esp-stick。
+仓库、命令行、包名与协议头沿用早期代号 `stick` / esp-stick。
 
-## 硬件
-
-基于微雪 ESP32-S3-LCD-1.47 开发板（ESP32-S3R8，16 MB Flash，8 MB PSRAM，1.47 寸 172×320 屏，TF 卡，USB-A）。
-
-## 开始
-
-**只想用**：在 <https://keyling.dev/install> 用浏览器给开发板装官方固件，不用装开发环境；使用说明见 <https://keyling.dev/docs/>。
-
-**自己编译，从一块新开发板做起**：按 [`docs/getting-started.md`](docs/getting-started.md) 走：装工具、生成签名密钥、USB 首刷、配网、装内核、接 Agent。
-
-已经有设备、只想跑测试和命令行：
+## 开发
 
 ```powershell
-# 主机工具与测试（假设备，不碰真机）
-cd host
-uv run pytest -q
-
-# 找到并配对设备：屏幕显示 4 位数字，单击 BOOT 允许
-uv run stick ls
-uv run stick pair
-
+# 主机工具（假设备，不碰真机）
+cd host; uv run pytest -q
 # SDK
-cd ..\sdk
-uv sync
-uv run stick-sdk screen
+cd ..\sdk; uv sync; uv run pytest -q
+# 设备网页
+cd ..\web; npm install; node --test
 ```
 
-固件的构建、首刷与日常更新见 `docs/design.md`、`docs/interfaces.md` 与 `CLAUDE.md`；Lua 应用见 `docs/lua.md`；SDK 见 `sdk/README.md`。
+固件构建、签名与经 Wi-Fi 更新：`uv run --project host stick deploy`（见 [`docs/getting-started.md`](docs/getting-started.md) 与 [`CLAUDE.md`](CLAUDE.md)）。
 
 ## 负责任地使用
 
@@ -65,4 +108,4 @@ uv run stick-sdk screen
 
 ## 许可
 
-MIT，见 `LICENSE`。第三方组件见 `THIRD_PARTY.md`。
+MIT，见 [`LICENSE`](LICENSE)。第三方组件见 [`THIRD_PARTY.md`](THIRD_PARTY.md)。

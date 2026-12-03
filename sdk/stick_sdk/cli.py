@@ -26,7 +26,7 @@ from stick.client import StickError
 from . import run as R
 from . import gainstore, selftest
 from .plan import Plan
-from .screen import Display, Rect, Screen, WindowQuery
+from .screen import Screen, WindowQuery
 
 # 测试注入点：返回替身 Screen 的工厂；None = 真屏幕
 SCREEN: Optional[Callable[[], Screen]] = None
@@ -93,9 +93,9 @@ def _preview_text(r: dict) -> str:
     approx = "（含闭环，估计）" if st.get("approx") else ""
     lines = [f"规划 {_s(r['planned_ms'])}{approx}，{len(segs)} 段，{recs} 条记录，同步点 {r.get('syncs', 0)} 个"
              + (f"，编译 {r['compile_ms']} ms" if "compile_ms" in r else "")]
-    for k, s in enumerate(segs):
-        a, b = s["steps"]
-        rng = f"{a + 1}" if b <= a + 1 else f"{a + 1}–{b}"
+    for k, s in enumerate(segs, 1):
+        a, b = s["steps"]                       # 从 1 起、含两端
+        rng = f"{a}" if b <= a else f"{a}–{b}"
         lines.append(f"  段 {k}：步骤 {rng}，{s['records']} 条，{_s(s['planned_ms'])}"
                      + ("，之后同步" if s.get("sync") else ""))
     lines.append(f"按住 ms：{_dist(st.get('dwell_ms'))}；键间隔 ms：{_dist(st.get('flight_ms'))}；"
@@ -239,17 +239,6 @@ def cmd_selftest(a) -> int:
     return 0 if r["ok"] else 1
 
 
-def _display_of(r: Rect, displays: list[Display]) -> Optional[str]:
-    """与窗口矩形重叠面积最大的显示器（同 mcp_server 的 windows 工具）。"""
-    best, area = None, 0
-    for d in displays:
-        w = min(r.right, d.rect.right) - max(r.left, d.rect.left)
-        h = min(r.bottom, d.rect.bottom) - max(r.top, d.rect.top)
-        if w > 0 and h > 0 and w * h > area:
-            best, area = d, w * h
-    return None if best is None else ("primary" if best.primary else "secondary")
-
-
 _WHERE = {"primary": "主屏", "secondary": "副屏", None: "不在屏上"}
 
 
@@ -264,13 +253,8 @@ def cmd_windows(a) -> int:
             q.check()
         except ValueError as e:
             raise StickError("bad_args", str(e)) from None
-    displays = s.displays()
-    fg = s.backend.foreground()
-    hits = [w for w in s.backend.windows() if q is None or q.matches(w)]
-    out = [{"hwnd": w.hwnd, "title": w.title, "class": w.cls, "process": w.process, "rect": w.rect.to_json(),
-            "client": w.client.to_json(), "foreground": w.hwnd == fg, "display": _display_of(w.rect, displays)}
-           for w in hits[:a.limit]]
-    r = {"ok": True, "windows": out, "total": len(hits), "truncated": len(hits) > a.limit}
+    hits = s.windows(q)                         # 全部匹配项（算 total），再按 --limit 截
+    r = {"ok": True, "windows": hits[:a.limit], "total": len(hits), "truncated": len(hits) > a.limit}
 
     def human(r):
         if not r["windows"]:

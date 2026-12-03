@@ -15,8 +15,8 @@
     "dry_run": {"type": "boolean", "default": false, "description": "true 只编译不执行"},
     "verify": {"type": "boolean", "default": false,
                "description": "true 时执行期间用 Raw Input 核对设备实际发出的输入，结果多一个 verify 段（docs/sdk.md 第 8 节）；只在 Windows、设备插在本机时有效，否则 verify 为 {\"ok\": null, \"skipped\": 原因}，不影响执行结果"},
-    "checkpoint_ms": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 200,
-                      "description": "巡检间隔（毫秒）：执行期间每隔这么久在本机检查一次前提 guard，不满足就急停；0 = 只在开始前查"},
+    "checkpoint_ms": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 20, "maximum": 600000}], "default": 200,
+                      "description": "巡检间隔（毫秒）：执行期间每隔这么久在本机检查一次前提 guard，不满足就急停；0 = 只在开始前查，否则 20–600000"},
     "keyset": {"enum": ["87", "full"], "default": "87",
                "description": "key 步骤认哪些键：87 = 标准 87 键（字母、数字、F1–F12、编辑区、方向键、修饰键、MENU）；full 放开 F13–F24、NUMLOCK（自检与演练用）"},
     "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}

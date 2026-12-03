@@ -28,13 +28,38 @@ The SDK works purely with coordinates and does not recognize UI elements. Workin
 | Requirement | Details |
 |---|---|
 | OS | Windows. Reading displays, windows, and the cursor is currently implemented only for Windows |
-| Location | Runs on **the computer the device is plugged into**: the SDK reads the local screen and windows. The SDK detects whether the device is plugged in locally (`device_local` in the MCP tool `screen`); if it isn't, only the primary display can be targeted, and secondary-display pointing and post-run verification are unavailable |
+| Location | Runs on **the computer the device is plugged into**: the SDK reads the local screen and windows. The SDK detects whether the device is plugged in locally (`device_local` in the MCP tool `screen` and in run results); if it isn't, coordinates refer to the primary display of the device's computer, secondary-display pointing and post-run verification are unavailable, and plans with a `guard` or a window `frame` fail with `not_local` without running |
 | Device | Already set up on Wi-Fi and paired with the host tools. See [The stick command line](/en/docs/cli) |
-| Environment | Git and uv. The SDK currently runs from the repository; the device does not ship its install package |
+| Environment | The computer provides the runtime and dependencies: it needs uv, which downloads Python and third-party dependencies from the internet on first install. The device serves the SDK and host tools packages itself; for the latest version, get them from GitHub Releases. To change the SDK or run the examples, run it from the repository, which also needs Git |
 
-> **Note** The SDK really moves the cursor, clicks, and types. Confirm the foreground window is the right one before running. Pressing the device's BOOT button triggers an emergency stop at any time.
+> **Note** The SDK really moves the cursor, clicks, and types. Confirm the foreground window is the right one before running. While a plan is running (the device is armed and sending output), pressing the device's BOOT button triggers an emergency stop. When idle, a BOOT click is not an emergency stop; it goes to the app on the device (the macro player, for example, runs the current macro).
 
 ## Install
+
+The SDK has two install sources that complement each other: by default, install it from the device, where the package is updated with the device web app and matches this device's firmware; GitHub Releases publish the latest version, so you can use a newer SDK before the device is updated.
+
+**From the device (default).** The device web app serves two install packages, the SDK and the host tools; their file names are in `http://<device-address>/llms.en.txt`. The SDK depends on the host tools, so give both packages together (`--with`), never the SDK package alone, or uv looks up an unrelated package of the same name on PyPI:
+
+```powershell
+$dev = "http://192.168.1.50"
+$sdk = "$dev/sdk/stick_sdk-x.y.z-py3-none-any.whl"
+$whl = "$dev/sdk/stick-x.y.z-py3-none-any.whl"
+uvx --from $sdk --with $whl stick-sdk screen
+```
+
+**From GitHub (latest version).** The assets of a [GitHub Release](https://github.com/kk8o/keyling/releases/latest) include the same two packages; give them together in the same way:
+
+```powershell
+$ver = "0.1.1"   # use the latest version on the Releases page
+$rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
+$sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
+$whl = "$rel/stick-$ver-py3-none-any.whl"
+uvx --from $sdk --with $whl stick-sdk screen
+```
+
+The version on GitHub may be newer than the device firmware: if it uses an endpoint the device doesn't have yet, it reports `unsupported`; update the firmware first ([Updates and recovery](/en/docs/update-recovery)).
+
+**From the repository (for development).** To change the SDK or run the example plans and tests:
 
 ```powershell
 git clone https://github.com/kk8o/keyling C:\Projects\keyling
@@ -122,7 +147,13 @@ Coordinates are physical screen pixels, with `(0, 0)` at the top-left of the pri
 
 ### Guard checks
 
-`guard` is checked once before the run and again every `checkpoint_ms` milliseconds during it (200 by default). If a check fails, the SDK triggers an emergency stop immediately: the device clears its queue, releases all keys, and disarms. The result is `guard_failed`, along with which segment the run had reached. Guard checks only read local window information and do not interrupt the device.
+`guard` is checked once before the run and again every `checkpoint_ms` milliseconds during it (200 by default). If a check fails, the SDK triggers an emergency stop immediately: the device clears its queue, releases all keys, and disarms. The result is `guard_failed`, along with which segment the run had reached (numbered from 1). Guard checks only read local window information and do not interrupt the device.
+
+### Device not on this computer
+
+`guard` and a window `frame` both look at windows on the computer running the SDK. When the device is plugged into another computer, the foreground and window positions found here have nothing to do with the device's computer: a foreground check could pass here while the keys go into the other computer's foreground window. So in that case any plan with a `guard` or a window `frame` fails with `not_local` and nothing runs (`dry_run` included).
+
+To fix it, plug the device into the computer running the SDK, or run the SDK on the computer the device is plugged into. If neither is practical, drop `guard` and the window `frame` and use only physical pixel coordinates on the primary display of the device's computer (a `frame` in `rect` form is fine), and check that computer's foreground window yourself before running.
 
 ### Style
 
@@ -163,11 +194,19 @@ When the device is plugged in locally, `selftest` presses F13–F17 and moves th
 
 ## For agents
 
-The SDK includes an MCP server, `stick-sdk-mcp`. It is already registered in `.mcp.json` at the repository root, so any MCP-capable agent opened in the repository can use it. To configure it manually:
+The SDK includes an MCP server, `stick-sdk-mcp`. To register it with Claude Code (`$dev`, `$sdk` and `$whl` as in Install above, from the device or from GitHub):
+
+```powershell
+claude mcp add stick-sdk -e STICK_URL=$dev -- uvx --from $sdk --with $whl stick-sdk-mcp
+```
+
+The device's `llms.en.txt` has the same command with the file names filled in. When running from the repository, `.mcp.json` at the repository root already registers it, so any MCP-capable agent opened in the repository can use it; to configure it manually:
 
 ```json
-{"mcpServers": {"stick-sdk": {"command": "uv", "args": ["run", "--project", "sdk", "stick-sdk-mcp"]}}}
+{"mcpServers": {"stick-sdk": {"command": "uv", "args": ["run", "--no-sync", "--project", "sdk", "stick-sdk-mcp"]}}}
 ```
+
+`--no-sync` skips re-syncing the environment at startup: while an MCP server is running, uv cannot replace the program files it is using, and startup would fail. Run `uv sync` once in the `sdk` directory before first use.
 
 | Tool | Description |
 |---|---|
@@ -235,6 +274,6 @@ For Python tests, use `stick_sdk.sim.Sim`. It has the same interface as a real s
 ## Limits
 
 - Reading the screen and windows is supported only on Windows.
-- The absolute pointer covers only the primary display; secondary displays rely on the feedback loop, which needs the device plugged in locally. When the device is not local, only the primary display can be targeted.
+- The absolute pointer covers only the primary display; secondary displays rely on the feedback loop, which needs the device plugged in locally. When the device is not local, only the primary display can be targeted, and `guard` and window `frame` are unavailable (`not_local`).
 - The SDK does not recognize UI elements, read screen content, or compare screenshots.
 - Hardware-layer rate limits and leases still apply. See [Safety and limits](/en/docs/safety).

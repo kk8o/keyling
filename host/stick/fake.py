@@ -930,6 +930,35 @@ class FakeDevice:
         if (cmd == "select" or (cmd == "run" and name is not None)) and (
                 not isinstance(name, str) or where not in ("fs", "sd")):
             return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "message": f"{cmd} 要带 name（字符串），where 只认 fs / sd"})
+        if cmd == "plan":   # 试走：不发 HID、不改当前宏、不停正在跑的（同 main.lua 的 plan；trace 只给步骤摘要）
+            if "doc" in d:
+                doc = d["doc"]
+                if isinstance(doc, str):
+                    try:
+                        doc = json.loads(doc)
+                    except ValueError:
+                        return self.emit(APP_MACRO, {"ev": "plan", "ok": False, "message": "doc 不是合法 JSON"})
+                errs = macromod.validate(doc)
+                if errs:
+                    return self.emit(APP_MACRO, {"ev": "plan", "ok": False, "name": doc.get("name") if isinstance(doc, dict) else None,
+                                                 "message": errs[0]})
+                pname, pwhere = doc.get("name"), None
+            else:
+                if not isinstance(name, str) or where not in ("fs", "sd"):
+                    return self.emit(APP_MACRO, {"ev": "plan", "ok": False, "message": "plan 要带 name（字符串）或 doc"})
+                doc, err = self._macro_load(where, name)
+                if err:
+                    return self.emit(APP_MACRO, {"ev": "plan", "ok": False, "name": name, "message": err})
+                pname, pwhere = name, where
+            limit = d.get("trace", 20)
+            steps = doc.get("steps") or []
+            ev = {"ev": "plan", "ok": True, "name": pname, "where": pwhere, "mode": doc.get("mode", "once"),
+                  "objects": macromod.count_steps(doc), "total": macromod.expand_count(doc), "est_ms": 0,
+                  "trace": [f"{i + 1} {json.dumps(s, ensure_ascii=False)}" for i, s in enumerate(steps[:limit])]}
+            if d.get("json"):
+                js = json.dumps(doc, ensure_ascii=False)
+                ev.update(json=js, json_bytes=len(js.encode()))
+            return self.emit(APP_MACRO, ev)
         if cmd in ("select", "reload") and m["state"] == "running":
             self.macro_halt("host" if cmd == "select" else "reload")
         if cmd == "select" or cmd == "reload":

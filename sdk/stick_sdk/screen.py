@@ -392,6 +392,17 @@ def _describe(w: WinInfo) -> str:
 
 
 # ---- 坐标系 ----
+def _display_of(r: Rect, displays: list[Display]) -> Optional[str]:
+    """窗口所在显示器：与窗口矩形重叠面积最大的那块（同 MonitorFromWindow 的思路）；一块都不重叠（如最小化）→ None。"""
+    best, area = None, 0
+    for d in displays:
+        w = min(r.right, d.rect.right) - max(r.left, d.rect.left)
+        h = min(r.bottom, d.rect.bottom) - max(r.top, d.rect.top)
+        if w > 0 and h > 0 and w * h > area:
+            best, area = d, w * h
+    return None if best is None else ("primary" if best.primary else "secondary")
+
+
 _FITS = ("contain", "stretch")
 _AREAS = ("client", "window")
 
@@ -534,6 +545,30 @@ class Screen:
             if query.matches(w):
                 return Window(w, query, self)
         return None
+
+    def windows(self, query=None, limit: Optional[int] = None) -> list[dict]:
+        """可见的顶层窗口，Z 序从上到下（第一个最靠前）。query：WindowQuery、计划 JSON 的窗口条件 dict，或 None（全部）；
+        limit：最多几个（None = 全部）。每项 {"hwnd","title","class","process","rect","client","foreground","display"}，
+        rect / client 是屏幕物理像素 [l,t,r,b]；display 是所在显示器 "primary" / "secondary"，不在任何显示器上（如最小化）为 None。
+        条件格式不对抛 ValueError。MCP 的 windows 工具与命令行 stick-sdk windows 用它。"""
+        if isinstance(query, dict):
+            query = WindowQuery.from_json(query)
+        elif query is not None:
+            query.check()
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            raise ValueError(f"limit 要是正整数，不是 {limit!r}")
+        displays = self.displays()
+        fg = self.backend.foreground()
+        out = []
+        for w in self.backend.windows():
+            if query is not None and not query.matches(w):
+                continue
+            if limit is not None and len(out) >= limit:
+                break
+            out.append({"hwnd": w.hwnd, "title": w.title, "class": w.cls, "process": w.process,
+                        "rect": w.rect.to_json(), "client": w.client.to_json(), "foreground": w.hwnd == fg,
+                        "display": _display_of(w.rect, displays)})
+        return out
 
     def foreground(self) -> Optional[Window]:
         h = self.backend.foreground()

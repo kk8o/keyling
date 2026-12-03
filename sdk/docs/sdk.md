@@ -58,9 +58,9 @@
 | `dry_run` | 可选，`true` 只编译不执行，返回段、规划时长与统计（5a） |
 | `verify` | 可选，`true` 时用 Raw Input 核对设备实际发出的输入（第 8 节），结果多一个 `verify` 段；只在 Windows、设备插在本机时有效 |
 | `style` | `{"kind":"robot"}`（默认）或 `{"kind":"human","wpm":55,"typos":0,"think":[150,600],"seed":N}`；步骤可以覆盖（见 5a） |
-| `guard` | 前提，执行前查一次、执行期间按巡检间隔再查；不满足就急停并报 `guard_failed`。`foreground`：前台窗口按 `class` / `process` / `title`（+`match`: `exact` `contains`）匹配；`within`：所有坐标必须落在给定窗口（或其客户区）里 |
-| `frame` | 坐标系。省略时 `at` / `path` 是屏幕物理像素；给了就是这个窗口区域里的单位坐标，`fit`：`contain`（等比居中）或 `stretch`，`margin` 像素边距 |
-| `checkpoint_ms` | 可选，巡检间隔（毫秒，默认 200，`0` = 只在开始前查） |
+| `guard` | 前提，执行前查一次、执行期间按巡检间隔再查；不满足就急停并报 `guard_failed`。`foreground`：前台窗口按 `class` / `process` / `title`（+`match`: `exact` `contains`）匹配；`within`：所有坐标必须落在给定窗口（或其客户区）里。查的是本机窗口：设备不在本机时报 `not_local`（第 6 节） |
+| `frame` | 坐标系。省略时 `at` / `path` 是屏幕物理像素；给了就是这个窗口区域（`window`，设备不在本机时报 `not_local`）或屏幕矩形（`rect`）里的单位坐标，`fit`：`contain`（等比居中）或 `stretch`，`margin` 像素边距 |
+| `checkpoint_ms` | 可选，巡检间隔（毫秒，默认 200，`0` = 只在开始前查，否则 20–600000） |
 | `keyset` | 可选，`key` 步骤认哪些键：`"87"`（默认）= 标准 87 键（26 字母、10 数字、F1–F12、ESC BACKSPACE TAB SPACE ENTER、11 个标点键、CAPSLOCK、PRINTSCREEN SCROLLLOCK PAUSE、INSERT HOME PGUP DELETE END PGDN、4 个方向键、8 个修饰键、MENU）；`"full"` 放开 F13–F24、NUMLOCK，只给体检与演练用。`type` 只用美式布局 ASCII，本来就都在 87 键里；`timeline` 原样下发，不受限 |
 | `steps` | 步骤数组 |
 
@@ -88,7 +88,7 @@ JSON Schema 放 `docs/plan-schema.json`，与本文同步修订。它是 platfor
 ```python
 from stick_sdk import connect, Human
 
-with connect() as dev:                                   # 解锁、续期；退出必松开并上锁
+with connect() as dev:                                   # 建会话不解锁；执行计划时才按需解锁、续期；退出必松开并上锁
     paint = dev.screen.window(cls="MSPaintApp")
     canvas = paint.frame(units=(400, 300), fit="contain", margin=40)   # 默认客户区
     with dev.plan(guard=paint.foreground(), frame=canvas) as p:
@@ -101,7 +101,7 @@ with connect() as dev:                                   # 解锁、续期；退
 dev.stop()                                               # 任何时候：立即急停
 ```
 
-- `dev.screen`：显示器布局（`EnumDisplayMonitors`）、窗口查找、`Region`（`frame` / `point` / `contains`）。DPI 感知在包导入时设好（每显示器 v2）。
+- `dev.screen`：显示器布局（`EnumDisplayMonitors`）、窗口查找（`window` / `find` / `windows`）、`Window`（`frame` / `point` / `foreground` / `within`）、`Frame`（单位坐标 → 像素）、`Rect`（`contains`）。DPI 感知在包导入时设好（每显示器 v2）。读的都是**本机**：设备插在另一台电脑上时它们说的不是设备那台电脑（第 6 节「设备不在本机」）。
 - `dev.plan(...)` 返回编排器；方法与第 3 节步骤一一对应。`p.to_json()` 得到第 3 节的 JSON；`Plan.from_json(d)` 反过来。
 - `p.compile()` 只编译不执行，返回段列表与规划时长，便于测试和预览。
 
@@ -142,37 +142,52 @@ dev.stop()                                               # 任何时候：立即
 
 ## 6. 执行
 
-- **会话**：开始时解锁（时长 = 规划时长 + 15 秒，≤ 600），执行中按硬件层 `ops.Lease` 的规则续期；退出时正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm）。执行中出错或巡检不满足才急停（disarm）。
+- **会话**：建会话（`with connect()`）不解锁、不连设备；执行计划时才按需解锁（租约剩余不够规划时长 + 15 秒时，≤ 600 秒），执行中按硬件层 `ops.Lease` 的规则续期；退出时正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm）。执行中出错或巡检不满足才急停（disarm）。
 - **同步点**：等已下发的段执行完、读本机光标、交回编译器算下一步（闭环指向）。只有这里会停下等设备。
-- **巡检**：开始前查一次前提 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到哪一段。巡检只读本机窗口信息，不打断设备。
+- **巡检**：开始前查一次前提 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到第几段（`segment`，从 1 起）。巡检只读本机窗口信息，不打断设备。
 - **流水线**：同步点之外，段一产出就下发（队列满了才等），设备连续执行，段与段之间没有往返空档。
-- **标签**：每段带 `tag = <run_id>.<段号>`，结果与轨迹能对上设备的 `batch`。
+- **标签**：每段带 `tag = <run_id>.<段号>`（段号从 1 起），结果与轨迹能对上设备的 `batch`。运行编号 `run_id` 是 `r_YYYYMMDD_HHMMSS_xxxx`（`xxxx` 是 4 位小写字母或数字）。
+- **设备不在本机**：`connect()` 判断出设备插在另一台电脑上（`device_local` 为 `false`）时，屏幕坐标指的是那台电脑的主屏（绝对指针只覆盖主屏），而本层读到的显示器、窗口、前台、光标都是本机的。所以：副屏报 `no_pointing`；`verify` 跳过；用了 `guard` 或窗口 `frame` 的计划一律报 `not_local`、什么都不执行（`dry_run` 也报），免得前台检查在本机「通过」、按键却打进那台电脑的前台窗口。只用主屏物理像素坐标（或 `rect` 形式的 `frame`）的计划照常执行，执行前由人确认那台电脑的前台。
 - **结果**：
 
 ```json
-{"ok": true, "run": "r_20261130_1530_ab12", "planned_ms": 8949, "elapsed_ms": 9063,
- "segments": [{"seq": 6, "tag": "r_20261130_1530_ab12.0", "records": 1950, "planned_ms": 8949,
-               "checkpoint": null}],
- "cursor": [1500, 600], "stopped": null}
+{"ok": true, "run": "r_20261130_153012_ab12", "planned_ms": 8949, "elapsed_ms": 9063, "seed": null,
+ "segments": [{"seq": 6, "tag": "r_20261130_153012_ab12.1", "records": 1950, "planned_ms": 8949,
+               "steps": [1, 24], "checkpoint": null, "sync": false}],
+ "cursor": [1500, 600], "stopped": null, "syncs": 0, "pointing": [],
+ "guard_checks": 46, "renewals": 0, "device_local": true}
 ```
 
-失败时 `ok:false`，`error` 为下表之一，`step` 是出错的第几步（从 1 起）。
+| 字段 | 说明 |
+|---|---|
+| `run` | 运行编号；段的 `tag` 是 `<run>.<段号>`，段号从 1 起 |
+| `segments` | 下发的各段；`steps` 是这段覆盖的 `[第一步, 最后一步]`（从 1 起，含两端），`sync` 表示这段后面是同步点 |
+| `syncs` `pointing` | 同步点往返次数、每个闭环目标的明细（没有副屏闭环时为 `0` 与 `[]`） |
+| `guard_checks` | 巡检次数（含开始前那一次；没有 `guard` 为 0） |
+| `renewals` | 执行中租约续期次数 |
+| `device_local` | 设备是否插在本机：`true` / `false` / `null`（不知道，如替身屏幕）；成功、失败、`dry_run` 都带 |
+| `app_paused` `resume` | 只在 `run_plan` / MCP 里、连过设备时有 `app_paused`：收尾后设备上应用的 HID 是否处于急停暂停（执行中急停过才是 `true`）；MCP 为 `true` 时另给 `resume`（怎么恢复） |
+| `verify` | 计划带 `verify` 时的核对结论（第 8 节） |
+
+失败时 `ok:false`，`error` 为下表之一，`step` 是出错的第几步（从 1 起）；执行中失败另带 `segment`（执行到第几段，从 1 起）、`guard_checks`、`stopped`。
 
 | 码 | 含义 |
 |---|---|
+| `not_local` | 设备不在本机，计划却用了 `guard` 或窗口 `frame`（带 `uses`）；什么都不执行 |
 | `guard_failed` | 前提不满足（带哪一项、第几次巡检） |
 | `unreachable_point` | 坐标不在任何显示器内 |
 | `no_pointing` | 无法按坐标操作 |
 | `bad_plan` `bad_text` | 计划格式或文字不合法 |
 | `not_reached` | 闭环指向在上限步数内没到达 |
-| 硬件层的码 | `hid_locked` `not_mounted` `queue_full` `hid_stopped` `hid_lease_expired` `unreachable` 等，原样透出 |
+| 硬件层的码 | `hid_locked` `not_mounted` `hid_stopped` `hid_lease_expired` `unreachable` 等，原样透出（设备队列满时 SDK 自己等空间再传，不报 `queue_full`） |
 
 ## 7. 给 Agent（MCP，`stick-sdk-mcp`）
 
 | 工具 | 说明 |
 |---|---|
-| `screen` | 显示器布局、绝对指针覆盖范围、前台窗口、按条件找窗口（返回客户区矩形） |
-| `run_plan` | 交第 3 节的 JSON，一次执行完，返回第 6 节的结果 |
+| `screen` | 显示器布局、绝对指针覆盖范围、前台窗口、光标、`device_local`；按条件找窗口（返回客户区矩形） |
+| `windows` | 可见顶层窗口（Z 序从上到下，每项带所在显示器），可按条件过滤、`limit` 截断；即 `Screen.windows()` |
+| `run_plan` | 交第 3 节的 JSON，一次执行完，返回第 6 节的结果。先校验计划，设备惰性连接：`dry_run`、坏计划、`not_local` 不碰网络 |
 | `move_to` `click_at` `drag_path` `type_text` `press_keys` `scroll` | 一步的计划，参数与步骤相同（便于简单操作） |
 | `stop` | 立即急停 |
 
@@ -204,7 +219,7 @@ dev.stop()                                               # 任何时候：立即
 
 ```
 stick_sdk/
-  screen.py      显示器、窗口、Region、DPI
+  screen.py      显示器、窗口、Frame、DPI
   plan.py        编排器、步骤、JSON 双向、校验（docs/plan-schema.json）
   compile.py     坐标换算、指向策略、风格、收尾、分段
   run.py         会话 connect()、执行、巡检、流水线、结果
@@ -218,7 +233,7 @@ examples/        pelican.py 等
 
 | 包 | 只碰 | 内容 | 怎么验 |
 |---|---|---|---|
-| A 屏幕 | screen.py | 显示器与窗口枚举、Region 与 frame 换算、DPI | 本机单测（只读系统信息） |
+| A 屏幕 | screen.py | 显示器与窗口枚举、Frame 换算、DPI | 本机单测（只读系统信息） |
 | B 计划 | plan.py、docs/plan-schema.json | 编排器、JSON 双向、静态校验 | 往返无损、坏计划报错 |
 | C 编译与执行 | compile.py、run.py | 指向策略、风格、分段、会话、巡检、流水线 | 假设备 + 替身屏幕；本机 verify |
 | D 接入 | mcp_server.py、examples/、README | MCP 工具、示例、删 intents | MCP 冒烟、示例在本机跑通 |

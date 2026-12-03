@@ -28,13 +28,38 @@ SDK 只按坐标操作，不识别界面元素。「保存按钮在哪」由 Age
 | 条件 | 说明 |
 |---|---|
 | 系统 | Windows。读取显示器、窗口、光标目前只有 Windows 的实现 |
-| 位置 | 运行在**插着设备的那台电脑**上：SDK 读的是本机的屏幕与窗口。SDK 会自动判断设备在不在本机（MCP 工具 `screen` 的 `device_local`）；不在本机时只能操作主屏，副屏闭环指向与执行后核对都用不了 |
+| 位置 | 运行在**插着设备的那台电脑**上：SDK 读的是本机的屏幕与窗口。SDK 会自动判断设备在不在本机（MCP 工具 `screen` 与执行结果里的 `device_local`）；不在本机时坐标指的是设备那台电脑的主屏，副屏闭环指向与执行后核对都用不了，带 `guard` 或窗口 `frame` 的计划报 `not_local`、不执行 |
 | 设备 | 已配网，并且主机工具已经与它配对，见 [命令行 stick](/docs/cli) |
-| 环境 | Git、uv。SDK 目前从仓库运行，设备上不带它的安装包 |
+| 环境 | 电脑提供运行环境与依赖：要有 uv，第一次安装时 uv 从网上取 Python 与第三方依赖。SDK 与主机工具的安装包由设备自己提供，要最新版从 GitHub Release 取；要改 SDK 或跑示例时从仓库运行，另需 Git |
 
-> **注意** SDK 会真的移动光标、点击、打字。运行前确认前台窗口是对的；任何时候按一下设备的 BOOT 键都会急停。
+> **注意** SDK 会真的移动光标、点击、打字。运行前确认前台窗口是对的；执行期间（设备已解锁、正在输出）按一下设备的 BOOT 键就会急停。空闲时单击 BOOT 不是急停，会交给设备上的应用（如宏播放器运行当前宏）。
 
 ## 安装
+
+SDK 有两个安装途径，互为补充：默认从设备装，安装包随设备网页更新，和这台设备的固件对应；GitHub Release 发布最新版，设备还没更新时也能用上新的 SDK。
+
+**从设备装（默认）。** 设备网页上同时有 SDK 与主机工具两个安装包，文件名见 `http://<设备地址>/llms.txt`。SDK 依赖主机工具，两个包要一起给（`--with`），不要只给 SDK 包，否则 uv 会去 PyPI 找同名的别人的包：
+
+```powershell
+$dev = "http://192.168.1.50"
+$sdk = "$dev/sdk/stick_sdk-x.y.z-py3-none-any.whl"
+$whl = "$dev/sdk/stick-x.y.z-py3-none-any.whl"
+uvx --from $sdk --with $whl stick-sdk screen
+```
+
+**从 GitHub 装（最新版）。** 在 [GitHub Release](https://github.com/kk8o/keyling/releases/latest) 的附件里有同样两个安装包，同样要一起给：
+
+```powershell
+$ver = "0.1.1"   # 换成 Release 页上的最新版本号
+$rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
+$sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
+$whl = "$rel/stick-$ver-py3-none-any.whl"
+uvx --from $sdk --with $whl stick-sdk screen
+```
+
+GitHub 上的版本可能比设备上的固件新：新版用到设备还没有的接口时会报 `unsupported`，先更新固件（[更新与恢复](/docs/update-recovery)）。
+
+**从仓库运行（开发用）。** 要改 SDK、跑示例计划或测试时：
 
 ```powershell
 git clone https://github.com/kk8o/keyling C:\Projects\keyling
@@ -122,7 +147,13 @@ Start-Sleep 3; uv run stick-sdk run examples/plans/notepad_hello.json --verify
 
 ### 巡检
 
-`guard` 在开始前检查一次，执行期间每 `checkpoint_ms` 毫秒再检查一次，默认 200。不满足时立即急停：设备清空队列、松开全部键、上锁，返回 `guard_failed` 并说明执行到了哪一段。巡检只读本机的窗口信息，不打断设备。
+`guard` 在开始前检查一次，执行期间每 `checkpoint_ms` 毫秒再检查一次，默认 200。不满足时立即急停：设备清空队列、松开全部键、上锁，返回 `guard_failed` 并说明执行到了第几段（从 1 起）。巡检只读本机的窗口信息，不打断设备。
+
+### 设备不在本机
+
+`guard` 与窗口 `frame` 查的都是跑 SDK 的这台电脑上的窗口。设备插在另一台电脑上时，这里查到的前台与窗口位置和设备那台电脑无关：前台检查会在这里「通过」，按键却打进那台电脑的前台窗口。所以这时带 `guard` 或窗口 `frame` 的计划一律报 `not_local`，什么都不执行（`dry_run` 也一样）。
+
+改法：把设备插到跑 SDK 的电脑上，或在设备插着的那台电脑上运行 SDK。不方便时，去掉 `guard` 与窗口 `frame`，只用设备那台电脑主屏上的物理像素坐标（`frame` 可以用 `rect` 形式），执行前自己确认那台电脑的前台窗口。
 
 ### 风格
 
@@ -163,11 +194,19 @@ Start-Sleep 3; uv run stick-sdk run examples/plans/notepad_hello.json --verify
 
 ## 给 Agent 用
 
-SDK 自带 MCP 服务 `stick-sdk-mcp`。仓库根目录的 `.mcp.json` 已经注册了它，在仓库目录里打开支持 MCP 的 Agent 即可使用。手动配置：
+SDK 自带 MCP 服务 `stick-sdk-mcp`。注册给 Claude Code（`$dev`、`$sdk`、`$whl` 同上「安装」，从设备取或从 GitHub 取都行）：
+
+```powershell
+claude mcp add stick-sdk -e STICK_URL=$dev -- uvx --from $sdk --with $whl stick-sdk-mcp
+```
+
+设备上的 `llms.txt` 里有填好文件名的同一条命令。从仓库运行时，仓库根目录的 `.mcp.json` 已经注册了它，在仓库目录里打开支持 MCP 的 Agent 即可使用；手动配置：
 
 ```json
-{"mcpServers": {"stick-sdk": {"command": "uv", "args": ["run", "--project", "sdk", "stick-sdk-mcp"]}}}
+{"mcpServers": {"stick-sdk": {"command": "uv", "args": ["run", "--no-sync", "--project", "sdk", "stick-sdk-mcp"]}}}
 ```
+
+`--no-sync` 让启动时不重新同步环境：MCP 服务开着时 uv 换不了它正在用的程序文件，会启动失败。第一次用之前先在 `sdk` 目录里 `uv sync` 一次。
 
 | 工具 | 说明 |
 |---|---|
@@ -235,6 +274,6 @@ with connect() as dev:                                   # 只配对了一台时
 ## 边界
 
 - 只支持 Windows 读取屏幕与窗口。
-- 绝对指针只覆盖主屏；副屏靠闭环，设备插在本机时才能用。设备不在本机时只能操作主屏。
+- 绝对指针只覆盖主屏；副屏靠闭环，设备插在本机时才能用。设备不在本机时只能操作主屏，也不能用 `guard` 与窗口 `frame`（报 `not_local`）。
 - 不识别界面元素，不读屏幕内容，不做截图比对。
 - 硬件层的限速与租约照常生效，见 [安全与边界](/docs/safety)。

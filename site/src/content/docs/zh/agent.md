@@ -76,7 +76,7 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 | `stick_push`、`stick_try`、`stick_eval` | Lua 应用的推送与调试 |
 | `stick_fs_*`、`stick_sd_*` | 存储区与 TF 卡文件 |
 
-会按键、重启、删除数据的工具带有破坏性标记，例如 `stick_hid_send`、`stick_macro_run`、`stick_sd_play`、`stick_fs_rm`、`stick_wifi_forget`。构建与更新固件的工具需要完整仓库，见 [自己编译固件](/docs/build)。
+会按键、重启、删除数据的工具带有破坏性标记，例如 `stick_hid_send`、`stick_macro_run`、`stick_msg`、`stick_eval`、`stick_sd_play`、`stick_reboot`、`stick_deploy`、`stick_fs_rm`、`stick_wifi_forget`。写好宏、真跑之前先用 `stick_macro_plan` 试走：报每步会发什么，不按键。构建与更新固件的工具需要完整仓库，见 [自己编译固件](/docs/build)。
 
 动作的写法：
 
@@ -121,4 +121,4 @@ Agent 也可以直接调 HTTP 接口：申请配对、签名、解锁、发动�
 
 ## 软件层 SDK
 
-要按屏幕坐标点击、拖动、打字，或检查前台窗口，用软件层的 `stick-sdk-mcp`。它运行在插着设备的那台电脑上，目前只支持 Windows。工具、安装与推荐流程见 [软件层 SDK](/docs/sdk)，计划的全部字段见 [计划格式](/docs/sdk-plan)。
+要按屏幕坐标点击、拖动、打字，或检查前台窗口，用软件层的 `stick-sdk-mcp`。它运行在插着设备的那台电脑上，目前只支持 Windows；设备同样自己提供它的安装包，`llms.txt` 里有填好文件名的安装命令。工具、安装与推荐流程见 [软件层 SDK](/docs/sdk)，计划的全部字段见 [计划格式](/docs/sdk-plan)。

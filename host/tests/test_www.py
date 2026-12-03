@@ -179,7 +179,8 @@ def test_llms_zh_en_match():
     zh = (src / "llms.txt").read_text(encoding="utf-8")
     en = (src / "llms.en.txt").read_text(encoding="utf-8")
     assert "/llms.en.txt" in zh.split("##")[0] and "/llms.txt" in en.split("##")[0]
-    assert zh.count("{{wheel}}") == en.count("{{wheel}}") == 3
+    assert zh.count("{{wheel}}") == en.count("{{wheel}}") == 4          # 主机工具：配对、试一下、stick-mcp、stick-sdk 的 --with
+    assert zh.count("{{sdk_wheel}}") == en.count("{{sdk_wheel}}") == 1  # 软件层 SDK（12-03 起随设备网页）
     assert zh.count("\n## ") == en.count("\n## ") and zh.count("\n### ") == en.count("\n### ")
     cmds = lambda t: [l.strip().replace("<设备地址>", "<device-address>") for l in t.splitlines() if re.match(r"^ {7}\S", l)]
     assert cmds(zh) == cmds(en) and len(cmds(en)) == 3

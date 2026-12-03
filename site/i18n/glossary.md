@@ -117,6 +117,7 @@
 | 键集 / 扩展键 | key set / extended keys（F13–F24、NUMLOCK） |
 | 点按（tap）/ 点击（click） | tap / click（「单击」只指 BOOT 手势） |
 | 试运行（宏） | test run（设备屏幕的徽章仍写「试跑」） |
+| 试走（宏，`stick macro plan` / `stick_macro_plan`：只报每步会发什么，不按键） | dry-walk |
 | 修订号（宏的 rev） | revision（不叫「版本号」：宏不带版本字段） |
 | 黑匣子（日志） | black-box log |
 | 开机原因 | reset reason |

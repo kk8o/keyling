@@ -15,15 +15,25 @@ from stick.mcp_server import client_for as _client
 from stick.mcp_server import tool_result as _do
 
 from . import run
-from .screen import Display, Rect, Screen, WindowQuery
+from .screen import Screen, WindowQuery
 
 _POINTING = ("主屏上用绝对指针一次到位；副屏也能指：设备插在本机（跑本服务的这台 Windows）时先绝对移到主屏边缘、"
              "再读光标相对闭环逼近（多几次往返，稍慢）。设备不在本机且目标不在主屏才报 no_pointing，"
              "不在任何显示器报 unreachable_point。")
+_NOT_LOCAL = ("设备不在本机（screen 的 device_local 为 false，插在另一台电脑上）时：屏幕坐标指的是设备那台电脑的主屏，"
+              "本服务读到的窗口、前台、副屏都是这台电脑的；带 guard 或 frame.window 的计划一律报 not_local、什么都不执行，"
+              "只能用主屏物理像素坐标（frame 可用 rect 形式），执行前自己确认那台电脑的前台窗口。")
+_RESULT = ("返回 ok、run、planned_ms、elapsed_ms、seed、segments（每段 seq、tag「run.段号」、records、planned_ms、"
+           "steps [第一步, 最后一步]（从 1 起）、checkpoint、sync）、cursor（结束时光标）、stopped（null）、"
+           "syncs（同步点往返次数，没有副屏闭环时为 0）、pointing（每个闭环目标的 step、target、from、steps、error_px、gain，"
+           "没有时为 []）、guard_checks（巡检次数）、renewals（租约续期次数）、device_local（设备是否插在本机：true / false / null）；"
+           "verify=true 时另有 verify；执行中急停过（guard_failed、stop）另有 app_paused=true 与 resume（怎么恢复设备上应用的 HID，要告诉用户）。"
+           "失败 ok=false 带 error、message，按情况带 step（出错的第几步，从 1 起）、segment（执行到第几段，从 1 起）、"
+           "checkpoint（第几次巡检，0 = 开始前）、guard_checks、stopped。")
 
 INSTRUCTIONS = f"""键灵的软件层 SDK（stick-sdk）：按屏幕坐标移动、点击、拖动、打字、按键、滚动。会真的操作插着设备的电脑，只在用户要求时用。
 推荐流程：
-  1. 看清目标：screen 看显示器、前台窗口、光标；windows 列出可见顶层窗口（class、process、title、客户区、在哪块屏），选定目标。
+  1. 看清目标：screen 看显示器、前台窗口、光标与 device_local（设备是否插在本机）；windows 列出可见顶层窗口（class、process、title、客户区、在哪块屏），选定目标。
   2. 组一份计划：guard 写上 foreground（目标必须在前台）或 within（所有点必须落在目标窗口里、没被挡住）；
      坐标用 frame 绑到目标窗口客户区的单位坐标，窗口挪了也不用改计划。
   3. 可先 run_plan 带 "dry_run": true 只编译不执行，看规划时长 planned_ms、段与统计。
@@ -34,6 +44,7 @@ INSTRUCTIONS = f"""键灵的软件层 SDK（stick-sdk）：按屏幕坐标移动
   drag_path / type_text / press_keys / scroll 只适合一两步的简单操作。stop 立即急停。
 - 坐标是屏幕物理像素（虚拟桌面，主屏左上为 0,0）；run_plan 带 frame 时是该窗口区域里的单位坐标。
 - {_POINTING}
+- {_NOT_LOCAL}
 - run_plan 的 guard 在开始前查一次，执行期间每 checkpoint_ms（默认 200）再查一次；不满足立即急停并报 guard_failed。
 - 自动解锁、执行中续期，结束（正常、出错、急停）一定松开全部并上锁；不用先 stick_hid_arm。
 - 打字前确认目标电脑的输入法是英文：中文输入法在中文模式时会把英文字母吞进候选框。
@@ -72,10 +83,16 @@ def _mark_app_paused(r, c):
 
 
 def _run(plan: dict, device, url, key) -> CallToolResult:
+    """先校验计划、再按需连设备（run.run_plan 惰性连接）：dry_run、坏计划、not_local 都不碰网络；
+    真连过设备才补 app_paused / resume。"""
     def go():
-        c = _client(device, url, key)
-        r = run.run_plan(plan, screen=_screen_arg(), client=c)
-        return r if plan.get("dry_run") else _mark_app_paused(r, c)
+        got: list = []
+
+        def connector():
+            got.append(_client(device, url, key))
+            return got[0]
+        r = run.run_plan(plan, screen=_screen_arg(), connector=connector)
+        return _mark_app_paused(r, got[0]) if got else r
     return _do(go)
 
 
@@ -140,8 +157,8 @@ def _plan_schema() -> dict:
 
 PLAN_SCHEMA = _plan_schema()
 _ACT = ("会真的操作插着设备的电脑，只在用户要求时用。坐标是屏幕物理像素。" + _POINTING +
-        "自动解锁，结束时松开全部并正常上锁（不暂停设备上应用的 HID；执行中急停过才会暂停，那时结果带 app_paused 与 resume，要告诉用户）。返回 ok、run、planned_ms、elapsed_ms、segments、cursor、seed（副屏闭环时另有 "
-        "syncs、pointing；verify=true 时另有 verify）；失败 ok=false 带 error 与 message。多步操作请用 run_plan 一次交完。")
+        "自动解锁，结束时松开全部并正常上锁（不暂停设备上应用的 HID；执行中急停过才会暂停）。" + _RESULT +
+        "多步操作请用 run_plan 一次交完。")
 _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次编译、一批下发。多步操作首选它。
 会真的操作插着设备的电脑，只在用户要求时用。自动解锁、执行中续期，结束（正常、出错）一定松开全部并上锁；
 正常收尾不暂停设备上应用的 HID（宏播放器照常响应 BOOT）；执行中急停过（guard_failed、stop）会暂停，
@@ -152,8 +169,10 @@ _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次
   "units":[400,300],"fit":"contain","margin":40} 时是该窗口区域里的单位坐标（fit 也可 stretch；或 {"rect":[l,t,r,b],"units":..}）。
 - guard：{"foreground":{"class"|"process"|"title":..,"match":"exact|contains"}} 前台窗口必须匹配；
   {"within":{"window":{..},"area":"client"}} 所有点必须落在该窗口区域且没被挡住。开始前查一次，不满足报 guard_failed、什么都不执行；
-  执行期间每 checkpoint_ms 毫秒（默认 200，0 = 只在开始前查，上限 600000）在本机再查一次，不满足立即急停
-  （约 20 ms 生效，已下发未执行的也清掉）并报 guard_failed，带执行到哪一段。巡检只读本机窗口信息，不打断设备。
+  执行期间每 checkpoint_ms 毫秒（默认 200，0 = 只在开始前查，否则 20–600000）在本机再查一次，不满足立即急停
+  （约 20 ms 生效，已下发未执行的也清掉）并报 guard_failed，带执行到第几段（segment，从 1 起）。巡检只读本机窗口信息，不打断设备。
+- 设备不在本机：guard 与 frame.window 查的是本机窗口，不是设备那台电脑的，所以带它们的计划报 not_local、什么都不执行
+  （dry_run 也一样）；这时只用设备那台电脑主屏上的物理像素坐标（或 rect 形式的 frame）。screen 工具的 device_local 看在不在本机。
 - 步骤（do）：move_to{at} · click{at?,button,count 1–3,mods?} · drag{path(≥2 点),button,speed 像素/秒 默认 750,mods?} ·
   type{text}（美式布局 ASCII 与 \\n \\t，否则 bad_text；先确认目标电脑输入法是英文）· key{keys:"ctrl+s" 或数组依次按；修饰名 ctrl shift alt gui（win / cmd 同 gui）；键只认标准 87 键，F13–F24 要 keyset:"full"} · scroll{dy,dx,at?,mods?}（格数，上/右为正）·
   media{name}（volume_up volume_down mute play_pause next prev stop brightness_up brightness_down）·
@@ -167,25 +186,24 @@ _PLAN = """按一份计划执行一串输入（docs/sdk.md 第 3 节），一次
 - 指向：主屏上用绝对指针一次到位；副屏也能指（含拖到副屏）：设备插在本机时先绝对移到主屏边缘、再读光标相对闭环逼近，
   每步一次往返，比主屏慢一些；设备不在本机且目标不在主屏才报 no_pointing，不在任何显示器报 unreachable_point，
   闭环在上限步数内没到报 not_reached。
-- dry_run=true 只编译不执行、不碰设备：返回 planned_ms（规划时长）、segments（每段 records、planned_ms、steps、stats）、
-  stats（按住时长、键间隔、峰值速度的分布）、seed、cursor（预计终点）；有副屏闭环时规划时长是估计。
+- dry_run=true 只编译不执行、不连设备：返回 planned_ms（规划时长）、segments（每段 records、planned_ms、
+  steps [第一步, 最后一步]（从 1 起）、stats、sync）、stats（按住时长、键间隔、峰值速度的分布）、seed、syncs、pointing、
+  cursor（预计终点）、device_local；有副屏闭环时规划时长是估计。
   用法：先交一份 dry_run 看要多久、坏计划先报出来，确认后去掉 dry_run 再交同一份。
 - verify=true：执行期间用 Raw Input 只收本设备的输入，结束后与编译出的记录逐项比对，结果多一个 verify 段（docs/sdk.md 第 8 节）：
   {"ok", "keys":{ok,planned,seen,first_diff}, "buttons":{ok,planned,seen,first_diff}（按下 / 松开序列比对），
   "pointer":{ok,abs_points,abs_max_err（设备单位）,rel_planned,rel_seen}, "timing":{frames,median_ms,p95_ms,max_ms}（只报不判）, "note"}；
   verify.ok = 键、鼠标键、指针都对上。只在 Windows、设备插在本机（跑本服务的这台电脑）时有效；否则
   verify 为 {"ok": null, "skipped": 原因}，不影响执行；dry_run 时不核对。外层 ok 说的是执行本身，核对结论看 verify.ok。
-返回 {"ok","run","planned_ms","elapsed_ms","segments":[{seq,tag,records,planned_ms,checkpoint}],"cursor","stopped","seed"}，
-副屏闭环时另有 syncs（同步点往返次数）与 pointing（每个闭环目标的 step、target、from、steps、error_px、gain），
-verify=true 时另有 verify；
-失败 ok=false，error 为 bad_plan / bad_text / guard_failed / unreachable_point / no_pointing / not_reached / hid_stopped 等，
-step 是出错步骤下标（从 1 起）。"""
+""" + _RESULT + """
+error 为 bad_plan / bad_text / not_local / guard_failed / unreachable_point / no_pointing / not_reached / hid_stopped /
+unreachable 等。"""
 
 
 # ---- 工具 ----
 @mcp.tool(annotations=RO, description="只读：显示器布局（物理像素）、绝对指针覆盖范围 abs_area（主屏）、前台窗口、"
                                       "光标位置、device_local（设备是否插在跑本服务的这台电脑上：true / false / null 不知道；"
-                                      "false 时只能指主屏，副屏报 no_pointing，verify 跳过）。给了 cls / process / title 就按条件找窗口（Z 序最上的匹配项），"
+                                      "false 时坐标指设备那台电脑的主屏，副屏报 no_pointing，verify 跳过，带 guard / frame.window 的计划报 not_local；这里列的显示器与窗口都是本机的）。给了 cls / process / title 就按条件找窗口（Z 序最上的匹配项），"
                                       "在 window 里返回它的 rect 与 client（客户区，屏幕坐标 [left,top,right,bottom]），"
                                       "找不到为 null。要看所有窗口用 windows。不碰设备。")
 def screen(cls: Annotated[Optional[str], Field(description="窗口类名（计划里写作 class），如 MSPaintApp、Notepad、Notepad++")] = None,
@@ -205,17 +223,6 @@ def screen(cls: Annotated[Optional[str], Field(description="窗口类名（计�
     return _do(go)
 
 
-def _display_of(r: Rect, displays: list[Display]) -> Optional[str]:
-    """窗口所在显示器：与窗口矩形重叠面积最大的那块（同 MonitorFromWindow 的思路）；一块都不重叠（如最小化）→ None。"""
-    best, area = None, 0
-    for d in displays:
-        w = min(r.right, d.rect.right) - max(r.left, d.rect.left)
-        h = min(r.bottom, d.rect.bottom) - max(r.top, d.rect.top)
-        if w > 0 and h > 0 and w * h > area:
-            best, area = d, w * h
-    return None if best is None else ("primary" if best.primary else "secondary")
-
-
 @mcp.tool(annotations=RO, description="只读：列出可见的顶层窗口，Z 序从上到下（第一个最靠前），最多 limit 个（默认 30）。"
                                       "给 Agent 选目标用：挑出要操作的窗口后，把它的 class / process / title 写进计划的 "
                                       "guard（foreground 或 within）与 frame。每项 hwnd、title、class、process、"
@@ -233,13 +240,8 @@ def windows(cls: Annotated[Optional[str], Field(description="窗口类名（精�
     def go() -> dict:
         s = (SCREEN or Screen)()
         q = WindowQuery(cls, process, title, match) if (cls or process or title) else None
-        displays = s.displays()
-        fg = s.backend.foreground()
-        hits = [w for w in s.backend.windows() if q is None or q.matches(w)]
-        out = [{"hwnd": w.hwnd, "title": w.title, "class": w.cls, "process": w.process,
-                "rect": w.rect.to_json(), "client": w.client.to_json(), "foreground": w.hwnd == fg,
-                "display": _display_of(w.rect, displays)} for w in hits[:limit]]
-        return {"ok": True, "windows": out, "total": len(hits), "truncated": len(hits) > limit}
+        hits = s.windows(q)                       # 全部匹配项（算 total），再按 limit 截
+        return {"ok": True, "windows": hits[:limit], "total": len(hits), "truncated": len(hits) > limit}
     return _do(go)
 
 

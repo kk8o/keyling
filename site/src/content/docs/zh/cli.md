@@ -132,7 +132,7 @@ stick hid-lock
 
 ## 宏
 
-`stick macro ls|get|put|select|run|stop|rm`：列出、取回、校验后上传、设为当前、运行、停止、删除。见 [宏](/docs/macros)。
+`stick macro ls|get|put|select|plan|run|stop|rm`：列出、取回、校验后上传、设为当前、试走（报每步会发什么、一轮几步、约多久，不按键）、运行、停止、删除。见 [宏](/docs/macros)。
 
 ## 应用
 
@@ -148,8 +148,8 @@ stick hid-lock
 | `stick fs rm <路径> [-r]` | 删除 |
 | `stick sd ls [路径]` | 列 TF 卡目录 |
 | `stick sd get <路径> [本地]` | 取文件；中断后再跑会续传 |
-| `stick sd put <本地> <路径>` | 传文件；本地是目录时整棵树上传 |
-| `stick sd rm <路径> [-r]` | 删除 |
+| `stick sd put <本地> <路径>` | 传文件；本地是目录时整棵树上传。目标默认要在 `/stick/` 下（卡上原有的东西不动），写到别处加 `--outside` |
+| `stick sd rm <路径> [-r]` | 删除；同样默认只许删 `/stick/` 下的，别处加 `--outside` |
 | `stick sd play <路径> [--wait]` | 让设备播放卡上的时间线文件；`--status` 查看，`--stop` 停播 |
 
 > **提示** 在 Git Bash 里运行带 `/stick/...` 这类设备路径的命令，先执行 `export MSYS_NO_PATHCONV=1`，否则路径会被改写成 Windows 路径。PowerShell 没有这个问题。
