@@ -1,6 +1,6 @@
 {
   "name": "keyling-site",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "键灵 Keyling 官网 keyling.dev（Astro 静态站，中英双语）",
   "type": "module",

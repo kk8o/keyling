@@ -91,6 +91,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 - 第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 把本机构建 d31dc1de 推上 kernel_b 并确认（16.1 秒），`stick rollback` 回到 kernel_a（valid）。
 - 第 5 项（只更新固件，设备原来跑在 kernel_a、kernel_b 是 d31dc1de）：刷完开机进 kernel_a（valid），kernel_b 显示 undefined（otadata 第二份留空，旧内核还在），开机过 60 秒不回滚；Wi-Fi 自动连上，记住的网络、配对（原密钥照用）、应用、当前宏「画图测试」、时区 Australia/Sydney、语言、设备网页 0.1.0+475d4c04 都在，日志没有格式化。
 
+**12-03 实测（本机 `npm run preview` 的安装页，正式发布包 0.1.1-192175fb = 内核 a28d81ba / 恢复固件 8653dfe6，官方密钥，Chrome，只更新固件）**：设备原来跑在 kernel_b、kernel_a 空；刷完开机进 kernel_a（valid），kernel_b 显示 undefined，开机原因 poweron，过 60 秒不回滚。Wi-Fi 自动连上（记住的 2 个网络都在），配对原密钥照用，应用 clock / hello / macro、当前宏「画图测试」、时区 Australia/Sydney、设备网页 0.1.1+e8363548 都在；日志「存储区已挂载」「字库已载入 4 档」，没有格式化。第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 上 kernel_b 并确认（25.3 秒），`stick rollback` 回到 kernel_a（valid）。第 5、6 项通过；全新安装这次没测（安装程序与分区布局与 0.1.0 相同，0.1.0 正式包已验过）。之后以 `--verified` 重打包，目录与镜像哈希不变。
+
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
 ## 5. 签名与信任
