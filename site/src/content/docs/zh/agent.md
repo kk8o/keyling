@@ -5,6 +5,8 @@ group: integrate
 order: 100
 ---
 
+## 两个 MCP 服务
+
 `stick-mcp` 是硬件层的 MCP 服务：设备状态、键盘鼠标动作、宏、监视页、截屏、应用与文件。要按屏幕坐标操作窗口，另用软件层的 `stick-sdk-mcp`，见 [软件层 SDK](/docs/sdk)；两者可以同时注册。
 
 ## 最快的办法

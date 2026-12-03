@@ -11,6 +11,7 @@ uv run --project host stick www build  # 发布包里的设备网页
 uv run --project host stick release --kernel <构建号> --rescue <构建号>
 deploy/deploy.sh <主机>                # 构建、上传、验收
 deploy/deploy.sh <主机> --nginx        # 改了 nginx 配置时
+node site/tools/indexnow.mjs           # 部署后把全站地址报给 IndexNow（Bing 等），内容有变化时再报
 ```
 
 - 发布包只用官方签名密钥签的固件打：装了它的设备以后只接受这把密钥签的 Wi-Fi 更新（`docs/web-flash.md` 第 5 节）。密钥只放在发版的那台电脑上。

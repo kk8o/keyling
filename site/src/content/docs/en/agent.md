@@ -5,6 +5,8 @@ group: integrate
 order: 100
 ---
 
+## Two MCP servers
+
 `stick-mcp` is the hardware layer's MCP server: device status, keyboard and mouse actions, macros, the monitor screen, screenshots, apps and files. To operate windows by screen coordinates, use the software layer's `stick-sdk-mcp` as well; see [Software-layer SDK](/en/docs/sdk). You can register both at the same time.
 
 ## The quickest way
