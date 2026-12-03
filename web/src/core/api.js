@@ -16,6 +16,17 @@ export function getKey() {
 }
 export function setKey(h) { try { h ? localStorage.setItem(KEY_LS, h) : localStorage.removeItem(KEY_LS); } catch {} }
 
+/**
+ * 本地密钥作废：清掉，页面回到未配对（store.js 听 stick-unpaired，提示重新配对）。
+ * why：'unpaired' 设备上没有配对密钥（重刷固件、全新安装后），'bad_mac' 设备换过钥（别的浏览器或电脑重新配对过）。
+ */
+export function dropKey(why) {
+  if (!getKey()) return;
+  setKey(null);
+  nonces = [];
+  window.dispatchEvent(new CustomEvent('stick-unpaired', { detail: why }));
+}
+
 let nonces = [];
 function takeNonce() {
   const now = Date.now();
@@ -63,10 +74,8 @@ export async function req(method, uri, { json, body, auth = true } = {}) {
     if (r.ok) return r;
     const j = await r.json().catch(() => ({}));
     if (cached && attempt === 0 && r.status === 401 && j.error === 'bad_nonce') continue;   // 缓存的 nonce 被挤掉：换一个重发
-    if (r.status === 401 && j.error === 'bad_mac') {   // 密钥不对（设备换过钥）：作废本地密钥，页面回到未配对
-      setKey(null);
-      window.dispatchEvent(new Event('stick-unpaired'));
-    }
+    // 设备不认这把密钥：没配对过（403 unpaired，重刷过）或换过钥（401 bad_mac）。作废本地密钥，页面回到未配对
+    if (auth && (j.error === 'bad_mac' || j.error === 'unpaired')) dropKey(j.error);
     throw new ApiError(j.error || `http_${r.status}`, j.message || '', r.status);
   }
 }

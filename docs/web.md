@@ -61,6 +61,7 @@
 | `GET /v1/pair?id=..` | 开放 | `{"ok":true,"state":"waiting\|approved\|denied\|expired","left_s":n,"key":"<64 位十六进制>"}`；`key` 只在 `approved` 后的第一次查询给，之后这个 id 作废。id 不认识（已取过密钥、被新请求顶掉、结论超过 30 秒）404 `not_found` |
 
 - 设备只有一把配对密钥（NVS `auth/key`）：允许时给的就是它；还没有时在网页 / 主机**取密钥那一刻**生成（写 NVS 要大栈，在 httpd 任务里做）。`secrets/devices.json` 的用法不变。
+- 网页把密钥存在这个浏览器的 localStorage（`stick.key`）。设备不认它时作废、回到未配对并提示重新配对（`core/api.js` 的 `dropKey`）：签名请求回 403 `unpaired`（设备上没有密钥，重刷或全新安装后）或 401 `bad_mac`（别的浏览器 / 电脑重新配对过，设备换了钥）；轮询 `/v1/info` 看到 `paired: false` 而本地还存着密钥时不等报错直接作废。
 - BOOT 分配：stick_core 的系统过滤器最先看（开机提示、按住 5 秒配网、配对），配对请求在等时单击 = 允许、双击 = 拒绝并吞掉（Lua `button.on` 与 `/v1/button` 收不到这两下，`down` / `up` / `long` 照常）；其后才是 stick_hid（急停）与 Lua。急停优先：stick_hid 判为急停的那一按（整个手势，含双击的两下、应用已入队的输出）带标记，不算允许也不算拒绝。
 - 屏幕：专门的配对页（`stick_ui/src/ui_pair.c`，按样张 `tools/ui_mockup.py --crystal` 的 11-pair 实现，12-01 站长定稿）：名字、4 位数字、单击允许 / 双击拒绝、30 秒倒计时管；允许后主页弹绿色提示条「已配对 · 名字」。只在内核链接。
 - 主机 `stick pair --wifi`、MCP `stick_pair(wifi=true)` 与网页走同一套。假设备 `stick fake --pair-auto approve` 直接允许（调网页用）。

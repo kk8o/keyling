@@ -75,6 +75,7 @@ export function errText(e) {
     busy: () => L('设备忙，稍后再试', 'Device is busy. Try again shortly.'),
     no_card: () => L('没插 TF 卡', 'No microSD card'),
     bad_mac: () => L('配对密钥不对，请重新配对', 'Pairing key mismatch. Pair again.'),
+    unpaired: () => L('设备上没有配对（重刷过固件？），请重新配对', 'The device has no pairing (reflashed?). Pair again.'),
     bad_response: () => L('设备的回复不对', 'Unexpected response from the device'),
   };
   const f = e && M[e.code];

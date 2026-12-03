@@ -1,7 +1,7 @@
 // 全站共享状态与轮询：设备信息每 5 秒、监视页状态每 1 秒（已配对时）；页面隐藏时停（docs/web.md 第 4 节）。
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api.js';
-import { _setCur } from './i18n.js';
+import { _setCur, L } from './i18n.js';
 
 // 网页语言（core/i18n.js）：这个浏览器选过就用它（localStorage），没选过跟设备（/v1/info 的 lang），设备没说就看浏览器语言
 export const LANG_LS = 'stick.lang';
@@ -54,6 +54,8 @@ async function tick() {
       const info = await api.info();
       const follow = !savedLang() && (info.lang === 'zh' || info.lang === 'en') && info.lang !== S.lang;
       set(follow ? { info, online: true, lang: info.lang } : { info, online: true });
+      // 设备说自己没配对，这个浏览器却还存着密钥（重刷固件后常见）：不等请求报错，直接作废
+      if (S.paired && info.paired === false) api.dropKey('unpaired');
     }
     if (S.paired) set({ mon: await api.monitor().catch(e => (e.code === 'no_key' ? null : S.mon)) });
     if (S.paired && (n % 5 === 0 || !S.apps)) set({ apps: await api.getJSON('/v1/apps').catch(() => S.apps) });   // 宏播放器在不在跑
@@ -66,6 +68,11 @@ async function tick() {
 export function startPolling() {
   if (!timer) tick();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !timer) tick(); });
-  window.addEventListener('stick-unpaired', () => set({ paired: false, mon: null }));
+  window.addEventListener('stick-unpaired', e => {
+    set({ paired: false, mon: null, apps: null });
+    toast(e.detail === 'bad_mac'
+      ? L('设备换过配对密钥，这个浏览器的配对已失效，请重新配对', 'The device has a new pairing key. Pair this browser again.')
+      : L('设备上没有配对（重刷过固件？），这个浏览器的配对已失效，请重新配对', 'The device has no pairing (reflashed?). Pair this browser again.'), 'err');
+  });
 }
 export function refreshNow() { n = 0; if (timer) { clearTimeout(timer); timer = null; } tick(); }
