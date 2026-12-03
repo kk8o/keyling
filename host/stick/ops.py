@@ -358,6 +358,24 @@ LANGS = ("zh", "en")
 DISPLAY_DEFAULT = {"brightness": 80, "dim_s": 60, "off_s": 300}
 
 
+# 状态总线里 AUTH_REJECTED 事件的 detail（设备鉴权拒收的原因，net_auth.c）→ 说明。bad_nonce 是常态：主机重发时自己换新的
+AUTH_REJECT_NOTES = {
+    "bad_nonce": "一次性 nonce 过期或已用过（常见于刚重启、隔了一阵才发、几个主机同时用）：主机工具会自动换新的重发，不用管",
+    "bad_mac": "签名对不上：这台主机的配对密钥和设备认的不一样（设备另配对过）。stick pair --wifi 重新配对",
+    "unpaired": "设备没配对过（或配对被清了）：stick pair --wifi",
+    "auth_required": "请求没带签名头：一般是浏览器或脚本直接调了要鉴权的接口；配对后经主机工具或设备网页调",
+}
+
+
+def status(c: Client) -> dict:
+    """状态总线快照（GET /v1/status）；最近事件里的 AUTH_REJECTED 按 detail 加一句说明 note。"""
+    r = _ok(c.status())
+    for e in r.get("recent") or []:
+        if isinstance(e, dict) and e.get("id") == "AUTH_REJECTED" and e.get("detail") in AUTH_REJECT_NOTES:
+            e["note"] = AUTH_REJECT_NOTES[e["detail"]]
+    return r
+
+
 def display(c: Client, brightness: Optional[int] = None, dim_s: Optional[int] = None,
             off_s: Optional[int] = None, style: Optional[str] = None) -> dict:
     """屏幕设置（interfaces.md 第 4 节「屏幕设置」）：常亮亮度、多久调暗、多久关背光（0 = 不调暗 / 不关）、

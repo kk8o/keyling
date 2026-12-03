@@ -150,3 +150,16 @@ def test_stale_cached_nonce_retried_once(client, fake):
     with pytest.raises(StickError) as e:
         client.request("GET", "/v1/status", nonce="0" * 32)   # 调用方给的 nonce 不重试
     assert e.value.code == "bad_nonce" and len(fake.dev.requests) == n0 + 1
+
+
+def test_status_explains_auth_rejected(fake, client):
+    """状态快照里设备拒收鉴权的事件带一句说明（bad_nonce 是常态、主机自己重发；bad_mac 要重新配对）。"""
+    from stick import ops
+    dev = fake.dev
+    dev.event("AUTH_REJECTED", detail="bad_nonce")
+    dev.event("AUTH_REJECTED", detail="bad_mac")
+    dev.event("AUTH_REJECTED", detail="something_new")
+    rec = [e for e in ops.status(client)["recent"] if e["id"] == "AUTH_REJECTED"]
+    assert "自动换新的重发" in rec[0]["note"]
+    assert "重新配对" in rec[1]["note"]
+    assert "note" not in rec[2]   # 不认识的原因不乱解释

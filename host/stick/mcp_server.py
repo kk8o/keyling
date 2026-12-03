@@ -279,8 +279,10 @@ def stick_info(check_latest: Annotated[bool, Field(
 
 @mcp.tool(annotations=RO)
 def stick_status(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """状态总线快照：当前状态（active，如 WIFI_UP、FAULT、HID_ARMED）与最近事件（recent）。"""
-    return _do(lambda: _client(device, url, key).status())
+    """状态总线快照：当前状态（active，如 WIFI_UP、FAULT、HID_ARMED）与最近事件（recent）。
+    事件 AUTH_REJECTED 是设备拒收了一次鉴权，detail 是原因、note 是说明：bad_nonce（一次性 nonce 过期或已用过）常见，
+    主机会自动换新的重发，不用管；bad_mac / unpaired 才要 stick_pair wifi=true 重新配对。"""
+    return _do(lambda: ops.status(_client(device, url, key)))
 
 
 @mcp.tool(annotations=RO)

@@ -105,7 +105,8 @@ def h_status(r: dict) -> str:
                          for a in r.get("active", [])]
     if r.get("recent"):
         lines.append("最近事件：")
-        lines += [f"  {e.get('t_ms', 0) / 1000:8.1f}s  {e['id']}  {e.get('detail', '')}" for e in r["recent"]]
+        lines += [f"  {e.get('t_ms', 0) / 1000:8.1f}s  {e['id']}  {e.get('detail', '')}"
+                  + (f"（{e['note']}）" if e.get("note") else "") for e in r["recent"]]
     return "\n".join(lines)
 
 
@@ -209,7 +210,7 @@ def h_latest(f: dict) -> str:
 
 
 def cmd_status(a, out):
-    return out.emit(make_connect(a)().status(), h_status)
+    return out.emit(ops.status(make_connect(a)()), h_status)
 
 
 ENDED = {"running": "运行中", "poweron": "断电", "panic": "崩溃", "sw": "软件重启", "brownout": "欠压"}
