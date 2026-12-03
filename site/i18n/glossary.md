@@ -181,6 +181,10 @@
 | 参数 / 请求体 / 示例 / 回复 / 错误码（接口参考小标题） | Parameters / Request body / Examples / Reply / Error codes |
 | 字段 / 类型 / 必填 / 取值 / 范围 / 说明（表头） | Field / Type / Required / Values / Range / Description |
 | 约定 / 地址 / 鉴权 / 分组 / 通用错误 / 名字表 | Conventions / Address / Authentication / Groups / Common errors / Name tables |
+| 复制给 AI（官网文档页标题旁的按钮） | Copy for AI |
+| 查看 Markdown / 在 Claude 中提问 / 在 ChatGPT 中提问（同一按钮的下拉） | View as Markdown / Ask in Claude / Ask in ChatGPT |
+| 全站目录 llms.txt | Docs index llms.txt |
+| 更新于 X（文档页标题下） | Updated X |
 
 ### 设备屏幕（系统界面，2026-12-01 起有英文版）
 

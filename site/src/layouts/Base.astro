@@ -4,6 +4,7 @@
 import '../styles/site.css';
 import { LOCALES, META, href, t, fmt, type Locale } from '../i18n';
 import { loadRelease, versionLabel } from '../lib/release.mjs';
+import { ldJson, websiteNode } from '../lib/seo';
 
 interface Props {
   locale: Locale;
@@ -16,8 +17,15 @@ interface Props {
   ogType?: string;
   /** 标题是否已经是完整标题（首页），否则后面接站名 */
   fullTitle?: boolean;
+  /** 本页的 Markdown 版（站内路径），写进 <link rel="alternate" type="text/markdown"> */
+  markdown?: string;
+  /** 本页的结构化数据节点（WebSite 由这里加） */
+  ld?: Record<string, unknown>[];
+  /** 内容最后修改的日期 YYYY-MM-DD（文档页），站点地图的 lastmod 也读它 */
+  modified?: string;
 }
-const { locale, path, title, description, nav = '', bodyClass = '', noindex = false, ogType = 'website', fullTitle = false } = Astro.props;
+const { locale, path, title, description, nav = '', bodyClass = '', noindex = false, ogType = 'website', fullTitle = false,
+  markdown, ld = [], modified } = Astro.props;
 const T = t(locale);
 const ORIGIN = 'https://keyling.dev';
 const REPO_URL = 'https://github.com/kk8o/keyling';
@@ -56,7 +64,11 @@ const client = JSON.stringify(T.client);
 <meta property="og:image" content="https://keyling.dev/assets/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content={T.site.name}>
 <meta name="twitter:card" content="summary_large_image">
+{modified && <meta property="article:modified_time" content={modified}>}
+{markdown && <link rel="alternate" type="text/markdown" href={markdown} title="Markdown">}
+{!noindex && <script type="application/ld+json" set:html={ldJson([websiteNode(locale), ...ld])} />}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script type="application/json" id="i18n-client" set:html={client} />

@@ -1,7 +1,8 @@
 // 官网构建的收尾与本地预览的补充：
 //   - site.css 的两段配色令牌合成一段 light-dark()（手动切换主题靠它）
 //   - 本地预览（astro dev / preview）从仓库的 out/release/firmware/ 提供 /firmware/
-//   - 构建完：拷入固件发布包、写 sitemap.xml（带各语言版本互链）、断链检查（没过就让构建失败）
+//   - 构建完：拷入固件发布包、写 sitemap.xml（带各语言版本互链与 lastmod）、断链检查、给 Agent 的 Markdown 与 llms.txt 核对、
+//     标题、描述与结构化数据检查（没过就让构建失败）
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,11 +171,18 @@ function checkLinks(dist, hasFirmware) {
 
 // ---------------------------------------------------------------- 站点地图
 
+const urlOf = (rel) => '/' + rel.replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '');
+
 function writeSitemap(dist) {
-  const urls = walk(dist)
+  const rels = walk(dist)
     .map((f) => posix(path.relative(dist, f)))
-    .filter((r) => r.endsWith('.html') && !/^firmware\//.test(r) && !/(^|\/)404\.html$/.test(r))
-    .map((r) => '/' + r.replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, ''));
+    .filter((r) => r.endsWith('.html') && !/^firmware\//.test(r) && !/(^|\/)404\.html$/.test(r));
+  const urls = rels.map(urlOf);
+  // lastmod 取页面里的 article:modified_time（文档页按 git 日期写入），别的页不写
+  const lastmod = new Map(rels.map((r) => {
+    const m = /<meta property="article:modified_time" content="(\d{4}-\d{2}-\d{2})"/.exec(fs.readFileSync(path.join(dist, r), 'utf8'));
+    return [urlOf(r), m ? m[1] : ''];
+  }));
   const split = (u) => {
     const m = /^\/([a-z]{2})(\/.*|$)/.exec(u);
     return m && LOCALES.slice(1).includes(m[1]) ? { loc: m[1], p: m[2] || '/' } : { loc: LOCALES[0], p: u };
@@ -189,7 +197,7 @@ function writeSitemap(dist) {
   for (const u of urls.sort()) {
     const { p } = split(u);
     const alts = byPath.get(p);
-    out += `  <url><loc>${ORIGIN}${u}</loc>`;
+    out += `  <url><loc>${ORIGIN}${u}</loc>${lastmod.get(u) ? `<lastmod>${lastmod.get(u)}</lastmod>` : ''}`;
     if (Object.keys(alts).length > 1) {
       for (const l of LOCALES) if (alts[l]) out += `<xhtml:link rel="alternate" hreflang="${HTML_LANG[l]}" href="${ORIGIN}${alts[l]}"/>`;
     }
@@ -197,6 +205,68 @@ function writeSitemap(dist) {
   }
   fs.writeFileSync(path.join(dist, 'sitemap.xml'), out + '</urlset>\n');
   return urls.length;
+}
+
+// ---------------------------------------------------------------- 给 Agent 的 Markdown 与 llms.txt
+
+// 文档页都有 Markdown 版，并且列在本语言的 llms.txt 里（文档首页除外：它就是目录）；Markdown 与 llms 文件里的站内绝对地址都要在
+function checkAgent(dist) {
+  const errors = [];
+  const files = walk(dist).map((f) => posix(path.relative(dist, f))).filter((r) => !/^firmware\//.test(r));
+  const docPages = files.filter((r) => /^(en\/)?docs\/.*\.html$/.test(r));
+  const mds = new Set(files.filter((r) => /^(en\/)?docs\/.*\.md$/.test(r)));
+  const llms = {};
+  for (const l of LOCALES) {
+    const rel = (l === LOCALES[0] ? '' : `${l}/`) + 'llms.txt';
+    if (!fs.existsSync(path.join(dist, rel))) { errors.push(`缺 ${rel}`); continue; }
+    llms[l] = fs.readFileSync(path.join(dist, rel), 'utf8');
+  }
+  for (const r of docPages) {
+    const md = r.replace(/\.html$/, '.md');
+    if (!mds.has(md)) { errors.push(`${r} 没有 Markdown 版 ${md}`); continue; }
+    const loc = r.startsWith('en/') ? 'en' : LOCALES[0];
+    if (!/(^|\/)docs\/index\.md$/.test(md) && llms[loc] && !llms[loc].includes(`${ORIGIN}/${md})`)) errors.push(`${loc} 的 llms.txt 没列 /${md}`);
+  }
+  let refs = 0;
+  for (const r of files.filter((x) => /\.(md|txt)$/.test(x) && x !== 'robots.txt')) {
+    const text = fs.readFileSync(path.join(dist, r), 'utf8');
+    for (const m of text.matchAll(/https:\/\/keyling\.dev(\/[^\s)>\]"'`，。；）]*)?/g)) {
+      refs++;
+      const p = (m[1] || '/').replace(/[?#].*$/, '').replace(/[.,;:]+$/, '');
+      if (p.startsWith('/firmware/')) continue;
+      if (!resolveSitePath(dist, p)) errors.push(`${r}：断链 ${ORIGIN}${p}`);
+    }
+  }
+  return { errors, mds: mds.size, refs };
+}
+
+// ---------------------------------------------------------------- 标题与描述
+
+// 每页都要有标题、描述与结构化数据；同一种语言里标题、描述不重复（会被搜索结果当成同一页）。描述过长只提醒。
+const DESC_MAX = { zh: 120, en: 220 };
+function checkMeta(dist) {
+  const errors = [], warns = [];
+  const seen = { title: new Map(), desc: new Map() };
+  for (const f of walk(dist).filter((x) => x.endsWith('.html'))) {
+    const rel = posix(path.relative(dist, f));
+    if (/^firmware\//.test(rel)) continue;
+    const html = fs.readFileSync(f, 'utf8');
+    if (/<meta name="robots" content="noindex"/.test(html)) continue;
+    const loc = rel.startsWith('en/') ? 'en' : 'zh';
+    const title = unesc((/<title>([^<]*)<\/title>/.exec(html) || [])[1] || '').trim();
+    const desc = unesc((/<meta name="description" content="([^"]*)"/.exec(html) || [])[1] || '').trim();
+    if (!title) errors.push(`${rel}：没有 <title>`);
+    if (!desc) errors.push(`${rel}：没有描述`);
+    if (desc.length > DESC_MAX[loc]) warns.push(`${rel}：描述 ${desc.length} 字，超过 ${DESC_MAX[loc]}，搜索结果里会被截断`);
+    if (!/<script type="application\/ld\+json">/.test(html)) errors.push(`${rel}：没有结构化数据`);
+    for (const [k, v] of [['title', title], ['desc', desc]]) {
+      if (!v) continue;
+      const key = `${loc}|${v}`;
+      if (seen[k].has(key)) errors.push(`${rel}：${k === 'title' ? '标题' : '描述'}与 ${seen[k].get(key)} 重复`);
+      else seen[k].set(key, rel);
+    }
+  }
+  return { errors, warns };
 }
 
 // ---------------------------------------------------------------- 集成
@@ -226,6 +296,12 @@ export default function keyling() {
         if (r.errors.length) {
           throw new Error(`链接检查没过（${r.errors.length} 处）：\n  × ` + [...new Set(r.errors)].join('\n  × '));
         }
+        const g = checkAgent(dist);
+        logger.info(`给 Agent：Markdown ${g.mds} 篇，Markdown 与 llms 文件里的站内地址 ${g.refs} 处`);
+        const mt = checkMeta(dist);
+        for (const w of mt.warns) logger.warn(w);
+        const bad = [...g.errors, ...mt.errors];
+        if (bad.length) throw new Error(`Agent 与 meta 检查没过（${bad.length} 处）：\n  × ` + [...new Set(bad)].join('\n  × '));
       },
     },
   };

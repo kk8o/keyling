@@ -98,6 +98,94 @@
     });
   }
 
+  // ---------------------------------------------------------- 复制给 AI（文档页）
+  // 复制的是本页的 Markdown 版（与「查看 Markdown」同一份）。鼠标移上去就先取回来，点的时候直接写剪贴板；
+  // 还没取到时用 ClipboardItem 接一个 Promise（Safari 要求在点击里同步调用剪贴板）。
+  var aiBtn = d.querySelector('.ai-copy');
+  if (aiBtn) {
+    var aiSrc = aiBtn.getAttribute('data-src');
+    var aiLabel = aiBtn.querySelector('.ai-label');
+    var aiText0 = aiLabel ? aiLabel.textContent : '';
+    var aiStatus = aiBtn.parentNode.querySelector('[role="status"]');
+    var mdText = null, mdLoad = null, aiTimer = 0;
+    var loadMd = function () {
+      if (!mdLoad) {
+        mdLoad = fetch(aiSrc, { headers: { Accept: 'text/markdown, text/plain' } })
+          .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+          .then(function (t) { mdText = t; return t; }, function (e) { mdLoad = null; throw e; });
+      }
+      return mdLoad;
+    };
+    var warm = function () { loadMd().catch(function () { /* 点的时候再试 */ }); };
+    ['pointerenter', 'focus', 'touchstart'].forEach(function (ev) { aiBtn.addEventListener(ev, warm, { passive: true }); });
+
+    // 粗估 token：汉字约一字一个，其余约四个字符一个
+    var tokens = function (t) {
+      var cjk = (t.match(/[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/g) || []).length;
+      var n = Math.round(cjk + (t.length - cjk) / 4);
+      return n >= 1000 ? (Math.round(n / 100) / 10) + 'k' : String(n);
+    };
+    var aiReport = function (text) {
+      var ok = text != null;
+      clearTimeout(aiTimer);
+      aiBtn.removeAttribute(ok ? 'data-failed' : 'data-copied');
+      aiBtn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+      var msg = ok ? (STR.aiCopied || STR.copied).replace('{n}', tokens(text)) : (STR.aiFailed || STR.copyFailed);
+      if (aiLabel) aiLabel.textContent = msg;
+      if (aiStatus) { aiStatus.textContent = ''; requestAnimationFrame(function () { aiStatus.textContent = msg; }); }
+      aiTimer = setTimeout(function () {
+        aiBtn.removeAttribute('data-copied');
+        aiBtn.removeAttribute('data-failed');
+        if (aiLabel) aiLabel.textContent = aiText0;
+        if (aiStatus) aiStatus.textContent = '';
+      }, ok ? 2500 : 4000);
+    };
+    var writeText = function (t) {
+      var fallback = function () { aiReport(legacyCopy(t) ? t : null); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { aiReport(t); }, fallback);
+      else fallback();
+    };
+    aiBtn.addEventListener('click', function () {
+      if (mdText != null) { writeText(mdText); return; }
+      if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+        var p = loadMd();
+        var blob = p.then(function (t) { return new Blob([t], { type: 'text/plain' }); });
+        navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]).then(
+          function () { p.then(aiReport); },
+          function () { p.then(writeText, function () { aiReport(null); }); });
+        return;
+      }
+      loadMd().then(writeText, function () { aiReport(null); });
+    });
+  }
+
+  // 下拉菜单：原生 popover 在顶层，按按钮的位置摆到它下面、右边对齐；不支持 popover 的浏览器就地展开
+  var aiMenu = d.getElementById('ai-menu');
+  var aiMore = d.querySelector('.ai-more');
+  if (aiMenu && aiMore) {
+    var group = aiMore.parentNode;
+    if ('popover' in HTMLElement.prototype) {
+      var place = function () {
+        var r = group.getBoundingClientRect();
+        var w = aiMenu.offsetWidth, sx = window.scrollX, vw = root.clientWidth;
+        aiMenu.style.top = (r.bottom + window.scrollY + 6) + 'px';
+        aiMenu.style.left = (Math.max(8, Math.min(r.right - w, vw - w - 8)) + sx) + 'px';
+      };
+      aiMenu.addEventListener('toggle', function (e) {
+        aiMore.setAttribute('aria-expanded', e.newState === 'open' ? 'true' : 'false');
+        if (e.newState === 'open') place();
+      });
+      window.addEventListener('resize', function () { if (aiMenu.matches(':popover-open')) place(); });
+      aiMenu.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('a')) aiMenu.hidePopover(); });
+    } else {
+      aiMore.setAttribute('aria-expanded', 'false');
+      var setMenu = function (open) { aiMenu.classList.toggle('open', open); aiMore.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+      aiMore.addEventListener('click', function () { setMenu(!aiMenu.classList.contains('open')); });
+      d.addEventListener('keydown', function (e) { if (e.key === 'Escape' && aiMenu.classList.contains('open')) { setMenu(false); aiMore.focus(); } });
+      d.addEventListener('click', function (e) { if (aiMenu.classList.contains('open') && !group.contains(e.target)) setMenu(false); });
+    }
+  }
+
   // ---------------------------------------------------------- 可横向滚动的区域：真的溢出时才进 Tab 顺序
   var scrollers = d.querySelectorAll('.scroll-x');
   function syncScrollers() {

@@ -19,8 +19,9 @@ const verified = loadRelease()?.verified === true;
 const arrow = '<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg>';
 const icoNote = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 2.6l8 14H2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="14.4" r="1" fill="currentColor"/></svg>';
 const icoWarn = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M6.6 2.5h6.8l4.1 4.1v6.8l-4.1 4.1H6.6l-4.1-4.1V6.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 6v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="13.8" r="1" fill="currentColor"/></svg>';
+import { softwareNodes } from '../../lib/seo';
 ---
-<Base locale={locale} path="/install" title={T.title} description={T.description} nav="install" bodyClass="page-install">
+<Base locale={locale} path="/install" title={T.title} description={T.description} nav="install" bodyClass="page-install" ld={softwareNodes(locale)}>
 <Fragment slot="head">
 <script type="application/json" id="flasher-i18n" set:html={flasherJson} />
 <script type="application/json" id="install-i18n" set:html={pageJson} />

@@ -70,5 +70,7 @@ export default {
   client: {
     copied: 'Copied',
     copyFailed: 'Copy failed. Select the text manually.',
+    aiCopied: 'Copied · about {n} tokens',
+    aiFailed: 'Could not copy. Try "View as Markdown" instead',
   },
 };

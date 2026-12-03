@@ -70,5 +70,7 @@ export default {
   client: {
     copied: '已复制',
     copyFailed: '复制失败，请手动选中',
+    aiCopied: '已复制 · 约 {n} tokens',
+    aiFailed: '没复制上，可以改用「查看 Markdown」',
   },
 };

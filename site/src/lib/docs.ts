@@ -4,6 +4,7 @@ import { GROUPS } from '../content.config';
 import { DEFAULT_LOCALE, href, t, fmt, type Locale } from '../i18n';
 import { renderMarkdown } from './markdown.mjs';
 import { apiPages, loadSpec, specVersion, SPEC_REL } from './api.mjs';
+import { fileDate } from './gitdate.mjs';
 
 export type Doc = {
   slug: string;
@@ -25,6 +26,10 @@ export type Doc = {
   headTitle?: string;
   /** 英文页里有说明还没翻译、用中文顶上 */
   partial?: boolean;
+  /** Markdown 原文（不含 frontmatter）；接口参考的页没有，Markdown 由 HTML 转出 */
+  body?: string;
+  /** 源文件最后修改的日期 YYYY-MM-DD（git），读不到是 '' */
+  updated: string;
 };
 
 // 接口参考排在「参考」组的最前面
@@ -61,7 +66,7 @@ async function load(locale: Locale): Promise<Doc[]> {
     docs.push({
       kind: 'md', slug, locale, contentLocale, file,
       title: e.data.title, summary: e.data.summary, group: e.data.group, order: e.data.order,
-      url: href(locale, path), path, html: r.html, toc: r.toc,
+      url: href(locale, path), path, html: r.html, toc: r.toc, body: e.body ?? '', updated: fileDate(file),
     });
   }
   docs.push(...apiDocs(locale));
@@ -89,7 +94,7 @@ function apiDocs(locale: Locale): Doc[] {
     const base = {
       locale, contentLocale: locale, file: SPEC_REL, group: API_GROUP as Doc['group'],
       url: href(locale, path), path, html: p.html, toc: p.toc, kind: 'api' as const,
-      summary: p.summary, partial: locale !== DEFAULT_LOCALE && p.missing > 0,
+      summary: p.summary, partial: locale !== DEFAULT_LOCALE && p.missing > 0, updated: fileDate(SPEC_REL),
     };
     if (!p.id) return { ...base, slug: 'api', title: p.title, order: API_ORDER };
     return { ...base, slug: `api/${p.id}`, parent: 'api', title: p.title, headTitle: fmt(L.headTitle, { group: p.title }), order: API_ORDER + i / 100 };

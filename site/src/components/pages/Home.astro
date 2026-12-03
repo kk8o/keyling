@@ -38,8 +38,9 @@ const FEATURES = [
 const START = ['board', 'install', 'setup'] as const;
 const AGENT_TAGS = ['stick_hid_arm', 'stick_hid_send', 'stick_monitor', 'stick_snap'];
 const API_TAGS = ['button.on(fn)', 'POST /v1/hid', 'stick push'];
+import { softwareNodes } from '../../lib/seo';
 ---
-<Base locale={locale} path="/" title={T.meta.title} description={T.meta.description} bodyClass="page-index" fullTitle>
+<Base locale={locale} path="/" title={T.meta.title} description={T.meta.description} bodyClass="page-index" fullTitle ld={softwareNodes(locale)}>
 <section class="hero">
   <div class="wrap">
     <div>

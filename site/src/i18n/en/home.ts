@@ -3,7 +3,7 @@
 export default {
   meta: {
     title: 'Keyling · Give your agent a pair of hands',
-    description: 'Keyling is open-source USB keyboard-and-mouse firmware and host tools. Plug it in and it works without drivers; connect it to Wi-Fi and drive it from scripts or AI agents. Timelines run on time, output can be verified, and you can stop it at any moment.',
+    description: 'Keyling is open-source USB keyboard-and-mouse firmware and host tools: no drivers, driven over Wi-Fi by scripts or AI agents. Timelines run on time, output can be verified, and you can stop it at any moment.',
   },
   hero: {
     chip: 'Open source · MIT',

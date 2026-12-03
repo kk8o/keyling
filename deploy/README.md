@@ -30,4 +30,12 @@ deploy/deploy.sh <主机> --nginx        # 改了 nginx 配置时
 
 4. `deploy/deploy.sh <主机> --nginx` 装上 `deploy/keyling.dev.nginx.conf`（引用了服务器上的 `snippets/security-headers.conf` 与 `snippets/cloudflare-realip.conf`，没有就先建或删掉那两行 include）。
 
+## 给 Agent 的 Markdown
+
+构建时每篇文档生成一份 Markdown（`/docs/wifi.md`、`/en/docs/wifi.md`，文档首页是 `/docs/index.md`），另有全站索引 `/llms.txt`、`/en/llms.txt` 与全文 `/llms-full.txt`（`site/src/lib/agent.ts`）。nginx 配置让它们对 Agent 更顺手：
+
+- `/docs/` 与 `/en/docs/` 下的 `.md` 回 `text/markdown; charset=utf-8`，并带 `Link: <网页地址>; rel="canonical"`，搜索引擎不当成重复内容。
+- 请求头 `Accept` 里有 `text/markdown` 时，文档页直接回它的 `.md`，首页回 `llms.txt`；这些地址的回复带 `Vary: Accept`。
+- 第一次上这套配置要 `deploy/deploy.sh <主机> --nginx`；验收：`curl -sI -H 'Accept: text/markdown' https://keyling.dev/docs/wifi` 应是 `text/markdown`。
+
 改 nginx 配置只改仓库里的 `deploy/keyling.dev.nginx.conf` 再重装，不在服务器上手改；脚本会先备份、`nginx -t` 不过就还原，生效用 reload 不用 restart。

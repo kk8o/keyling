@@ -1,4 +1,10 @@
+# 键灵 Keyling · keyling.dev
+# 给 LLM 与 Agent 的文档索引 / Docs index for LLMs and agents:
+#   https://keyling.dev/llms.txt  (English: https://keyling.dev/en/llms.txt)
+# 每篇文档都有 Markdown 版：网址后加 .md / Every doc page has a Markdown version at its URL + ".md"
+
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 Disallow: /firmware/
 

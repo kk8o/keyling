@@ -11,6 +11,8 @@ import zhFlasher from './zh/flasher';
 import enFlasher from './en/flasher';
 import zhApi from './zh/api';
 import enApi from './en/api';
+import zhAgent from './zh/agent';
+import enAgent from './en/agent';
 
 export const LOCALES = ['zh', 'en'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -21,8 +23,8 @@ export const META: Record<Locale, { htmlLang: string; ogLocale: string; label: s
   en: { htmlLang: 'en', ogLocale: 'en_US', label: 'English' },
 };
 
-const zh = { ...zhCommon, home: zhHome, install: zhInstall, flasher: zhFlasher, api: zhApi };
-const en = { ...enCommon, home: enHome, install: enInstall, flasher: enFlasher, api: enApi };
+const zh = { ...zhCommon, home: zhHome, install: zhInstall, flasher: zhFlasher, api: zhApi, agent: zhAgent };
+const en = { ...enCommon, home: enHome, install: enInstall, flasher: enFlasher, api: enApi, agent: enAgent };
 export type Dict = typeof zh;
 const DICTS: Record<Locale, Dict> = { zh, en: en as Dict };
 

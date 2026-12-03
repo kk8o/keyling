@@ -1,0 +1,45 @@
+// Text for AI and agents: the header of each page's Markdown, /en/llms.txt, /en/llms-full.txt and the "Copy for AI" button. Keys match ../zh/agent.ts.
+export default {
+  copy: 'Copy for AI',
+  copyLabel: 'Copy this page as Markdown for an AI to read',
+  copyIndexLabel: 'Copy the docs index llms.txt for an AI to read',
+  more: 'More ways to use with AI',
+  viewMd: 'View as Markdown',
+  askClaude: 'Ask in Claude',
+  askChatgpt: 'Ask in ChatGPT',
+  askNote: 'Starts a chat with a link to this page',
+  llmsLink: 'Docs index llms.txt',
+  llmsNote: 'The documentation index for agents',
+  prompt: 'Read {url} (Keyling docs: "{title}"), then answer my questions about it.',
+  updated: 'Updated {date}',
+  firmware: 'firmware {version}',
+
+  md: {
+    page: 'Web page',
+    updated: 'Updated',
+    otherLang: '中文',
+    index: 'All docs',
+    allDocs: 'All docs',
+  },
+
+  llms: {
+    summary: 'Give your agent a pair of hands: open-source firmware and host tools that turn a Waveshare ESP32-S3-LCD-1.47 board into a Wi-Fi-programmable USB keyboard and mouse. Plug it in and it works without drivers; drive it from scripts or AI agents over your LAN. Its screen shows what it is doing, and one press of BOOT stops it.',
+    facts: [
+      'To the computer it is an ordinary USB keyboard and mouse: no drivers, no software to install. Commands travel over the LAN (HTTP, every request HMAC-signed); input goes over USB.',
+      'Hardware: Waveshare ESP32-S3-LCD-1.47 (USB-A version), with a 1.47-inch screen, a BOOT button and a TF card slot.',
+      'Safety: output must be armed first (a lease of 1–600 seconds; when it expires the device releases every key); while sending, the screen gets an amber border; pressing BOOT while sending is an emergency stop. Pairing needs someone to click BOOT on the device.',
+      'Use: build macros in the device web app\'s block editor, store them on the device and click BOOT to run them; the `stick` command line and the `stick-mcp` MCP server (hardware layer); the software-layer SDK `stick-sdk` clicks by screen coordinates, targets windows and types like a human (Windows); Lua apps.',
+      'Install: open https://keyling.dev/en/install in desktop Chrome or Edge, or download the full image from GitHub Releases and write it at 0x0.',
+      'Code name: the repository, command line, Python packages, protocol headers (`X-Stick-*`), the mDNS service `_stick._tcp` and device IDs `stick-xxxxxx` keep the early code name stick / esp-stick.',
+    ],
+    version: 'Current firmware {version} ({date}); MIT license; source at https://github.com/kk8o/keyling.',
+    device: 'Agents with a Keyling at hand: first read the device\'s own `http://<device-address>/llms.en.txt` (Chinese: `llms.txt`). It explains how to install the tools from the device, request pairing and operate that device. This file covers what Keyling is and how to use it.',
+    otherLang: '中文版：https://keyling.dev/llms.txt',
+    reference: 'API reference',
+    openapi: 'The full definition of the device HTTP API (OpenAPI 3.1); `/openapi.json` on the device is the same file',
+    full: 'All docs in one Markdown file (without the per-endpoint API reference)',
+    repo: 'Source: firmware, the `stick` host tools, the software-layer SDK, the device web app and this website',
+    releases: 'Latest release: full image, firmware package and the two Python packages',
+    fullHead: 'This is the complete Keyling documentation; each page starts with a level-1 heading. Index: https://keyling.dev/en/llms.txt',
+  },
+};
