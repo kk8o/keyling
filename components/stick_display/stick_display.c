@@ -78,6 +78,20 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
     esp_lcd_panel_draw_bitmap(s_panel, x1, y1, x2 + 1, y2 + 1, px_map);
 }
 
+// 面板显存上电后是随机内容：开显示之前整片（240×320，比露出来的 172 列宽）写成黑色，开显示那一刻就不花屏。
+// 缓冲是全 0、内容不变，同一块反复送出；最后发一条 NOP（tx_param 会先等排队的传输都发完）再释放。
+static esp_err_t panel_clear(esp_lcd_panel_io_handle_t io)
+{
+    const int w = BOARD_LCD_NATIVE_W + 2 * BOARD_LCD_GAP, h = BOARD_LCD_NATIVE_H, lines = 8;
+    uint16_t *z = heap_caps_calloc((size_t)w * lines, sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!z) return ESP_ERR_NO_MEM;
+    esp_err_t err = ESP_OK;
+    for (int y = 0; y < h && err == ESP_OK; y += lines) err = esp_lcd_panel_draw_bitmap(s_panel, 0, y, w, y + lines, z);
+    esp_err_t e2 = esp_lcd_panel_io_tx_param(io, 0x00 /* NOP */, NULL, 0);
+    free(z);
+    return err != ESP_OK ? err : e2;
+}
+
 esp_err_t display_init(display_orient_t orient)
 {
     if (s_disp) return ESP_OK;
@@ -118,6 +132,8 @@ esp_err_t display_init(display_orient_t orient)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "init");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, BOARD_LCD_INVERT != 0), TAG, "invert");
+    // 清不掉也照常往下走：最多开机那一下花一点，不值得为它不开机
+    if (panel_clear(io) != ESP_OK) ESP_LOGW(TAG, "panel clear failed");
 
     s_shadow = heap_caps_calloc((size_t)s_w * s_h, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     if (!s_shadow) ESP_LOGW(TAG, "no PSRAM for shadow framebuffer, snap disabled");
@@ -148,7 +164,8 @@ esp_err_t display_init(display_orient_t orient)
     // 面板显存 240×320，屏只露出 172 列：偏移竖屏在 x，横屏在 y
     ESP_RETURN_ON_ERROR(esp_lcd_panel_set_gap(s_panel, land ? 0 : BOARD_LCD_GAP, land ? BOARD_LCD_GAP : 0), TAG, "gap");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "on");
-    display_backlight(80);
+    // 背光留在 0：界面第一帧画好后，背光视图（stick_ui 的 ui_light）从 0 渐亮到设定亮度。
+    // 在这里直接点亮，会先露出 LVGL 默认的空白屏，再跳成开机画面。
     ESP_LOGI(TAG, "LCD %ux%u %s, shadow %u bytes", s_w, s_h, land ? "landscape" : "portrait",
              (unsigned)(s_shadow ? s_w * s_h * 2 : 0));
     return ESP_OK;

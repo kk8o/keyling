@@ -47,6 +47,7 @@ static void on_button(button_event_t ev, void *ctx)
 void app_main(void)
 {
     ESP_ERROR_CHECK(display_init(DISPLAY_LANDSCAPE));
+    display_backlight(80);   // display_init 不开背光（正式固件由 stick_ui 渐亮），测试固件自己开
     ESP_ERROR_CHECK(led_init());
     ESP_ERROR_CHECK(button_init());
 
