@@ -91,7 +91,7 @@ If you have paired only one device, you can omit all of these. The CLI, the MCP 
 | `stick identify` | Make the device flash for 5 seconds |
 | `stick reboot` | Reboot |
 | `stick snap [out.png]` | Capture the device screen as a PNG |
-| `stick tz [timezone]` | Set the time zone to this computer's or to the given IANA time zone; `--show` only displays it |
+| `stick tz [timezone]` | Set the time zone to this computer's or to the given IANA time zone; `--show` only displays it. See [Time and time zone](/en/docs/hardware#time-and-time-zone) |
 | `stick lang [language]` | Screen language: `zh` or `en`, takes effect immediately; without an argument, only shows it |
 | `stick display` | Screen settings: `--style`, `--brightness`, `--dim`, `--off`, `--always-on`, `--default`; without options, only shows them. See [Screen settings](/en/docs/hardware#screen-settings) |
 | `stick button` | BOOT button events; `-f` follows continuously, `--wait` waits for the next gesture |

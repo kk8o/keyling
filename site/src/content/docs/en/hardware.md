@@ -1,6 +1,6 @@
 ---
 title: Device and screen
-summary: Board specs, the screens the device shows, screen style and brightness, the indicator light, every BOOT button gesture, the microSD card, and the two USB modes.
+summary: Board specs, the screens the device shows, screen style and brightness, time and time zone, the indicator light, every BOOT button gesture, the microSD card, and the two USB modes.
 group: start
 order: 20
 ---
@@ -104,6 +104,24 @@ stick display --dim 30 --off 5m   # seconds, 5m, 1h; never = never
 stick display --always-on         # never dim or turn off
 stick display --default           # restore default brightness and idle times; keeps the style
 ```
+
+## Time and time zone
+
+Once on Wi-Fi, the device sets its clock automatically over NTP (`ntp.aliyun.com`, with `pool.ntp.org` as a fallback) and syncs again every hour. The board has no clock battery, so the time is lost when power is removed: after each power-up the device waits until it can sync over the network. Until then, the home screen shows the time in gray and **Time not set** in place of the date. The rescue firmware doesn't sync the time.
+
+The time zone is stored on the device and survives restarts. Changes take effect immediately, without a restart. The time and date on the screen, `sys.date` in apps, timestamps in the black-box log, and file times on the microSD card all follow it. If it has never been set, the device uses China Standard Time (`Asia/Shanghai`). Daylight saving rules are stored together with the time zone, so the clock switches automatically when the time comes.
+
+To set the time zone:
+
+| Where | How |
+|---|---|
+| Device web app | **Settings → Time and time zone**: shows the device time, the device's time zone, and this computer's time zone; when they differ, one button sets the device to match the computer. The web app knows only common time zones; for any other, it points you to the command line |
+| Command line | `stick tz` sets this computer's time zone, `stick tz Europe/London` sets the given one (IANA name), `stick tz --show` only displays it |
+| MCP | `stick_tz` |
+
+After `stick deploy` updates the kernel, the host tool also sets the device to this computer's time zone if the two differ.
+
+After you change the time zone, the times of files already on the microSD card shift: FAT stores the local time at which a file was written, and the device converts it using the current time zone.
 
 ## Indicator light
 

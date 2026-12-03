@@ -222,6 +222,13 @@ The card is most likely exFAT (common on cards of 64 GB and larger). Format it a
 
 When idle, the screen dims and then the backlight turns off; the device keeps running, and pressing BOOT lights it up. Change this in the device web app under **Settings → Screen** or with `stick display`; see [Screen settings](/en/docs/hardware#screen-settings).
 
+### The time on the screen is wrong
+
+- **It shows Time not set**: the device loses the time when power is removed and needs Wi-Fi to sync it. Check that the screen shows the device is online; if the network reaches the internet, the time is usually set within a few seconds of connecting.
+- **It's off by whole hours**: the time zone is wrong. If it has never been set, the device uses China Standard Time. Set it to match your computer in the device web app under **Settings → Time and time zone**, or run `stick tz`.
+
+See [Time and time zone](/en/docs/hardware#time-and-time-zone).
+
 ### Where do I report problems
 
 [GitHub Issues](https://github.com/kk8o/keyling/issues).

@@ -87,7 +87,7 @@ For the protocol, see [HTTP API](/en/docs/http-api).
 | Wi-Fi | View saved networks, forget one, add a network and switch to it |
 | Macro player | Toggle start on boot. When on, as soon as the device powers up, clicking BOOT runs the current macro |
 | Pairing | View or remove this browser's pairing |
-| Time and time zone | View the device time; set the device time zone to match this computer |
+| Time and time zone | View the device time; set the device time zone to match this computer. See [Time and time zone](/en/docs/hardware#time-and-time-zone) |
 | Screen | Style, brightness, dim when idle, turn off when idle; see [Screen settings](/en/docs/hardware#screen-settings) |
 | Device and firmware | Version and state of each firmware slot, web app version, memory; **Find device** flashes the device's light; **Restart** |
 

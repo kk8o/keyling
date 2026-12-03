@@ -91,7 +91,7 @@ stick boot kernel
 | `stick identify` | 让设备闪 5 秒 |
 | `stick reboot` | 重启 |
 | `stick snap [out.png]` | 截取设备屏幕，存成 PNG |
-| `stick tz [时区名]` | 时区设成本机的或指定的 IANA 时区；`--show` 只查看 |
+| `stick tz [时区名]` | 时区设成本机的或指定的 IANA 时区；`--show` 只查看，见 [时间与时区](/docs/hardware#时间与时区) |
 | `stick lang [语言]` | 屏幕语言：`zh` 或 `en`，立即生效；不带参数只查看 |
 | `stick display` | 屏幕设置：`--style`、`--brightness`、`--dim`、`--off`、`--always-on`、`--default`；不带参数只查看，见 [屏幕设置](/docs/hardware#屏幕设置) |
 | `stick button` | BOOT 键事件；`-f` 持续跟踪，`--wait` 等下一次手势 |
