@@ -93,6 +93,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 **12-03 实测（本机 `npm run preview` 的安装页，正式发布包 0.1.1-192175fb = 内核 a28d81ba / 恢复固件 8653dfe6，官方密钥，Chrome，只更新固件）**：设备原来跑在 kernel_b、kernel_a 空；刷完开机进 kernel_a（valid），kernel_b 显示 undefined，开机原因 poweron，过 60 秒不回滚。Wi-Fi 自动连上（记住的 2 个网络都在），配对原密钥照用，应用 clock / hello / macro、当前宏「画图测试」、时区 Australia/Sydney、设备网页 0.1.1+e8363548 都在；日志「存储区已挂载」「字库已载入 4 档」，没有格式化。第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 上 kernel_b 并确认（25.3 秒），`stick rollback` 回到 kernel_a（valid）。第 5、6 项通过；全新安装这次没测（安装程序与分区布局与 0.1.0 相同，0.1.0 正式包已验过）。之后以 `--verified` 重打包，目录与镜像哈希不变。
 
+**12-03 午实测（本机预览安装页，发布包 0.1.1-7f32242f = 内核 3f023e8f / 恢复固件 05b04e9d，带开机不花屏的修复，版本号仍 0.1.1，Chrome，只更新固件）**：设备原来跑在 kernel_a 的旧内核 a28d81ba；刷完开机进 kernel_a（valid）、运行新内核 3f023e8f，恢复固件换成 05b04e9d，过 60 秒不回滚。记住的网络、配对、宏播放器自启、当前宏、时区、设备网页 0.1.1+fe9d1ace 都在，日志「存储区已挂载」「字库已载入 4 档」，没有格式化。第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 上 kernel_b 并确认（25.8 秒），`stick rollback` 回到 kernel_a（valid）。之后以 `--verified` 重打包，目录不变。注意：第一次误在 keyling.dev 线上页面刷了旧包（内核 a28d81ba），验证前先核对安装页的地址。这次拔插开机原因报了一次 `brownout`（插 USB 时供电抖动），之后正常。
+
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
 ## 5. 签名与信任
