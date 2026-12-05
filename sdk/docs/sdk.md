@@ -142,7 +142,7 @@ dev.stop()                                               # 任何时候：立即
 
 ## 6. 执行
 
-- **会话**：建会话（`with connect()`）不解锁、不连设备；执行计划时才按需解锁（租约剩余不够规划时长 + 15 秒时，≤ 600 秒），执行中按硬件层 `ops.Lease` 的规则续期；解锁走主机侧的共用租约（`stick.hidshare`，持有者 `stick-sdk`，见仓库 docs/hid-share.md）：只延长不缩短别人的租约；退出时归还——没有别的程序登记在用才正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm），还有别人在用（如无限工坊本机扩展按着 W）就只删自己的登记、不上锁，`last_lock` 为 `{"ok":true,"locked":false,"others":[...]}`。执行中出错或巡检不满足才急停（disarm）。
+- **会话**：建会话（`with connect()`）不解锁、不连设备；执行计划时才按需解锁（租约剩余不够规划时长 + 15 秒时，≤ 600 秒），执行中按硬件层 `ops.Lease` 的规则续期；解锁走主机侧的共用租约（`stick.hidshare`，持有者 `stick-sdk`，见仓库 docs/hid-share.md）：只延长不缩短别人的租约；退出时归还——没有别的程序登记在用才正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm），还有别人在用（如无限工坊本机扩展按着 W）就只删自己的登记、不上锁，`last_lock` 为 `{"ok":true,"locked":false,"others":[...]}`。上传的段记进登记的按住表，有别人在用时段里收尾的 RELEASE_ALL 换成只松本会话按住的键；执行中出错收尾时没有别人在用就 RELEASE_ALL，有就只松开本会话按住的键。`connect(share_mode="exclusive")` 独占：有别人在借时报 `busy`，执行期间别人借不到。执行中巡检不满足才急停（disarm，全局）。
 - **同步点**：等已下发的段执行完、读本机光标、交回编译器算下一步（闭环指向）。只有这里会停下等设备。
 - **巡检**：开始前查一次前提 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到第几段（`segment`，从 1 起）。巡检只读本机窗口信息，不打断设备。
 - **流水线**：同步点之外，段一产出就下发（队列满了才等），设备连续执行，段与段之间没有往返空档。
@@ -179,6 +179,7 @@ dev.stop()                                               # 任何时候：立即
 | `no_pointing` | 无法按坐标操作 |
 | `bad_plan` `bad_text` | 计划格式或文字不合法 |
 | `not_reached` | 闭环指向在上限步数内没到达 |
+| `busy` | 共用租约冲突：本会话要独占而有别的程序在借，或别的程序正独占（带 `holders`） |
 | 硬件层的码 | `hid_locked` `not_mounted` `hid_stopped` `hid_lease_expired` `unreachable` 等，原样透出（设备队列满时 SDK 自己等空间再传，不报 `queue_full`） |
 
 ## 7. 给 Agent（MCP，`stick-sdk-mcp`）

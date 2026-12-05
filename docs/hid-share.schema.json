@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keyling.dev/schema/hid-share-hold-2.json",
+  "title": "键灵 HID 共用租约：一个持有者的登记（协议 2）",
+  "description": "文件 <根>/<设备编号>/<holder>-<token>.json；根 = 环境变量 STICK_HOLDS，否则 ~/.esp-stick/holds。规则见 docs/hid-share.md。",
+  "type": "object",
+  "required": ["v", "holder", "token", "pid", "mode", "since", "until", "held"],
+  "properties": {
+    "v": {"const": 2, "description": "协议版本"},
+    "holder": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,32}$", "description": "持有者名：哪个程序（stick hid-holds 显示它）"},
+    "token": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,32}$", "description": "同名持有者里区分实例；一次性进程用固定值接上上次的登记"},
+    "pid": {"type": ["integer", "null"], "minimum": 1, "description": "持有者进程号，进程没了登记就不算；一次性进程填 null，只按 until 过期"},
+    "mode": {"enum": ["shared", "exclusive"], "description": "exclusive：独占，在时别人借不到；有别人在借时也借不到"},
+    "since": {"type": "number", "description": "开始借用的时刻（Unix 秒）"},
+    "until": {"type": "number", "description": "登记有效到（Unix 秒）；过了 5 秒还没续就算不在了"},
+    "held": {
+      "type": "object",
+      "description": "自己按住、还没松开的，格式同设备 GET /v1/hid 的 held",
+      "required": ["keys", "buttons"],
+      "properties": {
+        "keys": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 255}, "description": "键盘用途码（键盘页 0x07）"},
+        "buttons": {"type": "integer", "minimum": 0, "maximum": 255, "description": "鼠标键位：1 左、2 右、4 中、8 后退、16 前进"}
+      }
+    }
+  },
+  "additionalProperties": true
+}

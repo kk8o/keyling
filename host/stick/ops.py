@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -660,19 +661,180 @@ def hid_lock(c: Client) -> dict:
         raise
 
 
-def hid_holds(c: Client) -> dict:
-    """共用租约里这台设备现在的持有者（stick.hidshare，docs/hid-share.md）：谁登记借用着网络来源、按着什么键。
-    只读本机登记目录，不改设备；顺带带上设备此刻是否解锁、剩余秒数。"""
+def held_names(held) -> list:
+    """登记里的按住表 → 键名列表（hidshare.names_of）；旧格式（键名列表）原样。"""
     from . import hidshare
 
-    dev = str(c.info().get("id") or "") or c.url
+    if isinstance(held, list):
+        return [str(x) for x in held]
+    return hidshare.names_of(held)
+
+
+def _held_dict(held) -> dict:
+    """登记里的 held 规整成 {"keys":[用途码],"buttons":位}（旧格式的键名列表也认）。"""
+    from . import hidshare
+
+    if isinstance(held, dict):
+        return {"keys": [int(k) for k in held.get("keys") or [] if isinstance(k, int)],
+                "buttons": int(held.get("buttons") or 0) if isinstance(held.get("buttons"), int) else 0}
+    keys, buttons = [], 0
+    for n in held if isinstance(held, list) else []:
+        n = str(n)
+        if n.startswith("button:") and n[7:] in hidshare.BUTTONS:
+            buttons |= hidshare.BUTTONS[n[7:]]
+        elif n.upper() in hidshare.KEYS:
+            keys.append(hidshare.KEYS[n.upper()])
+    return {"keys": keys, "buttons": buttons}
+
+
+def hid_holds(c: Client) -> dict:
+    """共用租约里这台设备现在的持有者（stick.hidshare，docs/hid-share.md）：谁登记借用着网络来源、按着什么键。
+    只读本机登记目录，不改设备；顺带带上设备此刻是否解锁、剩余秒数。
+    每个持有者：holder、pid（一次性进程如命令行、MCP 的为 null，只按登记剩余过期）、mode（shared / exclusive）、
+    held（同设备 GET /v1/hid 的 held：{"keys":[用途码],"buttons":位}）、held_names（键名）、left_s（登记剩余秒数）。"""
+    from . import hidshare
+
+    dev = _share_probe(c).device_id               # 与 SharedHid 同一个设备编号（登记目录名）
     holds = hidshare.list_holds(dev)
     st = c.hid()
     now = time.time()
     return {"ok": True, "device": dev, "dir": str(hidshare.holds_dir(dev)), "armed": bool(st.get("armed")),
             "armed_left_s": st.get("armed_left_s"),
-            "holds": [{"holder": h.get("holder"), "pid": h.get("pid"), "held": h.get("held") or [],
+            "holds": [{"holder": h.get("holder"), "pid": h.get("pid"), "mode": h.get("mode") or "shared",
+                       "held": _held_dict(h.get("held")), "held_names": held_names(h.get("held")),
                        "left_s": max(0, int(float(h.get("until") or 0) - now))} for h in holds]}
+
+
+# ---- 共用租约：命令行与 MCP 自己的 HID 命令（docs/hid-share.md） ----
+# 命令行（stick）与 MCP（stick-mcp）各是一个持有者，token 固定：一次性的进程（或一次工具调用）接上上次的登记与按住表。
+# pid=None：进程不常驻，登记只按 until 过期；keepalive=False：不起后台续期（租约由 hid-arm 的秒数定）。
+SHARE_HOLDERS = {"cli": ("stick-cli", "cli"), "mcp": ("stick-mcp", "mcp")}
+
+
+@contextlib.contextmanager
+def _share_errors():
+    """hidshare 的 HidShareError → StickError（命令行与 MCP 只认 StickError；code、message、data 原样）。
+    busy（有程序独占）另带 next：MCP 的 busy 默认提示说的是 TF 卡播放，这里不对。"""
+    from . import hidshare
+
+    try:
+        yield
+    except hidshare.HidShareError as e:
+        data = dict(e.data)
+        if e.code == "busy":
+            data.setdefault("next", "看谁在用：stick hid-holds / stick_hid_holds；等独占的程序归还后再借用")
+        raise StickError(e.code, e.message, e.status, data) from e
+
+
+def share_for(c: Client, who: str):
+    """命令行（who="cli"，持有者 stick-cli）或 MCP（who="mcp"，持有者 stick-mcp）在共用租约里的持有者。
+    最后一个归还时上锁走 hid_lock（旧固件回落到 disarm、结果带 fallback）。"""
+    from . import hidshare
+
+    if who not in SHARE_HOLDERS:
+        raise StickError("bad_args", f"who 只认 {' '.join(SHARE_HOLDERS)}")
+    holder, token = SHARE_HOLDERS[who]
+    return hidshare.SharedHid(holder, c, token=token, pid=None, keepalive=False, lock_fn=lambda: hid_lock(c))
+
+
+def _share_probe(c: Client):
+    """只用来读设备编号、登记目录与别的持有者的 SharedHid（不 acquire、不写登记）。"""
+    return share_for(c, "cli")
+
+
+def _uniq(names) -> list:
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def hid_arm_shared(c: Client, seconds: int, who: str) -> dict:
+    """命令行 hid-arm / MCP stick_hid_arm：借用（acquire）——登记自己，设备租约剩余不到 seconds 才 arm，
+    且取 max(seconds, 剩余)：只延长、不缩短别的程序的租约。原始的「剩余改为新值」是 hid_arm（自检、演练在用）。
+    结果：armed_left_s（之后再查的 GET /v1/hid）、arm_sent（这次有没有真的发 arm）、holders（登记里的持有者名，含自己）。"""
+    if isinstance(seconds, bool) or not 1 <= int(seconds) <= 600:
+        raise StickError("bad_seconds", "解锁时长要是 1–600 秒的整数")
+    h = share_for(c, who)
+    with _share_errors():
+        r = h.acquire(int(seconds))
+        holders = _uniq(x.get("holder") for x in h.holders())
+    st = c.hid()
+    out = {"ok": True, "armed": bool(st.get("armed")), "armed_left_s": st.get("armed_left_s"),
+           "arm_sent": bool(r.get("armed")), "holder": h.holder, "holders": holders}
+    if r.get("reaped"):
+        out["reaped"] = _uniq(r["reaped"])
+    return out
+
+
+def _share_note(c: Client, who: str, actions: Optional[list] = None, timeline: Optional[bytes] = None) -> None:
+    """发出去之后记进自己的登记：接上上次的登记（attach）；接不上而设备正解锁着，就按设备租约剩余借用
+    （秒数不超过剩余，不会 arm），再记按住表。设备已上锁就不记（这时也按不住键）。"""
+    h = share_for(c, who)
+    with _share_errors():
+        if not h.attach():
+            if actions is None and timeline is not None:
+                return                               # 只是松开（RELEASE_ALL）又没登记：没什么要记的
+            left = _lease_left(c.hid())
+            if left is None:
+                return
+            # 少算一秒：两次查询之间剩余可能跳一秒，免得 acquire 觉得不够又去 arm
+            h.acquire(max(1, min(600, int(left) - 1)))
+        h.note(actions=actions, timeline=timeline)
+
+
+def hid_send_shared(c: Client, actions, who: str, wait: bool = False, tag: Optional[str] = None,
+                    extended: bool = False) -> dict:
+    """命令行 hid-send / MCP stick_hid_send：照旧经 hid_send 发（校验、wait、警告都不变），发成功后把按下 / 松开
+    记进自己的登记（stick hid-holds 看得到；之后 hid-lock 归还时别人还在用就只松开这些键）。
+    记登记出错不影响发键结果，只在结果里带 share_error。"""
+    acts = parse_actions(actions)
+    r = hid_send(c, acts, wait=wait, tag=tag, extended=extended)
+    try:
+        _share_note(c, who, actions=acts)
+    except StickError as e:
+        r["share_error"] = f"{e.code}: {e.message}" if e.message else e.code
+    return r
+
+
+def hid_lock_shared(c: Client, who: str, force: bool = False) -> dict:
+    """命令行 hid-lock / MCP stick_hid_lock：归还（release）。
+    还有别的持有者登记在用（且不 force）：只松开自己登记里按住的键（别人也按着的不松），不上锁，
+    结果 {"ok":true,"locked":false,"others":[持有者名],"released":[键名]}。
+    只剩自己，或 force：照旧 hid_lock 上锁，结果同 hid_lock（含 fallback、app_paused），另带 locked:true；
+    force 时还有别人的话带 others 与 forced:true（它们按着的键也被松开了）。"""
+    h = share_for(c, who)
+    with _share_errors():
+        r = h.release(force=force)
+    others = _uniq(r.get("others") or [])
+    if r.get("locked"):
+        out = dict(r.get("lock") or {})
+        out.setdefault("ok", True)
+        out["locked"] = True
+        if others:
+            out.update(others=others, forced=True)
+        return out
+    out = {"ok": True, "locked": False, "others": others, "released": held_names(r.get("released"))}
+    if r.get("release_error"):
+        out["release_error"] = r["release_error"]
+    return out
+
+
+def hid_release_all_shared(c: Client, who: str, tag: Optional[str] = None) -> dict:
+    """命令行 hid-release / MCP stick_hid_release：照旧发 RELEASE_ALL（全局：松开所有来源按着的键）。
+    还有别的持有者登记在用时结果带 others 与 warning（它们按着的键也会被松开，它们续期时会发现）；
+    自己登记里的按住表随之清空。"""
+    from . import hidtl
+
+    with _share_errors():
+        others = _uniq(x.get("holder") for x in share_for(c, who).holders(others_only=True))
+    r = hid_release_all(c, tag=tag)
+    try:
+        _share_note(c, who, timeline=hidtl.encode([hidtl.Rec(0, hidtl.OP_RELEASE_ALL)]))
+    except StickError:
+        pass                                         # 只是清自己的按住表，失败不影响结果
+    if others:
+        r["others"] = others
+        r["warning"] = (f"还有 {'、'.join(others)} 在用：RELEASE_ALL 是全局的，它们按着的键也松开了。"
+                        "只松开自己按的键用 hid-lock / stick_hid_lock（别人在用时不上锁）")
+    return r
 
 
 def parse_actions(actions) -> list:

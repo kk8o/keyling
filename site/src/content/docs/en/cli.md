@@ -110,10 +110,10 @@ If you have paired only one device, you can omit all of these. The CLI, the MCP 
 | Command | Effect |
 |---|---|
 | `stick hid` | Output state: armed or not, lease remaining, queue, keys held, reason for the last stop |
-| `stick hid-arm [seconds]` | Arm for 1–600 seconds, 60 by default; calling it again renews the lease |
+| `stick hid-arm [seconds]` | Arm for 1–600 seconds, 60 by default; calling it again renews the lease. Uses the shared lease: it only extends, never shortens, and doesn't interrupt other programs |
 | `stick hid-send <actions>` | Send actions; requires arming first. `--wait` waits until they finish |
 | `stick hid-release` | Release all keys and mouse buttons without disarming |
-| `stick hid-lock` | Wrap up when done: clear the queue, release everything, disarm; not an emergency stop, so the macro player on the device is unaffected |
+| `stick hid-lock` | Wrap up when done: clear the queue, release everything, disarm; not an emergency stop, so the macro player on the device is unaffected. While other programs are still using the device, it releases only its own keys and doesn't disarm; `--force` disarms anyway |
 | `stick hid-holds` | Shared lease: which programs on this computer are borrowing the device to send keys, and what each is holding (read-only) |
 | `stick hid-disarm` | Emergency stop: clear the queue, release everything, disarm, and pause the output of apps on the device (hold BOOT for about 1 second to resume) |
 | `stick hid-play <file>` | Send a binary timeline file; requires arming first. Also accepts only the standard 87-key set by default |

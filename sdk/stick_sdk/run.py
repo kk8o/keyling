@@ -221,7 +221,9 @@ class _Exec:
             n = ops.batch_len(recs, k, min(len(recs) - k, self.qmax, hidtl.MAX_RECORDS))
             self._guard(time.monotonic())
             try:
-                r = self.c.hid_timeline(hidtl.encode(recs[k:k + n]), tag=tag)
+                data = self.s._polite(hidtl.encode(recs[k:k + n]))
+                r = self.c.hid_timeline(data, tag=tag)
+                self.s._note(data)
             except StickError as e:
                 if e.code != "queue_full":
                     raise
@@ -251,8 +253,9 @@ class Session:
 
     def __init__(self, client: Optional[Client] = None, screen: Optional[Screen] = None,
                  caps: Optional[Caps] = None, connect: Optional[Callable[[], Client]] = None,
-                 persist_gain: bool = False):
+                 persist_gain: bool = False, share_mode: str = "shared"):
         self._client = client
+        self.share_mode = share_mode              # 共用租约的模式：shared，或 exclusive（独占：别人借不到）
         self._connect = connect
         self._share: Optional[SharedHid] = None
         self.screen = screen if screen is not None else Screen()
@@ -306,8 +309,42 @@ class Session:
         """本会话在共用租约里的登记（持有者 stick-sdk；不起后台续期，执行器自己续）。第一次用到时建。"""
         if self._share is None:
             c = self.client
-            self._share = SharedHid(HOLDER, c, keepalive=False, lock_fn=lambda: ops.hid_lock(c))
+            self._share = SharedHid(HOLDER, c, mode=self.share_mode, keepalive=False,
+                                    lock_fn=lambda: ops.hid_lock(c))
         return self._share
+
+    def _note(self, data: bytes) -> None:
+        """传上去的段记进共用租约的按住表（归还或进程死后，别人能只松开本会话按下的键）。"""
+        if self._share is None:
+            return
+        try:
+            self._share.note(timeline=data)
+        except Exception as e:
+            log.warning("记按住表失败（忽略）：%s", e)
+
+    def _polite(self, data: bytes) -> bytes:
+        """有别的程序登记在用时，段里的 RELEASE_ALL（计划收尾的保险）换成只松本会话按住的键，不松别人的。"""
+        if self._share is None:
+            return data
+        try:
+            return self._share.polite(data)
+        except Exception as e:
+            log.warning("改写 RELEASE_ALL 失败（照原样发）：%s", e)
+            return data
+
+    def _release_mine(self, c: Client) -> dict:
+        """出错收尾：没有别的程序登记在用就 RELEASE_ALL（同原来）；有就只松开本会话按住的键，不碰别人的。"""
+        sh = self._share
+        others = sh.holders(others_only=True) if sh is not None else []
+        if not others:
+            return ops.hid_release_all(c)
+        from stick.hidshare import held_minus, release_records
+
+        data = release_records(held_minus(sh.held, others))
+        if data:
+            c.hid_timeline(data)
+            sh.note(timeline=data)
+        return {"ok": True, "others": [h.get("holder") for h in others]}
 
     def _touch(self, left_s: float) -> None:
         """执行中顺手延长登记（剩余不够 left_s + 15 秒才写盘）；失败只记日志。"""
@@ -468,7 +505,7 @@ class Session:
                 if ex.pending():                     # 还有已传未执行的段：急停（清队列、松开、上锁）
                     self._safe("急停", ops.hid_disarm)
                 else:
-                    self._safe("RELEASE_ALL", ops.hid_release_all)
+                    self._safe("松开", self._release_mine)
             extra = {"segments": ex.segs if ex else [], "elapsed_ms": elapsed(), **base}
             if ex is not None:
                 extra.update(guard_checks=ex.guard_checks, segment=ex.executing())
@@ -525,21 +562,24 @@ def device_local(screen: Optional[Screen] = None) -> Optional[bool]:
 
 def connect(device: Optional[str] = None, url: Optional[str] = None, key: Optional[str] = None,
             screen: Optional[Screen] = None, client: Optional[Client] = None,
-            local: Optional[bool] = None, connector: Optional[Callable[[], Client]] = None) -> Session:
+            local: Optional[bool] = None, connector: Optional[Callable[[], Client]] = None,
+            share_mode: str = "shared") -> Session:
     """建会话。设备按硬件层 stick.ops.make_connect 解析（第一次用到时才连；没给的取 STICK_DEVICE / STICK_URL /
     STICK_KEY）；给了 client 就直接用（测试用），给了 connector 就在第一次用到设备时调它（MCP 用：沿用 stick-mcp 的
     连接方式，又不在 dry_run、坏计划时连设备）。不在这里解锁（run 时按需解锁）。
     caps：abs_area = 主屏；cursor = 能读本机光标且设备插在本机——local 省略时自动判断（device_local：Windows 上查
     Raw Input 设备列表；查不出当作在本机），设备不在本机时不做副屏闭环（报 no_pointing）、verify 跳过，
     用了 guard 或窗口 frame 的计划报 not_local。
-    能读本机光标时持久化增益（persist_gain=True，按显示器布局 + 鼠标设置跨会话复用），替身屏幕不读不写。"""
+    能读本机光标时持久化增益（persist_gain=True，按显示器布局 + 鼠标设置跨会话复用），替身屏幕不读不写。
+    share_mode：共用租约的模式（docs/hid-share.md），shared（默认）或 exclusive（独占：有别人在借时 run 报 busy，
+    执行期间别的程序借不到）。"""
     if local is None:
         local = device_local(screen)
     can_cursor = sys.platform == "win32" and screen is None and local is not False
     scr = screen if screen is not None else Screen()
     caps = Caps(abs_area=scr.primary().rect, cursor=can_cursor)
     conn = None if client is not None else (connector or (lambda: ops.make_connect(device, url, key)()))
-    s = Session(client=client, screen=scr, caps=caps, connect=conn, persist_gain=can_cursor)
+    s = Session(client=client, screen=scr, caps=caps, connect=conn, persist_gain=can_cursor, share_mode=share_mode)
     s.device_local = local
     return s
 

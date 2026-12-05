@@ -604,9 +604,18 @@ def cmd_hid(a, out):
     return out.emit(ops.hid_state(make_connect(a)()), h_hid)
 
 
+def _others_text(r: dict) -> str:
+    return "、".join(r.get("others") or [])
+
+
+def h_hid_arm(r: dict) -> str:
+    s = f"已解锁，剩 {r.get('armed_left_s')} 秒" + ("" if r.get("arm_sent") else "（剩余已够，没有改短）")
+    others = [h for h in r.get("holders") or [] if h != r.get("holder")]
+    return s + (f"；共用租约里还有 {'、'.join(others)} 在用" if others else "")
+
+
 def cmd_hid_arm(a, out):
-    r = ops.hid_arm(make_connect(a)(), a.seconds)
-    return out.emit(r, lambda r: f"已解锁 {r.get('armed_left_s')} 秒")
+    return out.emit(ops.hid_arm_shared(make_connect(a)(), a.seconds, "cli"), h_hid_arm)
 
 
 def cmd_hid_disarm(a, out):
@@ -615,17 +624,27 @@ def cmd_hid_disarm(a, out):
         "或 stick start 那个应用（如 macro）" if r.get("app_paused") else ""))
 
 
+def h_hid_lock(r: dict) -> str:
+    if not r.get("locked"):
+        rel = " ".join(r.get("released") or [])
+        return (f"还有 {_others_text(r)} 在用，没上锁" + (f"；已松开自己按的 {rel}" if rel else "")
+                + (f"（松开失败：{r['release_error']}）" if r.get("release_error") else "")
+                + "。要强制上锁加 --force（它们按着的键也会松开）")
+    return ("已松开并上锁" + ("（旧固件：用的是急停）" if r.get("fallback") else "")
+            + (f"；强制：{_others_text(r)} 按着的键也松开了" if r.get("forced") else ""))
+
+
 def cmd_hid_lock(a, out):
-    return out.emit(ops.hid_lock(make_connect(a)()), lambda r: "已松开并上锁" + (
-        "（旧固件：用的是急停）" if r.get("fallback") else ""))
+    return out.emit(ops.hid_lock_shared(make_connect(a)(), "cli", force=a.force), h_hid_lock)
 
 
 def h_hid_holds(r: dict) -> str:
     head = f"{r['device']}  {'已解锁 剩 ' + str(r.get('armed_left_s')) + ' 秒' if r.get('armed') else '已上锁'}"
     if not r["holds"]:
         return head + "\n没有程序登记借用（共用租约）"
-    rows = [f"  {h['holder']}  进程 {h['pid']}  登记剩 {h['left_s']} 秒" +
-            (f"  按着 {' '.join(h['held'])}" if h["held"] else "") for h in r["holds"]]
+    rows = [f"  {h['holder']}  " + (f"进程 {h['pid']}" if h.get("pid") is not None else "一次性")
+            + ("  独占" if h.get("mode") == "exclusive" else "") + f"  登记剩 {h['left_s']} 秒"
+            + (f"  按着 {' '.join(h['held_names'])}" if h.get("held_names") else "") for h in r["holds"]]
     return "\n".join([head, f"{len(rows)} 个程序在借用："] + rows)
 
 
@@ -634,8 +653,8 @@ def cmd_hid_holds(a, out):
 
 
 def cmd_hid_send(a, out):
-    r = ops.hid_send(make_connect(a)(), _read_arg(a.actions), wait=a.wait, tag=a.tag,
-                     extended=getattr(a, "extended", False))
+    r = ops.hid_send_shared(make_connect(a)(), _read_arg(a.actions), "cli", wait=a.wait, tag=a.tag,
+                            extended=getattr(a, "extended", False))
     return out.emit(r, lambda r: f"已入队 {r.get('queued')} 个动作（批次 {r.get('seq')}）"
                     + ("" if "done" not in r else ("，已发完" if r["done"] else "，规划结束后 10 秒内没发完"))
                     + (f"，实际执行 {r['executed']} 项" if "executed" in r else "")
@@ -644,8 +663,9 @@ def cmd_hid_send(a, out):
 
 
 def cmd_hid_release(a, out):
-    r = ops.hid_release_all(make_connect(a)())
-    return out.emit(r, lambda r: f"已排入松开全部（键、鼠标键、多媒体键；批次 {r.get('seq')}）")
+    r = ops.hid_release_all_shared(make_connect(a)(), "cli")
+    return out.emit(r, lambda r: f"已排入松开全部（键、鼠标键、多媒体键；批次 {r.get('seq')}）"
+                    + (f"\n注意：{r['warning']}" if r.get("warning") else ""))
 
 
 def h_hid_check(r: dict) -> str:
@@ -1237,19 +1257,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     # HID（第 8 节）
     add("hid", cmd_hid, "HID 状态")
-    s = add("hid-arm", cmd_hid_arm, "解锁网络来源的 HID 输出")
-    s.add_argument("seconds", nargs="?", type=int, default=60, help="1–600 秒，默认 60")
-    add("hid-lock", cmd_hid_lock, "正常收尾：清队列、松开全部、上锁（不急停，不影响设备上的应用）")
+    s = add("hid-arm", cmd_hid_arm, "解锁网络来源的 HID 输出（共用租约：只延长不缩短，别的程序的租约不受影响）")
+    s.add_argument("seconds", nargs="?", type=int, default=60, help="1–600 秒，默认 60；剩余已够就不改")
+    s = add("hid-lock", cmd_hid_lock, "正常收尾：清队列、松开全部、上锁（不急停，不影响设备上的应用）；"
+            "共用租约里还有别的程序在用时只松开自己按的键、不上锁")
+    s.add_argument("--force", action="store_true", help="别的程序在用也上锁（它们按着的键也松开）")
     add("hid-disarm", cmd_hid_disarm, "急停：清队列、松开全部键、上锁（并暂停设备上应用的 HID）")
     add("hid-holds", cmd_hid_holds, "共用租约：本机哪些程序在借用网络来源的 HID、各按着什么键（只读）")
-    s = add("hid-send", cmd_hid_send, "发 HID 动作（要先 hid-arm）")
+    s = add("hid-send", cmd_hid_send, "发 HID 动作（要先 hid-arm；按下的键记进共用租约的登记，hid-holds 看得到）")
     s.add_argument("actions", help='动作 JSON，如 \'[{"tap":"S","mods":["ctrl"]}]\'；@文件 或 - 读标准输入；'
                                    '键默认只认标准 87 键')
     s.add_argument("--wait", action="store_true", help="等执行完再返回（主机按规划时长等，再查 done_seq）")
     s.add_argument("--tag", help="批次标签（1–32 个 [A-Za-z0-9_.:-]），GET /v1/hid 的 batch 里对照")
     s.add_argument("--extended", action="store_true",
                    help="放开 F13–F24、NUMLOCK（标准 87 键以外，自检与演练用）")
-    add("hid-release", cmd_hid_release, "松开所有键、鼠标键与多媒体键（发一条 RELEASE_ALL；要先 hid-arm，不上锁）")
+    add("hid-release", cmd_hid_release, "松开所有键、鼠标键与多媒体键（发一条 RELEASE_ALL；要先 hid-arm，不上锁；"
+        "全局的，别的程序按着的键也松开）")
     s = add("hid-check", cmd_hid_check, "Windows：真的发 F13–F24 与鼠标来回移动，用 Raw Input 逐项核对")
     s.add_argument("--settle", type=float, default=0.8, help="发完后等几秒再核对")
 

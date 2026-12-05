@@ -23,7 +23,7 @@ INSTRUCTIONS = """esp-stick（ESP32-S3 小屏设备）的开发工具：构建�
 结果是 JSON：看 ok，失败看 error（与设备协议的错误代码一致）。设备参数 device / url / key 只配对了一台时都可省。
 改应用：stick_push 传目录并启动（带回启动结果、日志、事件），再 stick_events / stick_logs / stick_snap 看效果；试一小段代码用 stick_try。
 改固件：stick_deploy（构建 → 上传 → 等重启 → 健康检查 → 确认；失败自动回滚并带回日志），失败再 stick_crash decode=true；上线后 stick_selftest 体检硬件层（会按 F13–F24、动光标）。
-HID：先 stick_hid_arm（租约，到期设备停下松手）再 stick_hid_send，收尾用 stick_hid_lock（松开并上锁，不影响设备上的应用）；stick_hid_release 只松开，stick_hid_disarm 是急停（会暂停宏播放器等应用的 HID，长按 BOOT 约 1 秒恢复）；会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
+HID：先 stick_hid_arm（租约，到期设备停下松手）再 stick_hid_send，收尾用 stick_hid_lock（松开并上锁，不影响设备上的应用）；这三个走共用租约（docs/hid-share.md）：只延长不缩短、别的程序在用时只松开自己的键不上锁，stick_hid_holds 看谁在用；stick_hid_release 只松开，stick_hid_disarm 是急停（会暂停宏播放器等应用的 HID，长按 BOOT 约 1 秒恢复）；会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
 失败时 next 是下一步的工具写法。
 按屏幕坐标点击、拖动、多步操作，用软件层 SDK 的 MCP 服务 stick-sdk（run_plan，坐标是屏幕像素，会自动解锁与收尾）；这里的 HID 动作是底层写法：move 是相对位移（像素，受鼠标加速影响）、moveto 是主屏百分比（0–100），都不是屏幕像素坐标。
 精确节奏的长序列用 stick_hid_play 下发时间线（文件、记录或动作列表）；大宏先 stick_sd_put 放上 TF 卡，再 stick_sd_play 让设备边读边发；拟人模型不在这里（stick-sdk）。
@@ -482,25 +482,31 @@ def stick_hid(device: Device = None, url: Url = None, key: Key = None) -> CallTo
 
 @mcp.tool(annotations=RO)
 def stick_hid_holds(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """共用租约（docs/hid-share.md）：本机哪些程序登记借用着这台设备的网络来源 HID（holder、进程、登记剩余秒数、
-    按着的键）。几个程序同时用设备、有人反复遇到 hid_locked 时先看这个。只读。"""
+    """共用租约（docs/hid-share.md）：本机哪些程序登记借用着这台设备的网络来源 HID（holder、进程 pid（一次性的为
+    null）、mode、登记剩余秒数、按着的键 held / held_names）。几个程序同时用设备、有人反复遇到 hid_locked 时先看这个。只读。"""
     return _do(lambda: ops.hid_holds(_client(device, url, key)))
 
 
 @mcp.tool(annotations=WRITE)
 def stick_hid_arm(seconds: Annotated[int, Field(description="解锁时长 1–600 秒", ge=1, le=600)] = 60,
                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """解锁网络来源的 HID 输出（stick_hid_send 之前必须），也用来续期：剩余时间改为 seconds。租约到期设备清队列、
+    """解锁网络来源的 HID 输出（stick_hid_send 之前必须），也用来续期。走共用租约（持有者 stick-mcp）：剩余不到
+    seconds 才延长，只延长不缩短，不打断别的程序；结果带 armed_left_s、holders（在用的程序）。租约到期设备清队列、
     松开全部并上锁；按设备 BOOT 键急停。"""
-    return _do(lambda: ops.hid_arm(_client(device, url, key), seconds))
+    return _do(lambda: ops.hid_arm_shared(_client(device, url, key), seconds, "mcp"))
 
 
 @mcp.tool(annotations=WRITE)
-def stick_hid_lock(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+def stick_hid_lock(force: Annotated[bool, Field(description="别的程序在用也上锁（它们按着的键也松开）")] = False,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """正常收尾：清掉网络来源的队列、松开所有键与鼠标键、上锁（同租约到期）。不急停，不暂停应用来源（宏播放器照常响应
-    BOOT），屏幕不弹停止面板。发完 HID 后用它收尾；要立即停下用 stick_hid_disarm。旧固件没有这个接口时回落到 disarm
-    （结果带 fallback）。"""
-    return _do(lambda: _mark_app_paused(ops.hid_lock(_client(device, url, key)), device, url, key))
+    BOOT）。共用租约里还有别的程序在用时只松开自己按的键、不上锁（locked=false，others 是它们的名字）；
+    force=true 照样上锁。要立即停下用 stick_hid_disarm。旧固件没有这个接口时回落到 disarm（结果带 fallback）。"""
+    def go():
+        r = ops.hid_lock_shared(_client(device, url, key), "mcp", force=force)
+        return _mark_app_paused(r, device, url, key) if r.get("locked") else r
+
+    return _do(go)
 
 
 @mcp.tool(annotations=WRITE)
@@ -529,15 +535,18 @@ def stick_hid_send(actions: Annotated[list[dict[str, Any]], Field(
     结果的 queued 是入队的项数（wait 也算一项）；wait=true 时新固件另带这批的 executed / dropped（实际执行与被清掉的项数）。
     wait=false 且规划时长超过剩余租约时带 warning（到期没执行的会被丢掉：先 stick_hid_arm 加长，或改用 stick_hid_play）。
     没解锁 error=hid_locked；写法不对或键不在 87 键里 bad_action（整批不发）；电脑没枚举 not_mounted；
-    等待中租约到期 hid_lease_expired、急停 hid_stopped（data 带这批的 executed / dropped）。"""
-    return _do(lambda: ops.hid_send(_client(device, url, key), actions, wait=wait, tag=tag, extended=extended))
+    等待中租约到期 hid_lease_expired、急停 hid_stopped（data 带这批的 executed / dropped）。
+    按下的键记进共用租约的登记（stick_hid_holds 看得到，stick_hid_lock 归还时只松开这些）。"""
+    return _do(lambda: ops.hid_send_shared(_client(device, url, key), actions, "mcp", wait=wait, tag=tag,
+                                           extended=extended))
 
 
 @mcp.tool(annotations=WRITE)
 def stick_hid_release(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """松开所有键、鼠标键与多媒体键（发一条 RELEASE_ALL 时间线记录，排在队列已有项之后），不上锁。
+    全局的：别的程序按着的键也松开（有别人在用时结果带 others 与 warning）；只松开自己的用 stick_hid_lock。
     要先 stick_hid_arm（没解锁 hid_locked）；要立即停下并清队列用 stick_hid_disarm。旧固件 unsupported。"""
-    return _do(lambda: ops.hid_release_all(_client(device, url, key)))
+    return _do(lambda: ops.hid_release_all_shared(_client(device, url, key), "mcp"))
 
 
 @mcp.tool(annotations=DANGER)
