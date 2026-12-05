@@ -1,6 +1,6 @@
 [project]
 name = "stick-sdk"
-version = "0.1.1"
+version = "0.1.2"
 description = "esp-stick 之上的软件层：拟人输入模型（按键时长、字符间隔、鼠标轨迹）与意图级接口、MCP 服务"
 requires-python = ">=3.10"
 dependencies = [
