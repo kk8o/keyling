@@ -50,7 +50,7 @@ uvx --from $sdk --with $whl stick-sdk screen
 **From GitHub (latest version).** The assets of a [GitHub Release](https://github.com/kk8o/keyling/releases/latest) include the same two packages; give them together in the same way:
 
 ```powershell
-$ver = "0.1.1"   # use the latest version on the Releases page
+$ver = "0.1.2"   # use the latest version on the Releases page
 $rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
 $sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
 $whl = "$rel/stick-$ver-py3-none-any.whl"

@@ -50,7 +50,7 @@ uvx --from $sdk --with $whl stick-sdk screen
 **从 GitHub 装（最新版）。** 在 [GitHub Release](https://github.com/kk8o/keyling/releases/latest) 的附件里有同样两个安装包，同样要一起给：
 
 ```powershell
-$ver = "0.1.1"   # 换成 Release 页上的最新版本号
+$ver = "0.1.2"   # 换成 Release 页上的最新版本号
 $rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
 $sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
 $whl = "$rel/stick-$ver-py3-none-any.whl"
