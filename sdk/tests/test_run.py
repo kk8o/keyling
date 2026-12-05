@@ -1,6 +1,8 @@
 """会话与执行：假设备（stick.fake）+ Screen(FakeBackend)，不碰真机、不动真光标。"""
 import re
 
+import time
+
 import pytest
 
 from stick import hidtl, ops
@@ -57,16 +59,18 @@ def test_run_arms_plays_and_closes(fake, client, scr):
     assert not dev.armed and dev.hid_stopped is None          # 正常收尾是 lock：不急停、不记 stopped
 
 
-def test_arm_only_when_needed(fake, client, scr, monkeypatch):
-    calls = []
-    real = ops.hid_arm
-    monkeypatch.setattr(ops, "hid_arm", lambda c, seconds=60: calls.append(seconds) or real(c, seconds))
+def test_arm_only_when_needed(fake, client, scr):
+    def arms() -> int:
+        return sum(1 for q in fake.dev.requests if q.split("?")[0] == "POST /v1/hid/arm")
+
     s = Session(client, scr, Caps(PRIMARY, False))
     r = s.run(small_plan())
-    assert r["ok"] and calls == [-(-r["planned_ms"] // 1000) + R.ARM_MARGIN_S]
+    assert r["ok"] and arms() == 1
+    assert fake.dev.armed_until - time.time() > -(-r["planned_ms"] // 1000) + R.ARM_MARGIN_S - 2
     ops.hid_arm(client, 600)
-    calls.clear()
-    assert s.run(small_plan())["ok"] and calls == []           # 租约够长就不再解锁
+    n = arms()
+    assert s.run(small_plan())["ok"] and arms() == n           # 租约够长就不再解锁
+    assert fake.dev.armed_until - time.time() > 590            # 也不缩短别人的租约
     s.close()
 
 

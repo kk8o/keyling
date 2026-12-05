@@ -114,6 +114,7 @@ If you have paired only one device, you can omit all of these. The CLI, the MCP 
 | `stick hid-send <actions>` | Send actions; requires arming first. `--wait` waits until they finish |
 | `stick hid-release` | Release all keys and mouse buttons without disarming |
 | `stick hid-lock` | Wrap up when done: clear the queue, release everything, disarm; not an emergency stop, so the macro player on the device is unaffected |
+| `stick hid-holds` | Shared lease: which programs on this computer are borrowing the device to send keys, and what each is holding (read-only) |
 | `stick hid-disarm` | Emergency stop: clear the queue, release everything, disarm, and pause the output of apps on the device (hold BOOT for about 1 second to resume) |
 | `stick hid-play <file>` | Send a binary timeline file; requires arming first. Also accepts only the standard 87-key set by default |
 | `stick monitor [JSON]` | Set the name, status and progress shown on the monitor screen, cleared automatically after `--ttl` seconds; without an argument, only shows it; `--clear` clears it |

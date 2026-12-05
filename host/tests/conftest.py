@@ -11,6 +11,7 @@ def _isolate(tmp_path, monkeypatch):
     """测试不碰真的 secrets/ 与 out/builds/。"""
     monkeypatch.setenv("STICK_DEVICES", str(tmp_path / "devices.json"))
     monkeypatch.setenv("STICK_BUILDS", str(tmp_path / "builds"))
+    monkeypatch.setenv("STICK_HOLDS", str(tmp_path / "holds"))         # 共用租约的登记目录（stick.hidshare）
     yield
 
 

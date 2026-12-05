@@ -114,6 +114,7 @@ stick boot kernel
 | `stick hid-send <动作>` | 发动作，要先解锁；`--wait` 等执行完 |
 | `stick hid-release` | 松开所有键与鼠标键，不上锁 |
 | `stick hid-lock` | 用完收尾：清队列、松开全部、上锁；不急停，不影响设备上的宏播放器 |
+| `stick hid-holds` | 共用租约：本机哪些程序在借用设备发键、各按着什么键（只读） |
 | `stick hid-disarm` | 急停：清队列、松开全部、上锁，并暂停设备上应用的输出（长按 BOOT 约 1 秒恢复） |
 | `stick hid-play <文件>` | 下发二进制时间线文件，要先解锁；同样默认只认 87 键 |
 | `stick monitor [JSON]` | 设置监视页显示的名字、状态与进度，`--ttl` 秒后自动清除；不带参数只查看，`--clear` 清除 |

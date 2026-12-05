@@ -1,7 +1,9 @@
 """会话与执行（docs/sdk.md 第 4、6 节）。
 
 with connect() as dev:  —— 建会话不解锁；执行计划时按需解锁，执行中出错或巡检不满足才急停（disarm）；
-退出（正常、异常、Ctrl+C）一定正常上锁（POST /v1/hid/lock：松开全部、上锁，不急停）。
+退出（正常、异常、Ctrl+C）一定收尾：只剩本会话在用设备时正常上锁（POST /v1/hid/lock：松开全部、上锁，不急停）。
+解锁走共用租约（stick.hidshare，docs/hid-share.md）：执行时登记为持有者 stick-sdk、租约只延长不缩短；
+收尾时还有别的程序（如无限工坊的本机扩展）登记在用，就只删自己的登记、不上锁，不把它按着的键松掉。
 设备连接是惰性的：只编译（dry_run）、坏计划都不碰设备。
 设备不在本机（device_local 为 False）时，用了 guard 或窗口 frame 的计划一律先报 not_local（查的是本机窗口，不是设备那台）。
 
@@ -25,6 +27,7 @@ from typing import Callable, Optional
 
 from stick import hidtl, ops
 from stick.client import Client, StickError
+from stick.hidshare import HidShareError, SharedHid
 
 from . import gainstore
 from .compile import Caps, Compiled, Segment, Sync, compile_plan, iter_compile, step_one_based
@@ -37,6 +40,7 @@ log = logging.getLogger(__name__)
 
 ARM_MARGIN_S = 15     # 解锁时长 = 规划时长 + 这么多秒（执行中的续期规则同硬件层 stick.ops.Lease）
 ARM_MAX_S = 600
+HOLDER = "stick-sdk"  # 共用租约里的持有者名（stick hid-holds 看得到）
 POLL_S = 0.1          # 执行中查 GET /v1/hid 的间隔
 DONE_POLL_S = 0.02    # 过了规划结束时刻还没执行完，每隔这么久查一次
 WAIT_GRACE_S = 10.0   # 规划结束后再等这么久还没执行完算超时
@@ -167,7 +171,9 @@ class _Exec:
         self.last_poll = time.monotonic()
         self.done_seq = int(st.get("done_seq") or 0)
         self.qmax = int(st.get("queue_max") or self.qmax)
-        self.lease.feed(st, max(self.expected_end, self.planned_end) - self.last_poll)
+        left = max(self.expected_end, self.planned_end) - self.last_poll
+        self.lease.feed(st, left)
+        self.s._touch(left)
         return st
 
     @property
@@ -241,13 +247,14 @@ class Session:
     每次 run 结束后增益有变化就立即写回（docs/sdk.md 第 10.3 节）。签名算不出来只记日志、当作不持久。"""
     recorder: Optional[Callable[[], Recorder]] = None   # plan.verify 用的记录器工厂（测试注入假事件源）；None = Recorder
     device_local: Optional[bool] = None                 # 设备是否插在本机（connect 填；None = 不知道）
-    last_lock: Optional[dict] = None                    # 最近一次收尾上锁的回复（close 填）
+    last_lock: Optional[dict] = None                    # 最近一次收尾的回复（close 填；别人还在用时 locked: false）
 
     def __init__(self, client: Optional[Client] = None, screen: Optional[Screen] = None,
                  caps: Optional[Caps] = None, connect: Optional[Callable[[], Client]] = None,
                  persist_gain: bool = False):
         self._client = client
         self._connect = connect
+        self._share: Optional[SharedHid] = None
         self.screen = screen if screen is not None else Screen()
         self.caps = caps if caps is not None else Caps(self.screen.primary().rect, False)
         self.gain = GainModel()
@@ -294,6 +301,23 @@ class Session:
             self._client = self._connect()
         return self._client
 
+    @property
+    def share(self) -> SharedHid:
+        """本会话在共用租约里的登记（持有者 stick-sdk；不起后台续期，执行器自己续）。第一次用到时建。"""
+        if self._share is None:
+            c = self.client
+            self._share = SharedHid(HOLDER, c, keepalive=False, lock_fn=lambda: ops.hid_lock(c))
+        return self._share
+
+    def _touch(self, left_s: float) -> None:
+        """执行中顺手延长登记（剩余不够 left_s + 15 秒才写盘）；失败只记日志。"""
+        if self._share is None:
+            return
+        try:
+            self._share.touch(max(0.0, left_s) + ARM_MARGIN_S)
+        except Exception as e:
+            log.warning("延长共用租约登记失败（忽略）：%s", e)
+
     def __enter__(self) -> "Session":
         return self
 
@@ -335,13 +359,13 @@ class Session:
                                gain=self.gain)
 
     def _ensure_armed(self, planned_ms: int) -> dict:
-        """租约剩余不够（规划时长 + 15 秒）才解锁，时长 ≤ 600；执行中自己续期。返回解锁前查到的状态。"""
-        need = math.ceil(planned_ms / 1000) + ARM_MARGIN_S
-        st = ops.hid_state(self.client)
-        if st.get("armed") and float(st.get("armed_left_s") or 0) >= need:
-            return st
-        ops.hid_arm(self.client, min(ARM_MAX_S, need))
-        return st
+        """借用共用租约：登记，租约剩余不够（规划时长 + 15 秒，≤ 600）才解锁，只延长不缩短；执行中自己续期。
+        返回解锁前查到的状态。"""
+        need = min(ARM_MAX_S, math.ceil(planned_ms / 1000) + ARM_MARGIN_S)
+        try:
+            return self.share.acquire(need)["hid"]
+        except HidShareError as e:
+            raise StickError(e.code, e.message, e.status, e.data) from e
 
     def run(self, plan: Plan) -> dict:
         """预编译 → guard → 按需解锁 → 边编译边下发（同步点处读光标闭环）。结果见 docs/sdk.md 第 6 节；
@@ -476,13 +500,15 @@ class Session:
             log.warning("%s 失败（忽略）：%s", what, e)
 
     def close(self) -> None:
-        """尽力收尾：正常上锁（stick.ops.hid_lock：清网络来源、松开全部、上锁，一次请求；不急停，所以不暂停设备上
-        应用的 HID，宏播放器照常响应 BOOT；旧固件回落到 disarm）。回复存进 last_lock。没连过设备就什么都不做；
-        任何异常只记日志。"""
+        """尽力收尾，归还共用租约：没有别的程序登记在用时正常上锁（stick.ops.hid_lock：清网络来源、松开全部、上锁，
+        一次请求；不急停，所以不暂停设备上应用的 HID，宏播放器照常响应 BOOT；旧固件回落到 disarm），回复存进 last_lock；
+        还有别人在用就只删自己的登记、不上锁，last_lock = {"ok": true, "locked": false, "others": [持有者名]}。
+        没连过设备就什么都不做；任何异常只记日志。"""
         if self._client is None:
             return
         try:
-            self.last_lock = ops.hid_lock(self._client)
+            r = self.share.release()
+            self.last_lock = r["lock"] if r.get("locked") else {"ok": True, "locked": False, "others": r["others"]}
         except Exception as e:
             log.warning("上锁失败（忽略）：%s", e)
 

@@ -620,6 +620,19 @@ def cmd_hid_lock(a, out):
         "（旧固件：用的是急停）" if r.get("fallback") else ""))
 
 
+def h_hid_holds(r: dict) -> str:
+    head = f"{r['device']}  {'已解锁 剩 ' + str(r.get('armed_left_s')) + ' 秒' if r.get('armed') else '已上锁'}"
+    if not r["holds"]:
+        return head + "\n没有程序登记借用（共用租约）"
+    rows = [f"  {h['holder']}  进程 {h['pid']}  登记剩 {h['left_s']} 秒" +
+            (f"  按着 {' '.join(h['held'])}" if h["held"] else "") for h in r["holds"]]
+    return "\n".join([head, f"{len(rows)} 个程序在借用："] + rows)
+
+
+def cmd_hid_holds(a, out):
+    return out.emit(ops.hid_holds(make_connect(a)()), h_hid_holds)
+
+
 def cmd_hid_send(a, out):
     r = ops.hid_send(make_connect(a)(), _read_arg(a.actions), wait=a.wait, tag=a.tag,
                      extended=getattr(a, "extended", False))
@@ -1228,6 +1241,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("seconds", nargs="?", type=int, default=60, help="1–600 秒，默认 60")
     add("hid-lock", cmd_hid_lock, "正常收尾：清队列、松开全部、上锁（不急停，不影响设备上的应用）")
     add("hid-disarm", cmd_hid_disarm, "急停：清队列、松开全部键、上锁（并暂停设备上应用的 HID）")
+    add("hid-holds", cmd_hid_holds, "共用租约：本机哪些程序在借用网络来源的 HID、各按着什么键（只读）")
     s = add("hid-send", cmd_hid_send, "发 HID 动作（要先 hid-arm）")
     s.add_argument("actions", help='动作 JSON，如 \'[{"tap":"S","mods":["ctrl"]}]\'；@文件 或 - 读标准输入；'
                                    '键默认只认标准 87 键')

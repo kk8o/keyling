@@ -660,6 +660,21 @@ def hid_lock(c: Client) -> dict:
         raise
 
 
+def hid_holds(c: Client) -> dict:
+    """共用租约里这台设备现在的持有者（stick.hidshare，docs/hid-share.md）：谁登记借用着网络来源、按着什么键。
+    只读本机登记目录，不改设备；顺带带上设备此刻是否解锁、剩余秒数。"""
+    from . import hidshare
+
+    dev = str(c.info().get("id") or "") or c.url
+    holds = hidshare.list_holds(dev)
+    st = c.hid()
+    now = time.time()
+    return {"ok": True, "device": dev, "dir": str(hidshare.holds_dir(dev)), "armed": bool(st.get("armed")),
+            "armed_left_s": st.get("armed_left_s"),
+            "holds": [{"holder": h.get("holder"), "pid": h.get("pid"), "held": h.get("held") or [],
+                       "left_s": max(0, int(float(h.get("until") or 0) - now))} for h in holds]}
+
+
 def parse_actions(actions) -> list:
     """接受动作列表、单个动作、{"actions":[..]}，或它们的 JSON 文本。"""
     if isinstance(actions, (str, bytes)):

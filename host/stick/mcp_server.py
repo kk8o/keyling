@@ -480,6 +480,13 @@ def stick_hid(device: Device = None, url: Url = None, key: Key = None) -> CallTo
     return _do(lambda: ops.hid_state(_client(device, url, key)))
 
 
+@mcp.tool(annotations=RO)
+def stick_hid_holds(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """共用租约（docs/hid-share.md）：本机哪些程序登记借用着这台设备的网络来源 HID（holder、进程、登记剩余秒数、
+    按着的键）。几个程序同时用设备、有人反复遇到 hid_locked 时先看这个。只读。"""
+    return _do(lambda: ops.hid_holds(_client(device, url, key)))
+
+
 @mcp.tool(annotations=WRITE)
 def stick_hid_arm(seconds: Annotated[int, Field(description="解锁时长 1–600 秒", ge=1, le=600)] = 60,
                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:

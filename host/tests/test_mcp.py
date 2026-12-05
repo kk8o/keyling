@@ -6,7 +6,7 @@ from mcp import Client as McpClient
 from stick.cli import build_parser
 from stick.mcp_server import mcp
 
-READ_ONLY = {"stick_ls", "stick_info", "stick_status", "stick_logs", "stick_snap", "stick_hid", "stick_apps",
+READ_ONLY = {"stick_ls", "stick_info", "stick_status", "stick_logs", "stick_snap", "stick_hid", "stick_hid_holds", "stick_apps",
              "stick_events", "stick_ui", "stick_fs_ls", "stick_fs_get", "stick_button", "stick_sd_ls", "stick_sd_get",
              "stick_sd_play_status", "stick_wifi", "stick_www_status", "stick_macro_ls", "stick_macro_get"}
 DANGER = {"stick_wifi_forget", "stick_usb", "stick_rm_app", "stick_usb_flash", "stick_fs_rm", "stick_sd_rm",

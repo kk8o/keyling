@@ -58,6 +58,7 @@
 | 解锁 / 上锁 | arm / disarm（HID 输出）; unlock 仅指一般意义。命令与接口里的 disarm（`hid-disarm`、`stick_hid_disarm`、`POST /v1/hid/disarm`）是急停（含上锁）；正常收尾上锁是 lock（`hid-lock`、`stick_hid_lock`、`POST /v1/hid/lock`，不急停） |
 | 续期（租约） | renew（不说「续租」） |
 | 租约 | lease |
+| 共用租约 / 借用 / 归还 / 持有者 | shared lease / borrow / give back / holder |
 | 急停 | emergency stop |
 | 动作 | action |
 | 时间线 | timeline |
