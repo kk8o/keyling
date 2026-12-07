@@ -1,6 +1,6 @@
 ---
 title: Updates and recovery
-summary: Updating firmware from the website, dual slots and automatic rollback, rescue firmware, unbricking by holding BOOT while plugging in USB, and firmware signing.
+summary: Updating firmware from the website, dual slots and automatic rollback, rescue firmware, unbricking by holding BOOT while plugging in USB, firmware signing, and release history.
 group: use
 order: 70
 ---
@@ -127,3 +127,38 @@ The device web app's files live in storage, separate from the firmware.
 
 - **Clean install** on the website writes them too. **Update firmware only** leaves storage untouched, so the web app stays at its old version.
 - Developers update it separately with `stick www build` and `stick www push`, and compare versions with `stick www status`.
+
+## Release history
+
+Full notes, build IDs and downloads for every release are on [GitHub Releases](https://github.com/kk8o/keyling/releases). To see the version the device is running: `stick info`.
+
+### 0.1.2 (2026-12-05)
+
+Several programs on the same computer can share one Keyling to send keys without interrupting each other. The firmware only changed its version number and works the same as 0.1.1; the changes are in the host tools and the SDK.
+
+- **Shared lease**: arming only extends the lease, never shortens it. While other programs are still using the device, finishing up releases only the keys you pressed, and only the last one out locks. Keys left held by a crashed program are released by the next program. The BOOT emergency stop is still global.
+- New `stick hid-holds` (MCP `stick_hid_holds`, read-only): which programs on this computer are borrowing the device and which keys each is holding.
+- The SDK can take exclusive use with `connect(share_mode="exclusive")`; a conflict reports `busy`.
+- **Watch out**: `stick hid-lock` no longer locks while other programs are still using the device. Add `--force` to lock anyway.
+
+### 0.1.1 (2026-12-03)
+
+A round of review and fixes after 0.1.0: smoother for agents, clearer errors, and faster Wi-Fi setup in a new place.
+
+- No more garbled screen at boot. After reflashing, an old pairing saved in the browser is discarded and you are asked to pair again.
+- When none of the remembered networks is nearby, the setup hotspot opens within seconds; each device keeps the same hotspot password.
+- New macro dry-walk: `stick macro plan` reports what each step would send and roughly how long it takes, without pressing keys.
+- A stuck Lua app no longer blocks the HTTP service. MCP tools that press keys or restart the device are marked as dangerous.
+- The device web app now carries the host tool and SDK packages, so agents can install them straight from the device.
+- **Watch out**: writing and deleting on the TF card through the API is limited to `/stick/` by default; elsewhere needs `outside` explicitly. SDK result segment numbers now count from 1.
+
+### 0.1.0 (2026-12-02)
+
+The first stable release.
+
+- Macro keyboard: build macros in the block editor of the device web app; click BOOT to run, double-click for the next one.
+- Agent control: MCP servers `stick-mcp` and `stick-sdk`, with tools matching the `stick` command line one to one.
+- Lua apps with hot reload; every API request is signed, and pairing needs someone to press BOOT on the device.
+- Output must be armed first, the whole screen gets an amber border while sending, and BOOT is an emergency stop at any time.
+- Three UI styles, Chinese and English.
+- Kernel A / B dual slots updated over Wi-Fi with signature checks; rescue firmware always present.
