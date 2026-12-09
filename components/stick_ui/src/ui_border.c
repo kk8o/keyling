@@ -11,12 +11,21 @@
 #define GLOW_LO   60
 #define GLOW_HI   130
 #define BRACKET   16    // C：括号边长
+// 呼吸按这么大一档变（60–130 之间约 9 档，一个来回约 16 次）。每变一次，四条柔光连同它们底下的页面都要重画；
+// 逐帧变（每秒约 33 次）时界面任务占掉核 1 的大半，优先级比它低的 Lua 任务几乎拿不到处理器——手柄引擎持续出报告时
+// HID 一直算「输出中」，这个动画就一直在跑（12-09 实测：15 万次空循环平时 0.27 秒，这时 4–6 秒；宏播放器的回调 4 秒只跑 9 次）
+#define GLOW_STEP 8
 static lv_obj_t *s_border, *s_glow[4];   // 上、左、下、右（只有 B 有柔光）
 static bool s_border_on;
+static int32_t s_glow_v;                 // 现在画的是哪一档（-1 = 还没画过）
 
 static void glow_exec(void *var, int32_t v)
 {
     (void)var;
+    v = GLOW_LO + (v - GLOW_LO + GLOW_STEP / 2) / GLOW_STEP * GLOW_STEP;
+    if (v > GLOW_HI) v = GLOW_HI;
+    if (v == s_glow_v) return;   // 同一档不动：设样式就会重画，哪怕值没变
+    s_glow_v = v;
     lv_obj_set_style_bg_main_opa(s_glow[0], (lv_opa_t)v, 0);
     lv_obj_set_style_bg_main_opa(s_glow[1], (lv_opa_t)v, 0);
     lv_obj_set_style_bg_grad_opa(s_glow[2], (lv_opa_t)v, 0);
@@ -58,6 +67,7 @@ static void border_build(lv_obj_t *parent)
     lv_obj_set_size(s_border, UI_W, UI_H);
     s_glow[0] = s_glow[1] = s_glow[2] = s_glow[3] = NULL;
     s_border_on = false;   // 新对象是藏着的（换主题重建时，正在输出的下个 tick 重新亮起）
+    s_glow_v = -1;
     lv_obj_set_hidden(s_border, true);
     if (sf >= UI_SURFACE_FLAT && g_ui_kit_ext) {
         g_ui_kit_ext->border(s_border, sf == UI_SURFACE_LINE);
