@@ -133,7 +133,7 @@ def call(base, key_hex, method, uri, obj=None):
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | Send keyboard and mouse actions |
 | `POST /v1/hid/lock` | Wrap up when done: release all keys and disarm (not an emergency stop; the macro player is unaffected) |
 | `POST /v1/usb` `{"mode":"xinput"}` | Switch the USB mode (`hid` keyboard and mouse / `xinput` gamepad); the device restarts after replying. Ask the user first |
-| `POST /v1/hid/timeline` (binary, 6 bytes per record) | Precisely timed keyboard and mouse sequences; gamepad actions go through it too (how to build the records: the Gamepad guide at the top of the API page in the web app, or just use `stick_pad_send`) |
+| `POST /v1/hid/timeline` (binary, 6 bytes per record) | Precisely timed keyboard and mouse sequences; gamepad actions go through it too (how to build the records: the guide in the Gamepad (XInput) group on the API page of the web app, or just use `stick_pad_send`) |
 | `GET /v1/hid` | HID state: `usb` mode, whether it is armed, the queue; in gamepad mode `pad` is the gamepad state the computer currently sees |
 | `POST /v1/hid/disarm` | Emergency stop and disarm (pauses the macro player's keys: ask the user to hold BOOT for about 1 second to resume; a single click also resumes but runs the current macro at the same time) |
 | `GET /v1/monitor` / `POST /v1/monitor` | State of the monitor screen on the device |
@@ -143,6 +143,6 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/button` | BOOT button events (ask the user to press it to confirm) |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | Device screen language (`zh` / `en`) |
 
-Macros and the gamepad have no endpoints of their own: a macro is a file plus messages to the player, and gamepad actions are timeline records. What to send at each step is written in the top-level `x-guides` of `/openapi.json` (the Guides at the top of the API page in the web app).
+Macros and the gamepad have no endpoints of their own: a macro is a file plus messages to the player, and gamepad actions are timeline records. What to send at each step is written in the top-level `x-guides` of `/openapi.json` (on the API page of the web app: the Gamepad (XInput) and Macros groups, each with a guide and the related endpoints).
 
 Machine-readable definition of every endpoint (OpenAPI 3.1: parameters, request and reply schemas, error codes, examples; descriptions in Chinese and English): `GET /openapi.json` (open, no signing). For people, with live requests: the web app at http://<device-address>/#/api .

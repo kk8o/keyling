@@ -4,7 +4,8 @@
 // 定义是设备上的 /openapi.json（web/spec/openapi.json 压成一行），运行时取，不打进 JS。签名在浏览器里做（core/api.js）；
 // 会按键 / 重启 / 离线 / 改删数据的接口要先勾「我知道」；二进制体网页不发，给逐条含义与「复制为」。缺哪块定义就不显示哪块。
 // 定义顶层的 x-guides 是「指南」（手柄、宏：没有自己的端点，按步骤写清每一步发什么；来源 host/stick/apiguides.py），
-// 排在导航最前面一组，只有文档、没有调试台，每一步带「打开这个接口」跳到真正的端点去调。
+// 每篇指南在导航里自成一组（「手柄（XInput）」「宏」，排在 group.after 那一组后面）：先是指南本身（只有文档、没有调试台，
+// 每一步带「打开这个接口」），再列 ops 里的接口——还是原来那几个端点，在这一组里点开时默认选指南指定的示例、查询参数先填好。
 // 文字按当前语言取：中文在标准键，英文在 x-en。样式在下面 CSS（不进首屏）；挂载时给 body 加 ap-on，让 main 全宽。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, copyText, kb, errText } from '../core/ui.js';
@@ -164,7 +165,7 @@ const P = {
   warn: 'M12 4l9 16H3zM12 10v4M12 17v.5',
 };
 const Ic = ({ n }) => html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${P[n]} /></svg>`;
-const Mt = ({ m }) => html`<span class=${'ap-m ' + m}>${m}</span>`;
+const Mt = ({ m }) => html`<span class=${'ap-m ' + m}>${m === 'GUIDE' ? L('指南', 'GUIDE') : m}</span>`;
 const MAC = /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent);
 
 const RISK = {
@@ -173,7 +174,8 @@ const RISK = {
   offline: [() => L('可能离线', 'May go offline'), () => L('设备可能离开当前网络，这个网页会连不上。', 'The device may leave the current network and this page will lose its connection.')],
   data: [() => L('改删数据', 'Changes data'), () => L('会改写或删除设备上的数据，不能撤销。', 'Overwrites or deletes data on the device. This can’t be undone.')],
 };
-const keyOf = it => `${it.m} ${it.p}`;
+// 路由里的名字：接口是「方法 路径」；指南那一组里再列一次的同一个接口后面带 @组，免得和原来那一条撞
+const keyOf = it => `${it.m} ${it.p}${it.alias ? ' @' + it.alias : ''}`;
 const pretty = v => JSON.stringify(v, null, 2);
 const refName = s => (s && s.$ref ? s.$ref.split('/').pop() : null);
 const hexOf = e => String(e.value).replace(/\s/g, '');
@@ -447,7 +449,8 @@ function Detail({ spec, it, paired, pair, narrow, setView }) {
   const exs = useMemo(() => {
     const e = Object.entries((media && media.examples) || {}).map(([name, x]) => ({ name, x: deref(spec, x) || {} }));
     if (media && media.example !== undefined) e.push({ name: 'example', x: { value: media.example } });
-    return e.map(({ name, x }) => ({ name, x, value: x.value }));
+    const list = e.map(({ name, x }) => ({ name, x, value: x.value }));
+    return it.ex ? list.sort((a, b) => (b.name === it.ex) - (a.name === it.ex)) : list;   // 指南那一组里：指定的示例排最前、默认选它
   }, [it]);
   const bodyOf = e => (e ? (typeof e.value === 'string' && kind !== 'json' ? e.value : pretty(e.value)) : kind === 'json' && media.schema ? pretty(sample(spec, media.schema)) : '');
   /** 参数：示例的 x-query 照填；必填的先填定义里的示例值 */
@@ -457,7 +460,7 @@ function Detail({ spec, it, paired, pair, narrow, setView }) {
     for (const [k, v] of Object.entries((e && e.x['x-query']) || {})) nq[k] = String(v);
     return nq;
   };
-  const [q, setQ] = useState(() => qOf(exs[0]));
+  const [q, setQ] = useState(() => ({ ...qOf(exs[0]), ...Object.fromEntries(Object.entries(it.q || {}).map(([k, v]) => [k, String(v)])) }));
   const [body, setBody] = useState(() => bodyOf(exs[0]));
   const [exName, setExName] = useState(exs[0] ? exs[0].name : '');
   const [ack, setAck] = useState(false);
@@ -660,14 +663,14 @@ function Guide({ it }) {
   const g = it.g;
   const json = v => html`<pre class="ap-cd" dangerouslySetInnerHTML=${{ __html: hlJson(pretty(v)) }} />`;
   return html`<section class="ap-doc ap-gd" id="ap-p-doc" aria-label=${L('文档', 'Docs')}><div class="ap-in">
-    <div class="ap-g0">${L('指南', 'Guide')}</div>
+    <div class="ap-g0">${T(it.tag, 'name')} · ${L('指南', 'Guide')}</div>
     <h1 class="ap-h">${T(g, 'title')}</h1>
     <${Rich} t=${T(g)} />
     ${g.steps.map((st, i) => {
       const r = st.request, qs = r.query ? '?' + Object.entries(r.query).map(([k, v]) => `${k}=${v}`).join('&') : '';
       return html`<${Sec} t=${`${i + 1}. ${T(st, 'title')}`}>
         <div class="ap-ep"><${Mt} m=${r.method} /><code>${r.path}${qs}</code>
-          <a class="ap-tx" href=${'#/api/' + encodeURIComponent(`${r.method} ${r.path}`)}>${L('打开这个接口', 'Open this endpoint')}</a></div>
+          <a class="ap-tx" href=${'#/api/' + encodeURIComponent(`${r.method} ${r.path}` + ((g.ops || []).some(o => o.method === r.method && o.path === r.path) ? ' @' + g.id : ''))}>${L('打开这个接口', 'Open this endpoint')}</a></div>
         <${Rich} t=${T(st)} cls="ap-pd" />
         ${r.body !== undefined && html`<div class="ap-cap">${r.media === 'binary' ? L('请求体（二进制；下面按记录写成十六进制，一行一条）', 'Request body (binary; shown as hex, one record per line)')
             : r.media === 'text' ? L('请求体（text/plain，就是这份 JSON 的文本）', 'Request body (text/plain: the text of this JSON)') : L('请求体', 'Request body')}</div>
@@ -691,7 +694,7 @@ function Nav({ groups, sel, q, setQ, shut, setShut, count, inRef, close }) {
         ${open && html`<ul>${g.items.map(it => {
           const sum = T(it.o, 'summary'), hint = lo && !keyOf(it).toLowerCase().includes(lo);   // 只有摘要命中：路径后面淡色带出摘要
           return html`<li><a class=${'ap-r' + (it === sel ? ' on' : '')} aria-current=${it === sel ? 'page' : undefined} href=${'#/api/' + encodeURIComponent(keyOf(it))}
-            title=${it.guide ? sum : keyOf(it) + '\n' + sum} onClick=${close}>${it.guide ? html`<span class="s">${mk(T(it.g, 'title'))}</span>`
+            title=${it.guide ? sum : keyOf(it) + '\n' + sum} onClick=${close}>${it.guide ? html`<${Mt} m="GUIDE" /><span class="s">${mk(T(it.g, 'title'))}</span>`
               : html`<${Mt} m=${it.m} /><code>${mk(it.p)}</code>${hint && html`<span class="h">${mk(sum)}</span>`}`}</a></li>`;
         })}</ul>`}</div>`; })}
       ${!groups.length && html`<div class="empty">${L('没有匹配的接口', 'No matching endpoints')}</div>`}
@@ -729,10 +732,21 @@ export default function Api({ pair }) {
       out.push({ m: m.toUpperCase(), p, o, tag });
     }
     const order = t => { const i = (spec.tags || []).indexOf(t); return i < 0 ? 1e9 : i; };
-    const GT = { name: '指南', 'x-en': { name: 'Guides' } };   // 指南排在最前面一组
-    const gs = (spec['x-guides'] || []).map(g => ({ m: 'GUIDE', p: g.id, guide: true, g, tag: GT,
-      o: { summary: [g.title, g.summary].join(' '), 'x-en': { summary: [g['x-en'].title, g['x-en'].summary].join(' ') } } }));
-    return [...gs, ...out.map((x, i) => [x, i]).sort((a, b) => order(a[0].tag) - order(b[0].tag) || a[1] - b[1]).map(x => x[0])];
+    const list = out.map((x, i) => [x, i]).sort((a, b) => order(a[0].tag) - order(b[0].tag) || a[1] - b[1]).map(x => x[0]);
+    // 指南各成一组，插在 group.after 那一组的后面：指南本身 + ops 里的接口（同一个端点在这组里再列一次）
+    for (const g of spec['x-guides'] || []) {
+      const tag = { name: g.group.name, 'x-en': g.group['x-en'] };
+      const items = [{ m: 'GUIDE', p: g.id, guide: true, g, tag,
+        o: { summary: [g.title, g.summary].join(' '), 'x-en': { summary: [g['x-en'].title, g['x-en'].summary].join(' ') } } }];
+      for (const r of g.ops || []) {
+        const hit = list.find(it => !it.alias && !it.guide && it.m === r.method && it.p === r.path);
+        if (hit) items.push({ ...hit, tag, alias: g.id, ex: r.example, q: r.query });
+      }
+      let at = -1;
+      list.forEach((it, i) => { if (!it.alias && !it.guide && it.tag['x-id'] === g.group.after) at = i; });
+      list.splice(at < 0 ? list.length : at + 1, 0, ...items);
+    }
+    return list;
   }, [spec]);
   useEffect(() => {   // #/api/<方法 路径> 选中那个接口（链接、前进后退都跟着走）；换了接口回到页顶
     if (!all.length) return;

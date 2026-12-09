@@ -222,6 +222,14 @@ def refresh(doc: dict) -> dict:
         for k in [k for k, v in exs.items() if v.get("x-usb") == "xinput"]:
             del exs[k]
         exs.update(apiguides.timeline_pad_examples())
+    for (m, path, mt), new in apiguides.extra_examples().items():   # 指南用到的其它示例
+        try:
+            exs = doc["paths"][path][m]["requestBody"]["content"][mt].setdefault("examples", {})
+        except KeyError:
+            continue
+        for k in [k for k, v in exs.items() if v.get("x-guide")]:
+            del exs[k]
+        exs.update(new)
     return doc
 
 

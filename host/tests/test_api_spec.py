@@ -501,6 +501,14 @@ def test_guides_point_at_real_endpoints_and_valid_examples():
             doc = body.get("data", {}).get("doc") if isinstance(body, dict) and "data" in body else body if req["path"] == "/v1/fs" else None
             if isinstance(doc, dict):
                 assert macro.check(doc) == [], where
+        assert g["group"]["name"] and g["group"]["x-en"]["name"] and g["group"]["after"] in tag_ids().values(), g["id"]
+        for o in g["ops"]:                                    # 组里列的接口都在，指定的示例也在
+            assert (o["method"], o["path"]) in routes, (g["id"], o)
+            op = routes[(o["method"], o["path"])][2]
+            if "example" in o:
+                exs = {k for media in op["requestBody"]["content"].values() for k in media.get("examples", {})}
+                assert o["example"] in exs, (g["id"], o)
+            assert set(o.get("query", {})) <= {p["name"] for p in op.get("parameters", [])}, (g["id"], o)
     for name, ex in SPEC["paths"]["/v1/hid/timeline"]["post"]["requestBody"]["content"]["application/octet-stream"]["examples"].items():
         if name.startswith("pad_"):
             assert ex == apiguides.timeline_pad_examples()[name]

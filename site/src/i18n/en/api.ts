@@ -18,7 +18,7 @@ export default {
     commonErrors: 'Common errors',
     names: 'Name tables',
   },
-  guidesNote: 'The gamepad and macros have no endpoints of their own: gamepad actions are timeline records, and a macro is a file on the device plus messages to the macro player. The steps below show what to send, in order; the Guides at the top of the API page in the device web app are the same text.',
+  guidesNote: 'The gamepad and macros have no endpoints of their own: gamepad actions are timeline records, and a macro is a file on the device plus messages to the macro player. The steps below show what to send, in order; the Gamepad (XInput) and Macros groups on the API page of the device web app carry the same text.',
   serverNote: '{var}: {desc}, for example {example}.',
   authNote: 'For how to sign requests, with a Python example, see {link}.',
   commonErrorsNote: 'Errors any endpoint can return. Each endpoint lists its own error codes below it.',

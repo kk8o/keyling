@@ -3363,6 +3363,65 @@
                       "cmd": "reset"
                     }
                   }
+                },
+                "macro_plan": {
+                  "summary": "宏播放器：试走一份宏（不按键）",
+                  "description": "照真正播放的规则解析、展开，结果是一条 plan 事件；宏不用先存到设备上",
+                  "x-en": {
+                    "summary": "Macro player: dry-run a macro (no key presses)",
+                    "description": "Parses and expands the macro exactly as when playing; the result is one plan event. The macro need not be stored on the device first"
+                  },
+                  "value": {
+                    "data": {
+                      "cmd": "plan",
+                      "doc": {
+                        "name": "绕圈走",
+                        "kind": "gamepad",
+                        "mode": "once",
+                        "rev": 1,
+                        "steps": [
+                          {
+                            "together": [
+                              [
+                                {
+                                  "stick": "left",
+                                  "dir": "up"
+                                },
+                                {
+                                  "wait": 2000
+                                },
+                                {
+                                  "stick": "left",
+                                  "x": 0,
+                                  "y": 0
+                                }
+                              ],
+                              [
+                                {
+                                  "circle": "right",
+                                  "turns": 1,
+                                  "dur": 2000,
+                                  "r": 0.6
+                                }
+                              ],
+                              [
+                                {
+                                  "mash": "a",
+                                  "hz": 5,
+                                  "dur": 2000
+                                }
+                              ]
+                            ]
+                          },
+                          {
+                            "neutral": true
+                          }
+                        ]
+                      },
+                      "trace": 5
+                    }
+                  },
+                  "x-guide": true
                 }
               }
             }
@@ -3812,6 +3871,19 @@
                     "path": "/apps/clock/manifest.json"
                   },
                   "value": "{\"id\":\"clock\",\"name\":\"时钟\",\"version\":\"0.1.0\",\"main\":\"main.lua\"}"
+                },
+                "macro_file": {
+                  "summary": "写一个手柄宏",
+                  "description": "请求体是整份宏 JSON 的文本；路径里的文件名就是宏名",
+                  "x-en": {
+                    "summary": "Write a gamepad macro",
+                    "description": "The body is the text of the whole macro JSON; the file name in the path is the macro name (绕圈走 = Walk in a circle)"
+                  },
+                  "x-query": {
+                    "path": "/data/macro/绕圈走.json"
+                  },
+                  "value": "{\"name\": \"绕圈走\", \"kind\": \"gamepad\", \"mode\": \"once\", \"rev\": 1, \"steps\": [{\"together\": [[{\"stick\": \"left\", \"dir\": \"up\"}, {\"wait\": 2000}, {\"stick\": \"left\", \"x\": 0, \"y\": 0}], [{\"circle\": \"right\", \"turns\": 1, \"dur\": 2000, \"r\": 0.6}], [{\"mash\": \"a\", \"hz\": 5, \"dur\": 2000}]]}, {\"neutral\": true}]}",
+                  "x-guide": true
                 }
               }
             }
@@ -11655,6 +11727,41 @@
   "x-guides": [
     {
       "id": "gamepad",
+      "group": {
+        "name": "手柄（XInput）",
+        "x-en": {
+          "name": "Gamepad (XInput)"
+        },
+        "after": "hid"
+      },
+      "ops": [
+        {
+          "method": "POST",
+          "path": "/v1/usb",
+          "example": "xinput"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/hid/arm"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/hid/timeline",
+          "example": "pad_press_a"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/hid"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/hid/lock"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/hid/pad_probe"
+        }
+      ],
       "title": "手柄：切模式、发动作、读状态",
       "summary": "设备当 XInput 手柄用：没有单独的端点，动作是时间线记录",
       "description": "USB 模式切到 `xinput` 后，整个设备是一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标；切回 `hid` 才有键盘鼠标。\n\n手柄没有单独的端点。动作是时间线记录（op 11–17），和键盘鼠标一样经 `POST /v1/hid/timeline` 发；设备里的手柄引擎每毫秒（每次 USB 轮询）求值一次、出一份报告，同一时刻的按键、扳机、摇杆进同一份报告。\n\n「按一下 A」「转一圈」「搓 236」这样的手柄动作由上层展开成记录，不用自己拼字节：主机 `stick pad-send`、MCP `stick_pad_send`、SDK `session.pad.send`。下面是直接调 HTTP 时每一步发什么。",
@@ -11971,6 +12078,59 @@
     },
     {
       "id": "macros",
+      "group": {
+        "name": "宏",
+        "x-en": {
+          "name": "Macros"
+        },
+        "after": "apps"
+      },
+      "ops": [
+        {
+          "method": "GET",
+          "path": "/v1/fs/list",
+          "query": {
+            "path": "/data/macro"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/fs",
+          "query": {
+            "path": "/data/macro/绕圈走.json"
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/fs",
+          "example": "macro_file"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/fs",
+          "query": {
+            "path": "/data/macro/绕圈走.json"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/apps/msg",
+          "example": "macro_plan"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/events"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/monitor"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/apps/start",
+          "example": "start_macro"
+        }
+      ],
       "title": "宏：建、改、校验、运行",
       "summary": "宏是设备上的 JSON 文件加宏播放器：文件接口管存取，应用消息管运行",
       "description": "宏是一份 JSON 文件：设备上是 `/data/macro/<宏名>.json`，TF 卡上是 `/stick/data/macro/<宏名>.json`，文件名就是宏名。播放它的是宏播放器（应用 `macro`）。宏没有单独的端点：存取走文件接口（`/v1/fs`、`/v1/sd`），选宏、运行、停下、校验是给播放器发消息（`POST /v1/apps/msg`），结果在应用事件里（`GET /v1/apps/events`）。\n\n两种宏：键盘宏（键盘、鼠标步骤；省略 `kind`）只在 USB 模式 `hid` 下显示、能运行；手柄宏（顶层 `\"kind\":\"gamepad\"`，步骤是手柄动作）只在 `xinput` 下。两种模式各记各的当前宏，单击 BOOT 运行的就是当前模式的那一个。\n\n宏 JSON 的写法：键盘宏的结构在 `/macro.schema.json`，步骤和 `POST /v1/hid` 的动作同名同义；手柄宏的步骤见说明页与 docs/pad-actions.md。上层已经把下面这些步骤包好了，带本地校验与版本冲突检查：主机 `stick macro put|get|ls|rm|select|run|plan|stop`、MCP `stick_macro_*`、SDK `session.macros`。",

@@ -133,7 +133,7 @@ def call(base, key_hex, method, uri, obj=None):
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | 发键盘鼠标动作 |
 | `POST /v1/hid/lock` | 用完收尾：松开所有键并上锁（不急停，不影响宏播放器） |
 | `POST /v1/usb` `{"mode":"xinput"}` | 切 USB 模式（`hid` 键盘鼠标 / `xinput` 手柄），回复后设备重启；先问用户 |
-| `POST /v1/hid/timeline`（二进制，每条记录 6 字节） | 精确节奏的键盘鼠标序列；手柄动作也走它（记录怎么拼见网页「接口」页最上面的指南「手柄」，或直接用 `stick_pad_send`） |
+| `POST /v1/hid/timeline`（二进制，每条记录 6 字节） | 精确节奏的键盘鼠标序列；手柄动作也走它（记录怎么拼见网页「接口」页「手柄（XInput）」一组里的指南，或直接用 `stick_pad_send`） |
 | `GET /v1/hid` | HID 状态：`usb` 模式、是否解锁、队列；手柄模式下 `pad` 是电脑现在收到的手柄状态 |
 | `POST /v1/hid/disarm` | 急停并上锁（会暂停宏播放器的按键：请用户长按 BOOT 约 1 秒恢复；单击也能恢复，但会同时运行当前宏） |
 | `GET /v1/monitor` / `POST /v1/monitor` | 设备屏幕监视页的状态 |
@@ -143,6 +143,6 @@ def call(base, key_hex, method, uri, obj=None):
 | `GET /v1/button` | BOOT 键事件（让用户按键确认） |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | 设备屏幕的语言（`zh` / `en`） |
 
-宏和手柄没有专门的端点：宏是文件加给播放器的消息，手柄动作是时间线记录。每一步发什么，写在 `/openapi.json` 顶层的 `x-guides` 里（网页「接口」页最上面的「指南」）。
+宏和手柄没有专门的端点：宏是文件加给播放器的消息，手柄动作是时间线记录。每一步发什么，写在 `/openapi.json` 顶层的 `x-guides` 里（网页「接口」页的「手柄（XInput）」「宏」两组，各带一篇指南和相关接口）。
 
 全部接口的机器可读定义（OpenAPI 3.1：参数、请求体与回复结构、错误码、示例，说明中英两套）：`GET /openapi.json`（开放，不用签名）。人看与在线调试：网页 http://<设备地址>/#/api 。

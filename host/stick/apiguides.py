@@ -7,6 +7,8 @@
 
 示例里的字节由 hidtl 现算，和展开器、固件永远一致。`python -m stick.apispec` 重新生成 openapi.json 时一起写进去。
 """
+import json
+
 from . import hidtl
 
 
@@ -77,6 +79,30 @@ MACRO_PAD = {"name": "绕圈走", "kind": "gamepad", "mode": "once", "rev": 1, "
     {"neutral": True}]}
 
 
+def extra_examples() -> dict:
+    """(方法, 路径, 媒体类型) → {示例名: 示例}：指南里用到、各接口自己原来没有的示例（时间线的手柄示例另见 timeline_pad_examples）。"""
+    return {
+        ("put", "/v1/fs", "text/plain"): {"macro_file": {
+            "summary": "写一个手柄宏", "description": "请求体是整份宏 JSON 的文本；路径里的文件名就是宏名",
+            "x-en": {"summary": "Write a gamepad macro", "description": "The body is the text of the whole macro JSON; the file name in the path is the macro name (绕圈走 = Walk in a circle)"},
+            "x-query": {"path": "/data/macro/绕圈走.json"}, "value": json.dumps(MACRO_PAD, ensure_ascii=False), "x-guide": True}},
+        ("post", "/v1/apps/msg", "application/json"): {"macro_plan": {
+            "summary": "宏播放器：试走一份宏（不按键）", "description": "照真正播放的规则解析、展开，结果是一条 plan 事件；宏不用先存到设备上",
+            "x-en": {"summary": "Macro player: dry-run a macro (no key presses)",
+                     "description": "Parses and expands the macro exactly as when playing; the result is one plan event. The macro need not be stored on the device first"},
+            "value": {"data": {"cmd": "plan", "doc": MACRO_PAD, "trace": 5}}, "x-guide": True}},
+    }
+
+
+def _op(method, path, example=None, query=None) -> dict:
+    o = {"method": method, "path": path}
+    if example:
+        o["example"] = example
+    if query:
+        o["query"] = query
+    return o
+
+
 def guides() -> list:
     press = _pad([{"btn": "a"}])
     hold = _pad([{"stick": "left", "dir": "up"}, {"trigger": "rt", "value": 1}])
@@ -84,6 +110,11 @@ def guides() -> list:
     neutral = _pad([{"neutral": True}])
     pad = {
         "id": "gamepad",
+        # 设备网页接口页：导航里自成一组（排在 after 那一组后面），组里先是这篇指南，再列 ops 里的接口——
+        # 还是原来那几个端点，点进去默认选 example 那个示例、查询参数先填 query
+        "group": {"name": "手柄（XInput）", "x-en": {"name": "Gamepad (XInput)"}, "after": "hid"},
+        "ops": [_op("POST", "/v1/usb", "xinput"), _op("POST", "/v1/hid/arm"), _op("POST", "/v1/hid/timeline", "pad_press_a"),
+                _op("GET", "/v1/hid"), _op("POST", "/v1/hid/lock"), _op("POST", "/v1/hid/pad_probe")],
         "title": "手柄：切模式、发动作、读状态",
         "summary": "设备当 XInput 手柄用：没有单独的端点，动作是时间线记录",
         "description": (
@@ -161,6 +192,11 @@ def guides() -> list:
     }
     macros = {
         "id": "macros",
+        "group": {"name": "宏", "x-en": {"name": "Macros"}, "after": "apps"},
+        "ops": [_op("GET", "/v1/fs/list", query={"path": "/data/macro"}), _op("GET", "/v1/fs", query={"path": "/data/macro/绕圈走.json"}),
+                _op("PUT", "/v1/fs", "macro_file"), _op("DELETE", "/v1/fs", query={"path": "/data/macro/绕圈走.json"}),
+                _op("POST", "/v1/apps/msg", "macro_plan"), _op("GET", "/v1/apps/events"), _op("GET", "/v1/monitor"),
+                _op("POST", "/v1/apps/start", "start_macro")],
         "title": "宏：建、改、校验、运行",
         "summary": "宏是设备上的 JSON 文件加宏播放器：文件接口管存取，应用消息管运行",
         "description": (
