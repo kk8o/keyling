@@ -128,7 +128,7 @@ docs/interfaces.md 第 8 节「定位与闸门」（2026-11-30）：固件只做
 | 扳机 | `{"trigger":"rt","value":1,"dur":0}` | 扳机 | `dur`（省略 0） | 扳机 `ramp` 到 `value`（`dur` 为 0 即 `hold`）；可带 `ease` |
 | 推住 | `{"stick":"left","dir":"up_right","r":0.7,"dur":"5f"}` | 推住 / 摇杆回中 | `dur`（省略 0） | 摇杆 `ramp` 到目标（`dur` 为 0 即 `hold`）；可带 `ease`；回中 = `"x":0,"y":0` |
 | 拨一下 | `{"flick":"left","dir":"down","dur":"6f"}` | 拨一下 | `dur`（省略 `"6f"`） | 摇杆 `hold` 目标，`dur` 后 `hold` (0, 0) |
-| 搓招 | `{"motion":"left","seq":"236","step":"2f","btn":"x"}` | 搓招 | 格数 × `step`，带 `btn` 时至少到收招键松开 | 每格一个摇杆 `hold`，结束 `hold` (0, 0)；`btn` 在最后一格开始时按下、按 `"4f"` |
+| 搓招 | `{"motion":"left","seq":"236","step":"2f","hit":"x"}` | 搓招 | 格数 × `step`，带 `hit` 时至少到收招键松开 | 每格一个摇杆 `hold`，结束 `hold` (0, 0)；收招键 `hit` 在最后一格开始时按下、按 `"4f"`（不叫 `btn`：那是「按一下」的动作名，一个步骤不能有两种写法） |
 | 转圈 | `{"circle":"right","from":"right","turns":1,"cw":true,"dur":4000,"r":0.6}` | 转圈 | `dur` | 摇杆 `osc`：T = `dur` / `turns`，x 分量 a = r、f = ∓1、φ = 起始角 + 90°，y 分量 a = r、f = ∓1、φ = 起始角（顺时针取 −1）；结束停在终点 |
 | 摆动 | `{"wave":"right","period":800,"dur":3200,"x":{"f":1},"y":{"f":2}}` | 摆动 | `dur` | 摇杆或扳机 `osc`，参数原样（见下）；结束停在终点 |
 | 轨迹 | `{"path":"right","pts":[[0,0,0],[300,1,0],[600,0,1]]}` | 轨迹 | 最后一点的时刻 | 相邻两点一个 `ramp`（`linear`）；扳机写 `[时刻, 值]`，时刻是毫秒；结束停在最后一点 |
@@ -401,8 +401,8 @@ Agent 让角色一直往前走、视角慢慢转，几秒后改成停下、视�
 蓄力招：← 蓄 2 秒，再 → + X；隔 20 帧再来一个波动拳（每格 2 帧）。
 
 ```json
-[{"stick": "left", "dir": "left"}, {"wait": 2000}, {"motion": "left", "seq": "6", "btn": "x"},
- {"wait": "20f"}, {"motion": "left", "seq": "236", "step": "2f", "btn": "x"}]
+[{"stick": "left", "dir": "left"}, {"wait": 2000}, {"motion": "left", "seq": "6", "hit": "x"},
+ {"wait": "20f"}, {"motion": "left", "seq": "236", "step": "2f", "hit": "x"}]
 ```
 
 菜单向下三格：

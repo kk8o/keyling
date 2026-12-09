@@ -682,13 +682,21 @@ def stick_pad(action: Annotated[Literal["press", "down", "up", "trigger", "stick
 
 @mcp.tool(annotations=DANGER)
 def stick_pad_send(actions: Annotated[list[dict[str, Any]], Field(
-                       description='手柄动作列表，一个接一个做，每个一种写法：{"btn":"a","dur"?:"4f"} 按一下；{"btn_down":"a"} / '
-                                   '{"btn_up":"a"}；{"mash":"a","hz":15,"dur":2000} 连发；{"trigger":"lt|rt","value":0–1,"dur"?:0}；'
+                       description='手柄动作列表，一个做完做下一个；每个一种写法（键名说做什么、值说对谁做）：'
+                                   '{"btn":"a","dur"?:"4f"} 按一下；{"btn_down":"a"} / {"btn_up":"a"}；{"mash":"a","hz":15,"dur":2000} 连发；'
+                                   '{"trigger":"lt|rt","value":0–1,"dur"?:0}；'
                                    '{"stick":"left|right","dir":"up|down|left|right|up_left|up_right|down_left|down_right","r"?:0–1,'
                                    '"dur"?:0,"ease"?:"linear|smooth"} 推住（或写 "x","y" −1–1，向右、向上为正；推到后一直保持，'
-                                   'dur 是滑过去用多久）；{"circle":"left|right","from"?:"right","turns":1,"cw"?:true,"dur":4000,'
-                                   '"r"?:1} 转圈；{"neutral":true} 全部回中；{"wait":500}。时长：数字是毫秒，"2f" 是帧。'
-                                   '连发、转圈的 dur 可写 "until"（一直做下去，只能是最后一个；转圈改写 "period" 一圈多久）。'
+                                   'dur 是滑过去用多久；回中写 x 0 y 0）；{"flick":"left","dir":"down","dur"?:"6f"} 拨一下（自动回中）；'
+                                   '{"motion":"left","seq":"236","step"?:"2f","hit"?:"x"} 搓招（seq 是数字键盘方向 1–9，5 是中；'
+                                   'hit 是收招键，落在最后一格）；{"circle":"left|right","from"?:"right","turns":1,"cw"?:true,'
+                                   '"dur":4000,"r"?:1} 转圈；{"wave":"right","period":800,"dur":3200,"x":{"c"?,"a"?,"f"?,"phase"?},'
+                                   '"y":{…},"fade"?:[0,1]} 摆动（x、y 频率 1:2 是 8 字；扳机 lt / rt 直接写 c a f phase）；'
+                                   '{"path":"right","pts":[[0,0,0],[300,1,0]]} 轨迹（[毫秒, x, y]，扳机 [毫秒, 值]）；'
+                                   '{"neutral":true} 全部回中；{"wait":500}；{"together":[[…],[…]]} 同时（2–4 条轨，各是一串动作）。'
+                                   '花时间的动作可带 "async":true（不等它做完，和后面的同时做）。时长：数字是毫秒，"2f" 是帧。'
+                                   '连发、转圈、摆动的 dur 与 wait 可写 "until"（一直做下去，只能是所在那一串的最后一步；'
+                                   '转圈这时写 "period" 一圈多久）。同一条通道上后开始的动作接管先前的。'
                                    '键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left dpad_right')],
                    replace: Annotated[Optional[Literal["1", "keep"]], Field(
                        description='替换设备上正在做的："1" 扔掉排着的、正在变化的动作停在当前值，这一批从现在开始（不回中）；'
@@ -696,6 +704,10 @@ def stick_pad_send(actions: Annotated[list[dict[str, Any]], Field(
                    fps: Annotated[int, Field(description="帧数按每秒几帧换算：30 / 60 / 120")] = 60,
                    deadzone: Annotated[str, Field(
                        description='"xinput"：摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；"none" 原样发')] = "none",
+                   dry_run: Annotated[bool, Field(
+                       description="试走：只算不发，返回 ms、until、records 与 steps（每条通道在什么时刻做什么）")] = False,
+                   hold_max: Annotated[float, Field(
+                       description='以 "until" 结束时最长替它续租约多少秒（1–600）：这么久没有新的 stick_pad_send 就上锁回中')] = 60,
                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """危险：发手柄动作（设备 USB 模式 xinput；别的模式 error=wrong_usb_mode）。主机展开成时间线下发并等做完，
     会真的让插着的电脑收到手柄输入（前台游戏会响应），只在用户要求时用。要先 stick_hid_arm，用完 stick_hid_lock（回中、上锁）。
@@ -705,7 +717,7 @@ def stick_pad_send(actions: Annotated[list[dict[str, Any]], Field(
     from . import pad
 
     return _do(lambda: pad.send(_client(device, url, key), actions, replace="keep" if replace == "keep" else bool(replace),
-                                fps=fps, deadzone=deadzone))
+                                fps=fps, deadzone=deadzone, hold_max=hold_max, dry_run=dry_run))
 
 
 @mcp.tool(annotations=DANGER)

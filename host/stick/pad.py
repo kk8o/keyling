@@ -133,18 +133,89 @@ def play(c: Client, recs: list, tag: str = "pad", replace=None) -> dict:
     return res
 
 
-def send(c: Client, actions, tag: str = "pad", replace=None, fps: int = 60, deadzone: str = "none") -> dict:
+# ---- 「一直做下去」的持有（docs/pad-actions.md 第 6.3 节） ----
+# 设备的安全规则不放松：租约到期，或按着键 / 推着摇杆 30 秒没有新的入队与续期，就全部回中。所以以 "until" 结束的动作
+# 要有常驻的进程替它续租约；续租有上限 hold_max：这么久没有新的发送就停止续租、上锁回中（模型忘了收尾，最多再跑这么久）。
+HOLD_MAX_S = 60         # 省略时最长保持多久
+HOLD_MAX_LIMIT_S = 600
+HOLD_RENEW_S = 20       # 每次续这么久，剩一半时再续
+_holders: dict = {}
+
+
+class _Holder:
+    def __init__(self, c: Client, hold_max: float) -> None:
+        import threading
+
+        self.c, self.stop = c, threading.Event()
+        self.deadline = time.monotonic() + hold_max
+        self.thread = threading.Thread(target=self._run, daemon=True, name="pad-hold")
+
+    def _run(self) -> None:
+        while not self.stop.wait(HOLD_RENEW_S / 2):
+            if time.monotonic() >= self.deadline:
+                break
+            try:
+                self.c.hid_arm(max(1, int(HOLD_RENEW_S)))
+            except StickError:
+                return                    # 设备没了或已经上锁：不用管了
+        else:
+            return                        # 被 release 叫停：别的发送接手了
+        ops._quiet_lock(self.c)           # 到了最长保持：上锁回中
+        _holders.pop(self.c.url, None)
+
+
+def hold(c: Client, hold_max: float = HOLD_MAX_S) -> None:
+    """替一个以 "until" 结束的动作续租约，最长 hold_max 秒；再次调用就是重新计时。"""
+    if not 1 <= hold_max <= HOLD_MAX_LIMIT_S:
+        raise StickError("bad_args", f"hold_max 要在 1–{HOLD_MAX_LIMIT_S} 秒")
+    release(c)
+    c.hid_arm(max(1, int(HOLD_RENEW_S)))
+    h = _holders[c.url] = _Holder(c, hold_max)
+    h.thread.start()
+
+
+def release(c: Client) -> bool:
+    """不再替它续租约（不上锁、不回中）。返回原来有没有在持有。"""
+    h = _holders.pop(c.url, None)
+    if h is None:
+        return False
+    h.stop.set()
+    return True
+
+
+def holding(c: Client) -> Optional[float]:
+    """还会持有多少秒；没在持有返回 None。"""
+    h = _holders.get(c.url)
+    return None if h is None else max(0.0, h.deadline - time.monotonic())
+
+
+def send(c: Client, actions, tag: str = "pad", replace=None, fps: int = 60, deadzone: str = "none",
+         hold_max: float = HOLD_MAX_S, dry_run: bool = False) -> dict:
     """手柄动作（JSON，hidtl.from_pad_actions 的写法）→ 时间线，下发并等做完。要先解锁（不会自动解锁）。
-    以"一直做下去"结束的动作不等它（它会做到被替换、回中、上锁或租约到期）。"""
+    以 "until"（一直做下去）结束的动作不等它，改为替它续租约，最长 hold_max 秒（期间每次再 send 重新计时）；
+    它做到被替换、回中、上锁或到了最长保持为止。dry_run 只算不发：时长、记录数、每条通道做什么。"""
     try:
         recs = hidtl.from_pad_actions(actions, fps=fps, deadzone=deadzone)
         plan = hidtl.pad_plan(actions, fps=fps, deadzone=deadzone)
     except ValueError as e:
         raise StickError("bad_action", str(e)) from None
-    if not recs:
+    if not recs and not plan["until"]:
         raise StickError("bad_action", "动作列表是空的")
-    r = play(c, recs, tag=tag, replace=replace)
+    if dry_run:
+        return {"ok": True, "dry_run": True, "actions": len(actions), **plan}
+    if plan["until"] and not 1 <= hold_max <= HOLD_MAX_LIMIT_S:
+        raise StickError("bad_args", f"hold_max 要在 1–{HOLD_MAX_LIMIT_S} 秒")
+    r = play(c, recs, tag=tag, replace=replace) if recs else {"ok": True, "hid": c.hid()}
     r.update(actions=len(actions), ms=plan["ms"], until=plan["until"])
+    if plan["until"]:
+        hold(c, hold_max)
+        r["hold_s"] = hold_max
+    elif replace is True:                 # 换掉了：原来一直做的已经停在当前值，不用再替它续
+        release(c)
+    elif c.url in _holders:               # 排在后面 / keep：原来的还在做，重新计时
+        left = _holders[c.url].deadline - time.monotonic()
+        hold(c, max(1.0, min(HOLD_MAX_LIMIT_S, max(left, hold_max))))
+        r["hold_s"] = round(holding(c) or 0, 1)
     return r
 
 

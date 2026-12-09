@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(WEB, 'dist'), TMP = join(WEB, 'dist', '.raw');
 const dev = process.argv.includes('--dev');
-const BUDGET_FIRST = 30 * 1024, BUDGET_ALL = 180 * 1024;   // gzip 后：首屏、全部（12-02 为 /openapi.json 从 150 提到 180）
+// gzip 后：首屏、全部。12-02 为 /openapi.json 从 150 提到 180；12-09 站长同意放宽到 256（手柄动作的编辑器与预览要地方）。
+// 真正的硬限制远在后面：存储区 8.5 MB，整个 /www（含两个安装包）才 0.55 MB。要守的是首屏（单任务 HTTP 服务，首屏慢最难受），所以首屏不动
+const BUDGET_FIRST = 30 * 1024, BUDGET_ALL = 256 * 1024;
 
 execFileSync(process.execPath, [join(WEB, 'tools/gen_tokens.mjs')], { stdio: 'ignore' });
 rmSync(DIST, { recursive: true, force: true });

@@ -439,3 +439,143 @@ def test_sin_table_in_sync():
     from stick.pad_sin import SIN_Q
 
     assert len(SIN_Q) == 1025 and SIN_Q[0] == 0 and SIN_Q[512] == 23170 and SIN_Q[1024] == 32767
+
+
+# ---- 动作全集、对照样例、「一直做下去」的持有（docs/pad-actions.md 第 3–7、11 节） ----
+
+def test_pad_vectors_up_to_date():
+    """web/test/pad_vectors.json 与 pad_eval_vectors.json 由 tools/gen_pad_vectors.py 从 hidtl 生成：改了展开或引擎要重新生成。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    r = subprocess.run([sys.executable, str(root / "tools" / "gen_pad_vectors.py"), "--check"], capture_output=True)
+    assert r.returncode == 0, r.stdout.decode("utf-8", "replace")
+
+
+def test_async_is_together():
+    a = [{"stick": "left", "dir": "up"}, {"circle": "right", "turns": 1, "dur": 4000, "r": 0.6, "async": True},
+         {"mash": "a", "hz": 2, "dur": 4000}, {"stick": "left", "x": 0, "y": 0}]
+    b = [{"together": [[{"stick": "left", "dir": "up"}, {"wait": 4000}, {"stick": "left", "x": 0, "y": 0}],
+                       [{"circle": "right", "turns": 1, "dur": 4000, "r": 0.6}], [{"mash": "a", "hz": 2, "dur": 4000}]]}]
+    assert hidtl.encode(hidtl.from_pad_actions(a)) == hidtl.encode(hidtl.from_pad_actions(b))
+    assert hidtl.pad_plan(a)["ms"] == 4000
+
+
+def test_motion_hit_lands_on_last_step():
+    plan = hidtl.pad_plan([{"motion": "left", "seq": "236", "hit": "x"}])
+    steps = [(e["t"], e["ch"], e.get("value", (e.get("x"), e.get("y")))) for e in plan["steps"]]
+    assert steps == [(0, "left", (0, -32768)), (33, "left", (23170, -23170)), (67, "left", (32767, 0)), (67, "x", 1),
+                     (100, "left", (0, 0)), (133, "x", 0)]          # → 和 X 同一毫秒：同一份报告
+    assert plan["ms"] == 133
+
+
+def test_takeover_and_until_in_background():
+    recs = hidtl.from_pad_actions([{"circle": "right", "period": 400, "dur": "until", "async": True},
+                                   {"wait": 250}, {"stick": "right", "dir": "left"}])
+    sim = hidtl.PadSim()
+    sim.feed(recs, 0)
+    assert sim.state(100_000)["ry"] == -32767 and sim.eng.segs(100_000)[0]["left_ms"] is None   # 顺时针转了四分之一圈
+    st = sim.state(300_000)
+    assert (st["rx"], st["ry"]) == (-32768, 0) and sim.eng.segs(300_000) == []                  # 后开始的接管
+    assert hidtl.pad_plan([{"circle": "right", "period": 400, "dur": "until", "async": True}, {"btn": "a"}])["until"] is True
+
+
+def test_macro_steps_repeat_and_label():
+    recs = hidtl.from_pad_actions([{"repeat": 3, "steps": [{"flick": "left", "dir": "down", "label": "下一格"}, {"wait": "9f"}]}],
+                                  macro=True)
+    assert sum(r.dt for r in recs) == 750 and sum(r.op == hidtl.OP_PAD_STICK for r in recs) == 6
+    assert hidtl.pad_action_error({"btn": "a", "label": "x"}) is not None
+    assert hidtl.pad_action_error({"btn": "a", "label": "x"}, macro=True) is None
+
+
+def test_send_dry_run_and_hold(xclient, monkeypatch):
+    monkeypatch.setattr(pad, "HOLD_RENEW_S", 1)
+    r = pad.send(xclient, [{"btn": "a"}, {"mash": "b", "dur": "until"}], dry_run=True)
+    assert r["dry_run"] and r["until"] and r["ms"] == 67 and [e["ch"] for e in r["steps"]] == ["a", "a", "b"]
+    ops.hid_arm(xclient, 2)
+    r = pad.send(xclient, [{"circle": "right", "period": 300, "dur": "until"}], hold_max=1.2)
+    assert r["until"] and r["hold_s"] == 1.2 and pad.holding(xclient) is not None
+    time.sleep(0.6)
+    st = pad.state(xclient)
+    assert st["armed"] and st["segs"] == [{"ch": "right", "curve": "osc", "left_ms": None}]    # 持有者在续租约
+    time.sleep(1.4)
+    st = pad.state(xclient)
+    assert not st["armed"] and st["segs"] == [] and (st["rx"], st["ry"]) == (0, 0)             # 到了最长保持：上锁回中
+    assert pad.holding(xclient) is None
+
+
+def test_replace_ends_hold(xclient, monkeypatch):
+    monkeypatch.setattr(pad, "HOLD_RENEW_S", 1)
+    ops.hid_arm(xclient, 30)
+    pad.send(xclient, [{"mash": "a", "dur": "until"}], hold_max=30)
+    assert pad.holding(xclient) is not None
+    pad.send(xclient, [{"btn": "b"}], replace=True)          # 换掉：连发已停，不再替它续
+    assert pad.holding(xclient) is None and pad.state(xclient)["segs"] == []
+    pad.send(xclient, [{"mash": "a", "dur": "until"}], hold_max=30)
+    pad.send(xclient, [{"btn": "b"}], replace="keep")        # keep：连发还在，重新计时
+    assert pad.holding(xclient) is not None
+    pad.release(xclient)
+    ops.hid_lock(xclient)
+
+
+# ---- 设备上的展开（apps/macro/pad.lua）与主机逐字节相同（对照样例 web/test/pad_vectors.json） ----
+
+def _lua_pad():
+    lupa = pytest.importorskip("lupa")
+    from pathlib import Path
+
+    from lupa import lua54
+
+    lua = lua54.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("json = {object = {}, null = setmetatable({}, {__tostring = function() return 'null' end})}")
+    root = Path(__file__).resolve().parents[2]
+    pad_mod = lua.execute((root / "apps" / "macro" / "pad.lua").read_text(encoding="utf-8"))
+    g = lua.globals()
+
+    def to_lua(o):
+        if o is None:
+            return g.json.null
+        if isinstance(o, dict):
+            t = lua.table()
+            for k, v in o.items():
+                t[k] = to_lua(v)
+            if not o:
+                g.setmetatable(t, g.json.object)
+            return t
+        if isinstance(o, list):
+            return lua.table(*[to_lua(x) for x in o])
+        if isinstance(o, float) and o.is_integer() and abs(o) < 2 ** 53:
+            return int(o)          # 同设备：整数值的小数读成 Lua 整数
+        return o
+
+    # 记录是二进制串，交给 Python 会按 UTF-8 解坏：在 Lua 里转成十六进制
+    tohex = lua.eval("function(m, c) return (m.records(c):gsub('.', function(x) return string.format('%02x', x:byte()) end)) end")
+
+    both = lua.eval("function(m, a, o) local c, e = m.compile(a, o) return c, e end")   # 成功时也回两个值
+
+    def compile_(actions, **opt):
+        c, err = both(pad_mod, to_lua(actions), to_lua(opt))
+        if c is None:
+            return None, err
+        return {"hex": tohex(pad_mod, c), "ms": c.ms, "until": c["until"]}, None
+
+    return compile_
+
+
+def test_lua_pad_matches_vectors():
+    import json
+    from pathlib import Path
+
+    compile_ = _lua_pad()
+    cases = json.loads((Path(__file__).resolve().parents[2] / "web" / "test" / "pad_vectors.json").read_text(encoding="utf-8"))["cases"]
+    assert len(cases) > 60
+    for c in cases:
+        opt = {k: c[k] for k in ("fps", "deadzone", "macro") if k in c}
+        got, err = compile_(c["actions"], **opt)
+        if c.get("error"):
+            assert got is None, f"{c['name']}：设备上的展开本该拒绝"
+        else:
+            assert err is None, f"{c['name']}：{err}"
+            assert (got["hex"], got["ms"], got["until"]) == (c["hex"], c["ms"], c["until"]), c["name"]

@@ -957,26 +957,69 @@ class PadSim:
         return bool(self.pending) or self.eng.active()
 
 
-# ---- 手柄动作（JSON，docs/pad-actions.md 第 3、4 节；第一步只做顺序的基本动作，同时 / 不等做完等在第二步） ----
-# 设备不收 JSON：动作在主机（与设备上的宏播放器）这里展开成时间线的手柄记录。每个动作一个对象：
-#   {"btn":"a","dur":"4f"} 按一下；{"btn_down":"a"} / {"btn_up":"a"} 按住 / 松开；{"mash":"a","hz":15,"dur":2000} 连发
-#   {"trigger":"rt","value":0–1,"dur":0} 扳机；{"stick":"left","dir":"up_right","r":0.7,"dur":"5f","ease":"smooth"} 推住
-#   （或 "x","y" −1–1）；{"circle":"right","from":"right","turns":1,"cw":true,"dur":4000,"r":0.6} 转圈
-#   {"neutral":true} 回中；{"wait":500} 等待。时长：数字是毫秒，"Nf" 是帧（fps 30 / 60 / 120，省略 60）；
-#   连发、转圈的 dur 可写 "until"（一直做到被接管或停下，只能是最后一步）。
-PAD_ACTION_KEYS = ("btn", "btn_down", "btn_up", "mash", "trigger", "stick", "circle", "neutral", "wait")
+# ---- 手柄动作（JSON，docs/pad-actions.md 第 3–5、7 节） ----
+# 设备不收 JSON：动作在主机（与设备上的宏播放器、网页预览）展开成时间线的手柄记录；三处照同一份规则，
+# 对照样例 web/test/pad_vectors.json 逐字节相同。每个动作一个对象，键名说做什么、值说对谁做：
+#   {"btn":"a","dur":"4f"} 按一下；{"btn_down":"a"} / {"btn_up":"a"}；{"mash":"a","hz":15,"dur":2000} 连发
+#   {"trigger":"rt","value":0–1,"dur":0,"ease":…} 扳机
+#   {"stick":"left","dir":"up_right","r":0.7,"dur":"5f","ease":"smooth"} 推住（或 "x","y"）；回中 = x 0 y 0
+#   {"flick":"left","dir":"down","dur":"6f"} 拨一下（自动回中）
+#   {"motion":"left","seq":"236","step":"2f","hit":"x"} 搓招（数字键盘方向；结束回中；收招键 hit 落在最后一格）
+#   {"circle":"right","from":"right","turns":1,"cw":true,"dur":4000,"r":0.6} 转圈（dur "until" 时写 period）
+#   {"wave":"right","period":800,"dur":3200,"x":{"c","a","f","phase"},"y":{…},"fade":[0,1]} 摆动（扳机直接写 c a f phase）
+#   {"path":"right","pts":[[0,0,0],[300,1,0]]} 轨迹（扳机 [[时刻, 值]]）
+#   {"neutral":true} 回中；{"wait":500} 等待；{"together":[[…],[…]]} 同时（2–4 条轨）
+# 时长：数字是毫秒，"Nf" 是帧（fps 30 / 60 / 120）。花时间的动作可带 "async":true（不等做完）= 它和后面剩下的同时做。
+# 连发、转圈、摆动的 dur 与 wait 可写 "until"（一直做下去，只能是所在那一串的最后一步）。
+# 宏里另有 label（忽略）与 {"repeat":n,"steps":[…]}（macro=True 时认）。
+PAD_ACTION_KEYS = ("btn", "btn_down", "btn_up", "mash", "trigger", "stick", "flick", "motion", "circle", "wave", "path",
+                   "neutral", "wait", "together")
+PAD_TIMED = frozenset({"btn", "mash", "trigger", "stick", "flick", "motion", "circle", "wave", "path"})   # 可带 async
 PAD_FPS = (30, 60, 120)
 PAD_DUR_MAX_MS = 65534                    # 一个片段的时长上限（毫秒）
 PAD_WAIT_MAX_MS = 600000
-PAD_DEFAULT_TAP = "4f"                    # 按一下不写 dur 时按住多久
+PAD_DEFAULT_TAP = "4f"                    # 按一下、搓招收招键按住多久
+PAD_DEFAULT_FLICK = "6f"
+PAD_DEFAULT_STEP = "2f"                   # 搓招每格
 PAD_MASH_HZ = 15
+PAD_LANES_MAX = 4
+PAD_DEPTH_MAX = 4                         # together / repeat 最多嵌套几层
+PAD_SEQ_MAX = 16                          # 搓招最多几格
+PAD_PTS_MAX = 256
+PAD_RECORDS_MAX = 60000                   # 展开后最多几条记录（防 repeat 写爆）
+PAD_REPEAT_MAX = 1000
 PAD_DIRS = {"right": 0, "up_right": 45, "up": 90, "up_left": 135, "left": 180, "down_left": 225, "down": 270,
             "down_right": 315}
 _DIAG = 0.7071067811865476
 _DIR_XY = {"right": (1, 0), "up_right": (_DIAG, _DIAG), "up": (0, 1), "up_left": (-_DIAG, _DIAG), "left": (-1, 0),
            "down_left": (-_DIAG, -_DIAG), "down": (0, -1), "down_right": (_DIAG, -_DIAG)}
+_NUMPAD = {"1": "down_left", "2": "down", "3": "down_right", "4": "left", "5": None, "6": "right",
+           "7": "up_left", "8": "up", "9": "up_right"}
 TRIGGER_SIDES = {"lt": 0, "rt": 1}
 BEATS_PER_MS = 3                          # 上层计时单位「拍」= 1/3 毫秒：60 帧的一帧正好 50 拍
+_UNTIL = None                             # 时长：一直做下去
+_FIELDS = {"btn": {"dur"}, "mash": {"hz", "dur"}, "trigger": {"value", "dur", "ease"},
+           "stick": {"dir", "r", "x", "y", "dur", "ease"}, "flick": {"dir", "r", "x", "y", "dur"},
+           "motion": {"seq", "step", "hit", "r"}, "circle": {"from", "turns", "cw", "dur", "r", "period"},
+           "wave": {"period", "dur", "x", "y", "c", "a", "f", "phase", "fade"}, "path": {"pts"}}
+
+
+PAD_LABEL_MAX = 24                        # 宏里 label 的字节数上限
+_KEYBOARD_STEPS = frozenset({"tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release",
+                             "wheel", "hwheel"})
+
+
+def _whole(v) -> Optional[int]:
+    """整数（1.0 这样的也算，设备上的 JSON 把它读成整数）；不是就 None。"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v != int(v):
+        return None
+    return int(v)
+
+
+def _floor(x: float) -> int:
+    import math
+
+    return int(math.floor(x))
 
 
 def _num(v, lo: float, hi: float, name: str) -> float:
@@ -987,29 +1030,25 @@ def _num(v, lo: float, hi: float, name: str) -> float:
 
 def stick_raw(v: float) -> int:
     """−1.0–1.0 → XInput 摇杆值（1.0 → 32767，−1.0 → −32768），五入。"""
-    import math
-
-    return int(math.floor(v * 32767 + 0.5)) if v >= 0 else int(math.floor(v * 32768 + 0.5))
+    return _floor(v * 32767 + 0.5) if v >= 0 else _floor(v * 32768 + 0.5)
 
 
 def dur_beats(v, fps: int = 60, name: str = "dur") -> int:
     """时长 → 拍：数字是毫秒，"Nf" 是帧（可带小数）。"""
-    import math
-
     if isinstance(v, str):
         s = v.strip().lower()
-        if not s.endswith("f"):
-            raise ValueError(f'{name} 写毫秒数，或 "2f" 这样的帧数：{v!r}')
         try:
-            frames = float(s[:-1])
+            frames = float(s[:-1]) if s.endswith("f") else None
         except ValueError:
-            raise ValueError(f'{name} 写毫秒数，或 "2f" 这样的帧数：{v!r}') from None
+            frames = None
+        if frames is None or frames != frames:
+            raise ValueError(f'{name} 写毫秒数，或 "2f" 这样的帧数：{v!r}')
         if not 0 <= frames <= 36000:
             raise ValueError(f"{name} 的帧数超出 0–36000")
-        return int(math.floor(frames * (1000 * BEATS_PER_MS // fps) + 0.5))
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+        return _floor(frames * (1000 * BEATS_PER_MS // fps) + 0.5)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v != v:
         raise ValueError(f'{name} 写毫秒数，或 "2f" 这样的帧数：{v!r}')
-    return int(math.floor(v * BEATS_PER_MS + 0.5))
+    return _floor(v * BEATS_PER_MS + 0.5)
 
 
 def beats_ms(t: int) -> int:
@@ -1023,6 +1062,14 @@ def _btn(name) -> int:
     return PAD_BUTTONS[name.lower()]
 
 
+def _near(word: str, options) -> str:
+    """认不出的名字：给一个最像的（改成 …）。"""
+    import difflib
+
+    m = difflib.get_close_matches(str(word).lower(), list(options), n=1, cutoff=0.6)
+    return f"，改成 {m[0]}" if m else ""
+
+
 def _xy(a: dict) -> tuple[float, float]:
     has_dir, has_xy = "dir" in a, "x" in a or "y" in a
     if has_dir == has_xy:
@@ -1030,7 +1077,7 @@ def _xy(a: dict) -> tuple[float, float]:
     if has_dir:
         d = a["dir"]
         if not isinstance(d, str) or d.lower() not in _DIR_XY:
-            raise ValueError(f"没有方向 {d!r}，可选：{', '.join(_DIR_XY)}")
+            raise ValueError(f"没有方向 {d!r}{_near(d, _DIR_XY)}；可选：{', '.join(_DIR_XY)}")
         r = _num(a.get("r", 1), 0, 1, "r")
         ux, uy = _DIR_XY[d.lower()]
         return ux * r, uy * r
@@ -1039,139 +1086,361 @@ def _xy(a: dict) -> tuple[float, float]:
     return _num(a.get("x"), -1, 1, "x"), _num(a.get("y"), -1, 1, "y")
 
 
-def _pad_steps(actions, fps: int, deadzone: bool) -> tuple[list, int, bool]:
-    """动作 → [(开始时刻〔拍〕, [Rec…]）…]、总时长（拍）、是否以「一直做下去」结束。"""
-    if not isinstance(actions, list):
-        raise ValueError("动作要是列表")
-    if len(actions) > ACTIONS_MAX:
-        raise ValueError(f"一次最多 {ACTIONS_MAX} 个动作")
-    out: list[tuple[int, list]] = []
-    t, until = 0, False
+class _Pad:
+    """一次展开的选项与计数。"""
 
-    def dur(a: dict, default, lo_ms: int = 0, allow_until: bool = False) -> int:
-        v = a.get("dur", default)
-        if allow_until and v == "until":
-            return -1
-        b = dur_beats(v, fps)
+    def __init__(self, fps: int, deadzone: bool, macro: bool) -> None:
+        self.fps, self.dz, self.macro, self.n = fps, deadzone, macro, 0
+
+    def dur(self, a: dict, key: str, default, lo_ms: int = 0, until: bool = False):
+        v = a.get(key, default)
+        if v is None:
+            raise ValueError(f'要写 "{key}"（多久）' + ('，或 "until"' if until else ""))
+        if v == "until":
+            if not until:
+                raise ValueError(f'"{key}" 不能写 "until"')
+            return _UNTIL
+        b = dur_beats(v, self.fps, key)
         ms = beats_ms(b)
         if not lo_ms <= ms <= PAD_DUR_MAX_MS:
-            raise ValueError(f"dur 要在 {lo_ms}–{PAD_DUR_MAX_MS} 毫秒之间，现在是 {ms}")
+            raise ValueError(f"{key} 要在 {lo_ms}–{PAD_DUR_MAX_MS} 毫秒之间，现在是 {ms}")
         return b
 
-    for i, a in enumerate(actions):
+    def hold_stick(self, side: str, x: float, y: float) -> list[Rec]:
+        rx, ry = stick_raw(x), stick_raw(y)
+        if self.dz:
+            return pad_seg(side, CURVE_HOLD, [(rx, 0), (ry, 0)], SEG_DEADZONE)
+        return pad_stick(side, rx, ry)
+
+
+def _leaf(pad: _Pad, k: str, v, a: dict) -> tuple:
+    """一个动作 → (时长〔拍，None = 一直〕, emit(t) → [(开始时刻, [Rec…]), …])。"""
+    smooth = False
+    if "ease" in a:
+        if a["ease"] not in ("linear", "smooth"):
+            raise ValueError('ease 只认 "linear" / "smooth"')
+        smooth = a["ease"] == "smooth"
+    if k == "btn":
+        bit, d = _btn(v), pad.dur(a, "dur", PAD_DEFAULT_TAP)
+        return d, lambda t: [(t, [Rec(0, OP_PAD_DOWN, bit)]), (t + d, [Rec(0, OP_PAD_UP, bit)])]
+    if k in ("btn_down", "btn_up"):
+        rec = Rec(0, OP_PAD_DOWN if k == "btn_down" else OP_PAD_UP, _btn(v))
+        return 0, lambda t: [(t, [rec])]
+    if k == "mash":
+        bit = _btn(v)
+        hz = _num(a.get("hz", PAD_MASH_HZ), 1, pad.fps / 2, "hz")
+        d = pad.dur(a, "dur", None, 1, until=True)
+        recs = pad_osc_button(bit, _floor(1000 / hz + 0.5), DUR_UNTIL if d is _UNTIL else beats_ms(d))
+        return d, lambda t: [(t, recs)]
+    if k == "trigger":
+        if v not in TRIGGER_SIDES:
+            raise ValueError(f"没有扳机 {v!r}，可选：lt、rt")
+        val = _floor(_num(a.get("value"), 0, 1, "value") * TRIGGER_MAX + 0.5)
+        d = pad.dur(a, "dur", 0)
+        recs = pad_ramp(v, val, beats_ms(d), smooth) if beats_ms(d) else [Rec(0, OP_PAD_TRIGGER, TRIGGER_SIDES[v], val)]
+        return d, lambda t: [(t, recs)]
+    if k in ("stick", "flick", "motion", "circle") and v not in PAD_SIDES:
+        raise ValueError(f"没有摇杆 {v!r}，可选：left、right")
+    if k == "stick":
+        x, y = _xy(a)
+        d = pad.dur(a, "dur", 0)
+        if beats_ms(d):
+            recs = pad_ramp(v, (stick_raw(x), stick_raw(y)), beats_ms(d), smooth, pad.dz)
+        else:
+            recs = pad.hold_stick(v, x, y)
+        return d, lambda t: [(t, recs)]
+    if k == "flick":
+        x, y = _xy(a)
+        d = pad.dur(a, "dur", PAD_DEFAULT_FLICK)
+        go, back = pad.hold_stick(v, x, y), pad.hold_stick(v, 0, 0)
+        return d, lambda t: [(t, go), (t + d, back)]
+    if k == "motion":
+        seq = a.get("seq")
+        if not isinstance(seq, str) or not 1 <= len(seq) <= PAD_SEQ_MAX or any(ch not in _NUMPAD for ch in seq):
+            raise ValueError(f'seq 写 1–{PAD_SEQ_MAX} 个数字键盘方向（1–9，5 是中），如 "236"')
+        r = _num(a.get("r", 1), 0, 1, "r")
+        step = pad.dur(a, "step", PAD_DEFAULT_STEP, 1)
+        holds = []
+        for ch in seq:
+            ux, uy = _DIR_XY[_NUMPAD[ch]] if _NUMPAD[ch] else (0, 0)
+            holds.append(pad.hold_stick(v, ux * r, uy * r))
+        back, n = pad.hold_stick(v, 0, 0), len(seq)
+        bit = _btn(a["hit"]) if "hit" in a else None   # 收招键（不叫 btn：和「按一下」的动作名撞）
+        tap = dur_beats(PAD_DEFAULT_TAP, pad.fps)
+        d = max(n * step, (n - 1) * step + tap) if bit is not None else n * step
+
+        def emit(t: int) -> list:
+            out = [(t + i * step, h) for i, h in enumerate(holds)]
+            if bit is not None:          # 收招键：最后一格开始时按下
+                out.append((t + (n - 1) * step, [Rec(0, OP_PAD_DOWN, bit)]))
+            out.append((t + n * step, back))
+            if bit is not None:
+                out.append((t + (n - 1) * step + tap, [Rec(0, OP_PAD_UP, bit)]))
+            return out
+
+        return d, emit
+    if k == "circle":
+        frm = a.get("from", "right")
+        if isinstance(frm, str):
+            if frm.lower() not in PAD_DIRS:
+                raise ValueError(f"没有方向 {frm!r}{_near(frm, PAD_DIRS)}；可选：{', '.join(PAD_DIRS)}")
+            deg = float(PAD_DIRS[frm.lower()])
+        else:
+            deg = _num(frm, -360, 360, "from")
+        cw = a.get("cw", True)
+        if not isinstance(cw, bool):
+            raise ValueError("cw 要是 true / false")
+        amp = stick_raw(_num(a.get("r", 1), 0, 1, "r"))
+        d = pad.dur(a, "dur", None, 1, until=True)
+        if d is _UNTIL:          # 一直转：没有「共几圈」，改写一圈多久
+            if "turns" in a or "period" not in a:
+                raise ValueError('dur 是 "until" 时写 "period"（一圈多久），不写 turns')
+            ms, period = DUR_UNTIL, beats_ms(dur_beats(a["period"], pad.fps, "period"))
+        else:
+            if "period" in a:
+                raise ValueError('"period" 只和 dur "until" 一起用；有具体时长时写 turns')
+            ms = beats_ms(d)
+            period = _floor(ms / _num(a.get("turns", 1), 0.125, 20, "turns") + 0.5)
+        if not 2 <= period <= 65535:
+            raise ValueError(f"转一圈要 2–65535 毫秒，现在是 {period}（调 dur、turns 或 period）")
+        ph = _floor((deg % 360) / 360 * 65536 + 0.5) & 0xFFFF
+        f = -1 if cw else 1
+        recs = pad_osc_stick(v, period, ms, x=(0, amp, f, (ph + 16384) & 0xFFFF), y=(0, amp, f, ph), deadzone=pad.dz)
+        return d, lambda t: [(t, recs)]
+    if k == "wave":
+        if v not in PAD_SIDES and v not in TRIGGER_SIDES:
+            raise ValueError(f"没有通道 {v!r}，可选：left、right、lt、rt")
+        period = beats_ms(dur_beats(a.get("period"), pad.fps, "period")) if "period" in a else None
+        if period is None or not 2 <= period <= 65535:
+            raise ValueError('要写 "period"（一个周期多久，2–65535 毫秒）')
+        d = pad.dur(a, "dur", None, 1, until=True)
+        ms = DUR_UNTIL if d is _UNTIL else beats_ms(d)
+        fade = a.get("fade", [1, 1])
+        if not isinstance(fade, list) or len(fade) != 2:
+            raise ValueError("fade 写 [起, 止]，各 0–1")
+        f0, f1 = (_floor(_num(x, 0, 1, "fade") * 255 + 0.5) for x in fade)
+
+        def comp(o, stick: bool) -> tuple:
+            if o is None:
+                return 0, 0, 0, 0
+            if not isinstance(o, dict) or set(o) - {"c", "a", "f", "phase"}:
+                raise ValueError('分量只有 "c" 中心、"a" 幅度、"f" 倍频、"phase" 相位')
+            fq = _whole(o.get("f", 1))
+            if fq is None or not -8 <= fq <= 8:
+                raise ValueError("f 要是 −8–8 的整数")
+            ph = _floor((_num(o.get("phase", 0), -360, 360, "phase") % 360) / 360 * 65536 + 0.5) & 0xFFFF
+            if stick:
+                return stick_raw(_num(o.get("c", 0), -1, 1, "c")), stick_raw(_num(o.get("a", 1), 0, 1, "a")), fq, ph
+            return (_floor(_num(o.get("c", 0), 0, 1, "c") * 255 + 0.5), _floor(_num(o.get("a", 1), 0, 1, "a") * 255 + 0.5),
+                    fq, ph)
+
+        if v in PAD_SIDES:
+            if set(a) & {"c", "a", "f", "phase"}:
+                raise ValueError('摇杆的摆动写 "x"、"y" 两个分量')
+            if "x" not in a and "y" not in a:
+                raise ValueError('至少写 "x" 或 "y" 一个分量')
+            recs = pad_osc_stick(v, period, ms, x=comp(a.get("x"), True), y=comp(a.get("y"), True), fade=(f0, f1),
+                                 deadzone=pad.dz)
+        else:
+            if "x" in a or "y" in a:
+                raise ValueError('扳机的摆动直接写 "c" "a" "f" "phase"')
+            c, amp, fq, ph = comp({key: a[key] for key in ("c", "a", "f", "phase") if key in a}, False)
+            recs = pad_seg(v, CURVE_OSC, [(period, 0), (ms, 0), (c, fq), (amp, 255 - f0), (ph, 255 - f1)])
+        return d, lambda t: [(t, recs)]
+    if k == "path":
+        trig = v in TRIGGER_SIDES
+        if v not in PAD_SIDES and not trig:
+            raise ValueError(f"没有通道 {v!r}，可选：left、right、lt、rt")
+        pts = a.get("pts")
+        width = 2 if trig else 3
+        if not isinstance(pts, list) or not 2 <= len(pts) <= PAD_PTS_MAX:
+            raise ValueError(f"pts 要 2–{PAD_PTS_MAX} 个点")
+        prev, vals, times = -1, [], []
+        for j, pt in enumerate(pts):
+            if not isinstance(pt, list) or len(pt) != width:
+                raise ValueError(f"pts 第 {j + 1} 个点要是 " + ("[时刻, 值]" if trig else "[时刻, x, y]"))
+            tm = pt[0]
+            if isinstance(tm, bool) or not isinstance(tm, (int, float)) or tm != int(tm) or tm < 0:
+                raise ValueError(f"pts 第 {j + 1} 个点的时刻要是不小于 0 的整数毫秒")
+            tm = int(tm)
+            if (j == 0 and tm != 0) or tm <= prev or tm - max(prev, 0) > 65535:
+                raise ValueError(f"pts 的时刻从 0 起、严格递增、相邻不超过 65535 毫秒（第 {j + 1} 个点）")
+            prev = tm
+            times.append(tm)
+            if trig:
+                vals.append(_floor(_num(pt[1], 0, 1, "值") * 255 + 0.5))
+            else:
+                vals.append((stick_raw(_num(pt[1], -1, 1, "x")), stick_raw(_num(pt[2], -1, 1, "y"))))
+        if trig:
+            first = [Rec(0, OP_PAD_TRIGGER, TRIGGER_SIDES[v], vals[0])]
+        elif pad.dz:
+            first = pad_seg(v, CURVE_HOLD, [(vals[0][0], 0), (vals[0][1], 0)], SEG_DEADZONE)
+        else:
+            first = pad_stick(v, vals[0][0], vals[0][1])
+        ramps = [pad_ramp(v, vals[j], times[j] - times[j - 1], False, pad.dz and not trig) for j in range(1, len(pts))]
+        d = times[-1] * BEATS_PER_MS
+        return d, lambda t: [(t, first)] + [(t + times[j] * BEATS_PER_MS, ramps[j]) for j in range(len(ramps))]
+    if k == "neutral":
+        if v is not True:
+            raise ValueError("neutral 只能是 true")
+        return 0, lambda t: [(t, [Rec(0, OP_RELEASE_ALL)])]
+    # wait
+    if v == "until":
+        return _UNTIL, lambda t: []
+    b = dur_beats(v, pad.fps, "wait")
+    if beats_ms(b) > PAD_WAIT_MAX_MS:
+        raise ValueError(f"wait 最长 {PAD_WAIT_MAX_MS} 毫秒")
+    return b, lambda t: []
+
+
+def _parse_seq(steps, pad: _Pad, depth: int, what: str = "动作") -> list:
+    """一串动作 → 节点列表（已把 async 改写成「同时」）。节点：("leaf", 时长, emit) / ("par", [串…]) / ("rep", n, 串)。"""
+    if not isinstance(steps, list):
+        raise ValueError(f"{what}要是列表")
+    nodes: list = []
+    for i, a in enumerate(steps):
         try:
-            if until:
-                raise ValueError('前一个动作是 "until"（一直做下去），它只能是最后一步')
+            pad.n += 1
+            if pad.n > 2000:
+                raise ValueError("动作太多（最多 2000 个，含嵌套的）")
             if not isinstance(a, dict):
                 raise ValueError("要是对象")
+            a = dict(a)
+            if pad.macro:
+                label = a.pop("label", None)
+                if label is not None and (not isinstance(label, str) or len(label.encode("utf-8")) > PAD_LABEL_MAX):
+                    raise ValueError(f"label 要是不超过 {PAD_LABEL_MAX} 字节的文字")
+            is_async = a.pop("async", False)
+            if not isinstance(is_async, bool):
+                raise ValueError("async 要是 true / false")
+            if pad.macro and "repeat" in a:
+                if set(a) - {"repeat", "steps"}:
+                    raise ValueError(f"repeat 没有字段 {sorted(set(a) - {'repeat', 'steps'})}")
+                n = _whole(a["repeat"])
+                if n is None or not 1 <= n <= PAD_REPEAT_MAX:
+                    raise ValueError(f"repeat 要是 1–{PAD_REPEAT_MAX} 的整数")
+                if depth >= PAD_DEPTH_MAX:
+                    raise ValueError(f"嵌套最多 {PAD_DEPTH_MAX} 层")
+                if is_async:
+                    raise ValueError("repeat 不能带 async：把它放进「同时」的一条轨里")
+                body = _parse_seq(a.get("steps"), pad, depth + 1)
+                if not body:
+                    raise ValueError("repeat 里面要有动作")
+                if _seq_dur(body) is _UNTIL and n > 1:
+                    raise ValueError('里面有 "until"（一直做下去）的不能重复')
+                nodes.append(("rep", n, body, False))
+                continue
             kinds = [k for k in PAD_ACTION_KEYS if k in a]
             if len(kinds) != 1:
-                raise ValueError(f"要有且只有一种写法：{' / '.join(PAD_ACTION_KEYS)}")
+                kb = [k for k in a if k in _KEYBOARD_STEPS]
+                if pad.macro and not kinds and kb:
+                    raise ValueError(f"手柄宏里不能有键盘鼠标步骤 {kb[0]}（键盘宏不写 kind）")
+                unknown = [k for k in a if k not in PAD_ACTION_KEYS]
+                hint = _near(unknown[0], PAD_ACTION_KEYS) if unknown and not kinds else ""
+                raise ValueError(f"要有且只有一种写法：{' / '.join(PAD_ACTION_KEYS)}{hint}")
             k, v = kinds[0], a[kinds[0]]
-            allowed = {"btn": {"dur"}, "mash": {"hz", "dur"}, "trigger": {"value", "dur", "ease"},
-                       "stick": {"dir", "r", "x", "y", "dur", "ease"},
-                       "circle": {"from", "turns", "cw", "dur", "r", "period"}}.get(k, set())
-            extra = set(a) - allowed - {k}
+            extra = set(a) - _FIELDS.get(k, set()) - {k}
             if extra:
                 raise ValueError(f"{k} 没有字段 {sorted(extra)}")
-            smooth = False
-            if "ease" in a:
-                if a["ease"] not in ("linear", "smooth"):
-                    raise ValueError('ease 只认 "linear" / "smooth"')
-                smooth = a["ease"] == "smooth"
-            if k == "btn":
-                bit, d = _btn(v), dur(a, PAD_DEFAULT_TAP)
-                out.append((t, [Rec(0, OP_PAD_DOWN, bit)]))
-                out.append((t + d, [Rec(0, OP_PAD_UP, bit)]))
-                t += d
-            elif k in ("btn_down", "btn_up"):
-                out.append((t, [Rec(0, OP_PAD_DOWN if k == "btn_down" else OP_PAD_UP, _btn(v))]))
-            elif k == "mash":
-                bit = _btn(v)
-                hz = _num(a.get("hz", PAD_MASH_HZ), 1, fps / 2, "hz")
-                d = dur(a, None, 1, allow_until=True) if "dur" in a else None
-                if d is None:
-                    raise ValueError('mash 要写 "dur"（多久），或 "until"')
-                period = int(1000 / hz + 0.5)
-                out.append((t, pad_osc_button(bit, period, DUR_UNTIL if d < 0 else beats_ms(d))))
-                if d < 0:
-                    until = True
-                else:
-                    t += d
-            elif k == "trigger":
-                if v not in TRIGGER_SIDES:
-                    raise ValueError(f"没有扳机 {v!r}，可选：lt、rt")
-                val = int(_num(a.get("value"), 0, 1, "value") * TRIGGER_MAX + 0.5)
-                d = dur(a, 0)
-                if beats_ms(d) == 0:
-                    out.append((t, [Rec(0, OP_PAD_TRIGGER, TRIGGER_SIDES[v], val)]))
-                else:
-                    out.append((t, pad_ramp(v, val, beats_ms(d), smooth)))
-                t += d
-            elif k == "stick":
-                if v not in PAD_SIDES:
-                    raise ValueError(f"没有摇杆 {v!r}，可选：left、right")
-                x, y = _xy(a)
-                rx, ry = stick_raw(x), stick_raw(y)
-                d = dur(a, 0)
-                if beats_ms(d) > 0:
-                    out.append((t, pad_ramp(v, (rx, ry), beats_ms(d), smooth, deadzone)))
-                elif deadzone:
-                    out.append((t, pad_seg(v, CURVE_HOLD, [(rx, 0), (ry, 0)], SEG_DEADZONE)))
-                else:
-                    out.append((t, pad_stick(v, rx, ry)))
-                t += d
-            elif k == "circle":
-                if v not in PAD_SIDES:
-                    raise ValueError(f"没有摇杆 {v!r}，可选：left、right")
-                frm = a.get("from", "right")
-                if isinstance(frm, str):
-                    if frm.lower() not in PAD_DIRS:
-                        raise ValueError(f"没有方向 {frm!r}，可选：{', '.join(PAD_DIRS)}")
-                    deg = float(PAD_DIRS[frm.lower()])
-                else:
-                    deg = _num(frm, -360, 360, "from")
-                turns = _num(a.get("turns", 1), 0.125, 20, "turns")
-                cw = a.get("cw", True)
-                if not isinstance(cw, bool):
-                    raise ValueError("cw 要是 true / false")
-                amp = stick_raw(_num(a.get("r", 1), 0, 1, "r"))
-                if "dur" not in a:
-                    raise ValueError('circle 要写 "dur"（共多久），或 "until"')
-                d = dur(a, None, 1, allow_until=True)
-                if d < 0:          # 一直转：没有「共几圈」，改写一圈多久
-                    if "turns" in a or "period" not in a:
-                        raise ValueError('dur 是 "until" 时写 "period"（一圈多久），不写 turns')
-                    ms, period = DUR_UNTIL, beats_ms(dur_beats(a["period"], fps, "period"))
-                else:
-                    if "period" in a:
-                        raise ValueError('"period" 只和 dur "until" 一起用；有具体时长时写 turns')
-                    ms = beats_ms(d)
-                    period = int(ms / turns + 0.5)
-                if not 2 <= period <= 65535:
-                    raise ValueError(f"转一圈要 2–65535 毫秒，现在是 {period}（调 dur、turns 或 period）")
-                import math
-
-                ph = int(math.floor((deg % 360) / 360 * 65536 + 0.5)) & 0xFFFF
-                f = -1 if cw else 1
-                out.append((t, pad_osc_stick(v, period, ms, x=(0, amp, f, (ph + 16384) & 0xFFFF), y=(0, amp, f, ph),
-                                             deadzone=deadzone)))
-                if d < 0:
-                    until = True
-                else:
-                    t += d
-            elif k == "neutral":
-                if v is not True:
-                    raise ValueError("neutral 只能是 true")
-                out.append((t, [Rec(0, OP_RELEASE_ALL)]))
-            else:
-                b = dur_beats(v, fps, "wait")
-                if beats_ms(b) > PAD_WAIT_MAX_MS:
-                    raise ValueError(f"wait 最长 {PAD_WAIT_MAX_MS} 毫秒")
-                t += b
+            if k == "together":
+                if is_async:
+                    raise ValueError("together 不能带 async")
+                if not isinstance(v, list) or not 2 <= len(v) <= PAD_LANES_MAX:
+                    raise ValueError(f"together 要 2–{PAD_LANES_MAX} 条轨，每条是一串动作")
+                if depth >= PAD_DEPTH_MAX:
+                    raise ValueError(f"嵌套最多 {PAD_DEPTH_MAX} 层")
+                lanes = []
+                for j, lane in enumerate(v):
+                    try:
+                        lanes.append(_parse_seq(lane, pad, depth + 1))
+                    except ValueError as e:
+                        raise ValueError(f"第 {j + 1} 条轨 {e}") from None
+                nodes.append(("par", lanes, None, False))
+                continue
+            d, emit = _leaf(pad, k, v, a)
+            if is_async and (k not in PAD_TIMED or d == 0):
+                raise ValueError("这个动作不花时间，不用写 async")
+            nodes.append(("leaf", d, emit, is_async))
         except ValueError as e:
-            raise ValueError(f"第 {i + 1} 个动作：{e}") from None
-    return out, t, until
+            raise ValueError(f"第 {i + 1} 个{what}：{e}") from None
+    # async：它和后面剩下的同时做（从后往前改写，后面的 async 先包好）
+    for i in range(len(nodes) - 1, -1, -1):
+        if nodes[i][0] == "leaf" and nodes[i][3]:
+            me = ("leaf", nodes[i][1], nodes[i][2], False)
+            rest = nodes[i + 1:]
+            nodes = nodes[:i] + ([("par", [[me], rest], None, False)] if rest else [me])
+    for i, n in enumerate(nodes[:-1]):
+        if _node_dur(n) is _UNTIL:
+            raise ValueError(f'第 {i + 1} 个{what}是 "until"（一直做下去），它只能是这一串的最后一步')
+    return nodes
+
+
+def _node_dur(n: tuple):
+    if n[0] == "leaf":
+        return n[1]
+    if n[0] == "par":
+        ds = [_seq_dur(lane) for lane in n[1]]
+        return _UNTIL if any(d is _UNTIL for d in ds) else max(ds)
+    d = _seq_dur(n[2])
+    return _UNTIL if d is _UNTIL else d * n[1]
+
+
+def _seq_dur(seq: list):
+    total = 0
+    for n in seq:
+        d = _node_dur(n)
+        if d is _UNTIL:
+            return _UNTIL
+        total += d
+    return total
+
+
+def _finite_end(seq: list, t: int) -> int:
+    """这一串里有限的部分最晚到什么时候（until 的不算）。"""
+    end = t
+    for n in seq:
+        if n[0] == "leaf":
+            if n[1] is _UNTIL:
+                return end
+            t += n[1]
+        elif n[0] == "par":
+            end = max([end] + [_finite_end(lane, t) for lane in n[1]])
+            d = _node_dur(n)
+            if d is _UNTIL:
+                return end
+            t += d
+        else:
+            body = _seq_dur(n[2])
+            if body is _UNTIL:
+                return max(end, _finite_end(n[2], t))
+            t += body * n[1]
+        end = max(end, t)
+    return end
+
+
+def _emit_seq(seq: list, t: int, out: list) -> None:
+    for n in seq:
+        if n[0] == "leaf":
+            out.extend(n[2](t))
+            if n[1] is _UNTIL:
+                return
+            t += n[1]
+        elif n[0] == "par":
+            for lane in n[1]:
+                _emit_seq(lane, t, out)
+            d = _node_dur(n)
+            if d is _UNTIL:
+                return
+            t += d
+        else:
+            body = _seq_dur(n[2])
+            for _ in range(n[1]):
+                _emit_seq(n[2], t, out)
+                if body is _UNTIL:
+                    return
+                t += body
+        if len(out) > PAD_RECORDS_MAX:
+            raise ValueError(f"展开后太长（超过 {PAD_RECORDS_MAX} 条记录）：减少 repeat 的次数")
 
 
 def _pad_opts(fps, deadzone) -> tuple[int, bool]:
@@ -1182,25 +1451,18 @@ def _pad_opts(fps, deadzone) -> tuple[int, bool]:
     return fps, deadzone == "xinput"
 
 
-def pad_action_error(a, fps: int = 60) -> Optional[str]:
-    """一个手柄动作写得对返回 None，否则返回原因。"""
-    try:
-        _pad_steps([a], fps, False)
-        return None
-    except ValueError as e:
-        return str(e).split("：", 1)[-1]
-
-
-def from_pad_actions(actions, fps: int = 60, deadzone: str = "none") -> list[Rec]:
-    """手柄动作列表 → 时间线记录（只在 USB 模式 xinput 能执行）。每个动作在前一个结束时开始；开始时刻从开头按
-    「拍」累加后五入到毫秒（不累积误差），同一毫秒的记录 dt 为 0（设备把它们放进同一份报告）。
-    写法不对抛 ValueError（「第 N 个动作：原因」）。"""
+def _pad_build(actions, fps, deadzone, macro) -> tuple[list, int, bool]:
+    """→ (记录, 有限部分的总时长〔毫秒〕, 是否以一直做下去结束)。"""
     fps, dz = _pad_opts(fps, deadzone)
-    steps, total, _until = _pad_steps(actions, fps, dz)
-    steps = sorted(enumerate(steps), key=lambda x: (beats_ms(x[1][0]), x[0]))   # 同一毫秒的按文档先后
+    seq = _parse_seq(actions, _Pad(fps, dz, macro), 0, "步骤" if macro else "动作")
+    emits: list = []
+    _emit_seq(seq, 0, emits)
+    total = _finite_end(seq, 0)
+    order = sorted(range(len(emits)), key=lambda i: (beats_ms(emits[i][0]), i))   # 同一毫秒的按文档先后
     out: list[Rec] = []
     last = 0
-    for _i, (t, recs) in steps:
+    for i in order:
+        t, recs = emits[i]
         gap = beats_ms(t) - last
         last = beats_ms(t)
         while gap > DT_MAX:
@@ -1214,11 +1476,68 @@ def from_pad_actions(actions, fps: int = 60, deadzone: str = "none") -> list[Rec
         n = min(tail, DT_MAX)
         out.append(Rec(n, OP_NOP))
         tail -= n
+    if len(out) > PAD_RECORDS_MAX:
+        raise ValueError(f"展开后太长（超过 {PAD_RECORDS_MAX} 条记录）")
+    return out, beats_ms(total), _seq_dur(seq) is _UNTIL
+
+
+def pad_action_error(a, fps: int = 60, macro: bool = False) -> Optional[str]:
+    """一个手柄动作写得对返回 None，否则返回原因（不带「第 1 个动作：」）。"""
+    try:
+        _parse_seq([a], _Pad(fps, False, macro), 0)
+        return None
+    except ValueError as e:
+        return str(e).split("：", 1)[-1]
+
+
+def from_pad_actions(actions, fps: int = 60, deadzone: str = "none", macro: bool = False) -> list[Rec]:
+    """手柄动作 → 时间线记录（只在 USB 模式 xinput 能执行）。开始时刻按「拍」从开头累加再五入到毫秒（不累积误差），
+    同一毫秒的记录 dt 为 0（设备把它们放进同一份报告）、按文档先后排。macro=True 时认宏的 label 与 repeat。
+    写法不对抛 ValueError（「第 N 个动作：原因」，嵌套的写出第几条轨第几个）。"""
+    return _pad_build(actions, fps, deadzone, macro)[0]
+
+
+def describe_pad(recs: list) -> list[dict]:
+    """手柄记录 → 按时刻列出每条通道做什么（给试走 / dry_run 看）：[{"t": 毫秒, "ch", "do", …}]。"""
+    out, t, i, pend = [], 0, 0, {}
+    while i < len(recs):
+        r = recs[i]
+        t += r.dt
+        if r.op in (OP_PAD_DOWN, OP_PAD_UP):
+            out.append({"t": t, "ch": PAD_CH_NAMES[r.a], "do": "hold", "value": 1 if r.op == OP_PAD_DOWN else 0})
+        elif r.op == OP_PAD_TRIGGER:
+            out.append({"t": t, "ch": "rt" if r.a else "lt", "do": "hold", "value": r.b})
+        elif r.op == OP_PAD_STICK_X:
+            pend[r.a] = stick_value(r.b, r.c)
+        elif r.op == OP_PAD_STICK:
+            out.append({"t": t, "ch": "right" if r.a else "left", "do": "hold", "x": pend.pop(r.a, None),
+                        "y": stick_value(r.b, r.c)})
+        elif r.op == OP_RELEASE_ALL:
+            out.append({"t": t, "ch": "all", "do": "neutral"})
+        elif r.op == OP_PAD_SEG:
+            p = [d.a | d.b << 8 for d in recs[i + 1:i + 1 + r.c]]
+            curve, ch = r.b & 0x0F, PAD_CH_NAMES[r.a]
+            e = {"t": t, "ch": ch, "do": CURVE_NAMES[curve]}
+            stick = _is_stick(r.a)
+            if curve == CURVE_HOLD:
+                e.update({"x": _s16(p[0]), "y": _s16(p[1])} if stick else {"value": p[0]})
+            elif curve == CURVE_RAMP:
+                e.update({"x": _s16(p[0]), "y": _s16(p[1])} if stick else {"value": p[0]})
+                e["ms"] = p[2]
+            else:
+                e.update(period=p[0], ms=None if p[1] == DUR_UNTIL else p[1])
+            if (r.b >> 4) & SEG_SMOOTH:
+                e["ease"] = "smooth"
+            if (r.b >> 4) & SEG_DEADZONE:
+                e["deadzone"] = True
+            out.append(e)
+            i += r.c
+        i += 1
     return out
 
 
-def pad_plan(actions, fps: int = 60, deadzone: str = "none") -> dict:
-    """不发：算时长与记录数。{"ms": 总时长, "until": 是否以一直做下去结束, "records": 几条}"""
-    fps, dz = _pad_opts(fps, deadzone)
-    _steps, total, until = _pad_steps(actions, fps, dz)
-    return {"ms": beats_ms(total), "until": until, "records": len(from_pad_actions(actions, fps, deadzone))}
+def pad_plan(actions, fps: int = 60, deadzone: str = "none", macro: bool = False) -> dict:
+    """不发：算时长、记录数与每条通道做什么。{"ms": 有限部分的总时长, "until": 是否以一直做下去结束,
+    "records": 几条, "steps": describe_pad 的结果}"""
+    recs, ms, until = _pad_build(actions, fps, deadzone, macro)
+    return {"ms": ms, "until": until, "records": len(recs), "steps": describe_pad(recs)}

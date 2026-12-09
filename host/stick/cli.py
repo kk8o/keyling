@@ -872,9 +872,28 @@ def cmd_pad_send(a, out):
         acts = json.loads(_read_arg(a.actions))
     except json.JSONDecodeError as e:
         return out.emit({"ok": False, "error": "bad_json", "message": f"动作不是 JSON：{e}"})
-    return out.emit(pad.send(make_connect(a)(), acts, replace=a.replace, fps=a.fps, deadzone=a.deadzone),
-                    lambda r: f"手柄 {r.get('actions')} 个动作，{r.get('ms')} 毫秒"
-                              + ("，最后一个一直做下去（替换、回中或上锁才停）" if r.get("until") else ""))
+    c = make_connect(a)()
+    r = pad.send(c, acts, replace=a.replace, fps=a.fps, deadzone=a.deadzone, hold_max=a.hold_max, dry_run=a.dry)
+
+    def human(r: dict) -> str:
+        if r.get("dry_run"):
+            lines = [f"试走：{r['actions']} 个动作 → {r['records']} 条记录，{r['ms']} 毫秒" + ("，之后一直做下去" if r["until"] else "")]
+            for e in r["steps"]:
+                rest = "  ".join(f"{k}={v}" for k, v in e.items() if k not in ("t", "ch", "do"))
+                lines.append(f"  {e['t']:>6} ms  {e['ch']:<10} {e['do']:<7} {rest}")
+            return "\n".join(lines)
+        return (f"手柄 {r.get('actions')} 个动作，{r.get('ms')} 毫秒"
+                + (f"；最后一个一直做下去，替它续租约最长 {r.get('hold_s'):g} 秒（Ctrl+C 停下并上锁回中）" if r.get("until") else ""))
+
+    code = out.emit(r, human)
+    if r.get("until") and not r.get("dry_run"):    # 命令行没有常驻进程：挂着替它续租约，直到 Ctrl+C 或到了最长保持
+        try:
+            while pad.holding(c) is not None:
+                time.sleep(0.2)
+        except KeyboardInterrupt:
+            pad.release(c)
+            ops._quiet_lock(c)
+    return code
 
 
 def h_pad_engine(r: dict) -> str:
@@ -1417,6 +1436,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--replace", nargs="?", const=True, default=None, choices=[True, "keep"],
                    help="替换：扔掉设备上排着的、正在变化的片段停在当前值，这一批从现在开始；--replace keep 让正在变化的接着跑")
     s.add_argument("--fps", type=int, default=60, choices=[30, 60, 120], help="帧数按每秒几帧换算（默认 60）")
+    s.add_argument("--dry", action="store_true", help="试走：只算不发，列出时长与每条通道在什么时刻做什么")
+    s.add_argument("--hold-max", type=float, default=60, metavar="秒",
+                   help='以 "until"（一直做下去）结束时最长替它续租约多久（1–600，默认 60）：命令会挂着，Ctrl+C 或到时间就上锁回中')
     s.add_argument("--deadzone", default="none", choices=["none", "xinput"],
                    help="xinput：摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；默认原样发")
     s = add("pad-engine", cmd_pad_engine, "Windows：手柄引擎验收（XInput 回读）：同一刻的变化在同一份报告、不丢按键、慢速过渡不断流、"
