@@ -366,10 +366,18 @@ def _kernel_b(fake) -> None:
                                       "state": "valid"}
 
 
+def _setup_timeline(c, f, b):
+    """手柄记录（op 11–17）的示例只在 USB 模式 xinput 里能发。"""
+    raw = bytes.fromhex(b.replace(" ", ""))
+    if any(11 <= raw[i + 2] <= 17 for i in range(0, len(raw), 6)):
+        f.dev.usb_mode = "xinput"
+    _arm(c)
+
+
 # 写全的组的示例打假设备前要做的准备：(方法, 路径) → fn(client, fake, 请求体)；返回字符串时当查询串接在路径后
 SETUP = {
     ("POST", "/v1/hid"): lambda c, f, b: _arm(c),
-    ("POST", "/v1/hid/timeline"): lambda c, f, b: _arm(c),
+    ("POST", "/v1/hid/timeline"): _setup_timeline,
     ("POST", "/v1/hid/pad_probe"): lambda c, f, b: (setattr(f.dev, "usb_mode", "xinput"), _arm(c)) and None,   # 只在 xinput
     ("POST", "/v1/hid/play_file"): _setup_play,
     ("POST", "/v1/wifi/forget"): _setup_forget,
@@ -469,3 +477,30 @@ def test_complete_examples_against_fake(fake, key, path, method, mt, ex):
         pointer = ptr("paths", path, method, "responses", "200", "content", "application/json", "schema")
     errs = errors(pointer, r.json())
     assert not errs, f"{method.upper()} {path} 回复 {r.json()}：\n" + "\n".join(errs)
+
+
+def test_guides_point_at_real_endpoints_and_valid_examples():
+    """指南（x-guides：手柄、宏）：每一步指向的端点存在，手柄示例的字节在 xinput 模式里合法，宏示例过校验，中英文都有。"""
+    from stick import apiguides, hidtl, macro
+    assert SPEC["x-guides"] == apiguides.guides(), "重新生成：python -m stick.apispec"
+    routes = spec_routes()
+    for g in SPEC["x-guides"]:
+        assert g["id"] and g["title"] and g["description"] and all(g["x-en"].get(k) for k in ("title", "summary", "description")), g["id"]
+        for i, st in enumerate(g["steps"]):
+            where = f"{g['id']} 第 {i + 1} 步"
+            assert st["title"] and st["description"] and st["x-en"]["title"] and st["x-en"]["description"], where
+            req = st["request"]
+            assert (req["method"], req["path"]) in routes, where
+            names = {p["name"] for p in routes[(req["method"], req["path"])][2].get("parameters", [])}
+            assert set(req.get("query", {})) <= names, where
+            if req.get("media") == "binary":
+                recs = hidtl.decode(bytes.fromhex(req["body"].replace(" ", "")))
+                assert hidtl.mode_error(recs, "xinput") is None, where
+                assert [hidtl.OP_NAMES[r.op] for r in recs] == [r["op"] for r in req["records"]], where
+            body = req.get("body")
+            doc = body.get("data", {}).get("doc") if isinstance(body, dict) and "data" in body else body if req["path"] == "/v1/fs" else None
+            if isinstance(doc, dict):
+                assert macro.check(doc) == [], where
+    for name, ex in SPEC["paths"]["/v1/hid/timeline"]["post"]["requestBody"]["content"]["application/octet-stream"]["examples"].items():
+        if name.startswith("pad_"):
+            assert ex == apiguides.timeline_pad_examples()[name]

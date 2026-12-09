@@ -517,6 +517,41 @@ export function apiPages(spec, locale, L, { pageUrl, indexUrl, httpApiUrl }) {
       }
     }
 
+    // 指南（定义顶层的 x-guides：手柄、宏——没有自己的端点，按步骤写清每一步发什么；来源 host/stick/apiguides.py）
+    const guides = spec['x-guides'] || [];
+    if (guides.length) {
+      html += h2('guides', L.sections.guides);
+      html += `<p>${esc(L.guidesNote)}</p>\n`;
+      const opOf = new Map();
+      for (const g of gs) for (const o of g.ops) opOf.set(`${o.method.toUpperCase()} ${o.path}`, { g, o });
+      const code = { locale: ctx.locale, seq: ctx.seq };
+      for (const gd of guides) {
+        const title = tr(ctx, gd, 'title');
+        html += heading(ctx, 3, `guide-${gd.id}`, txt(ctx, title), plain(title));
+        html += block(ctx, tr(ctx, gd));
+        gd.steps.forEach((st, i) => {
+          const r = st.request;
+          const qs = r.query ? `?${Object.entries(r.query).map(([k, v]) => `${k}=${v}`).join('&')}` : '';
+          const hit = opOf.get(`${r.method} ${r.path}`);
+          const stTitle = tr(ctx, st, 'title');
+          html += heading(ctx, 4, `guide-${gd.id}-${i + 1}`, `${i + 1}. ${txt(ctx, stTitle)}`, plain(stTitle));
+          const line = `<code>${esc(r.method)} ${esc(r.path + qs)}</code>`;
+          html += `<p>${hit ? `<a href="${esc(pageUrl(hit.g.id))}#${hit.o.anchor}">${line}</a>` : line}</p>\n`;
+          html += block(ctx, tr(ctx, st));
+          if (r.body !== undefined) {
+            if (r.media === 'binary') {
+              html += codeBlock(r.body.split(' ').join('\n'), '', 'HEX', code);
+              if (Array.isArray(r.records) && r.records.length) {
+                const cols = ['dt', 'op', 'a', 'b', 'c'];
+                html += table(cols, r.records.map((x) => cols.map((c) => `<code>${esc(lit(x[c]))}</code>`)), `${plain(stTitle)}${ctx.locale === 'en' ? ': ' : '：'}${L.h.records}`);
+              }
+            } else html += codeBlock(prettyJson(r.body), 'json', undefined, code);
+          }
+          if (st.reply !== undefined) html += `<p>${esc(L.h.reply)}</p>\n` + codeBlock(prettyJson(st.reply), 'json', undefined, code);
+        });
+      }
+    }
+
     html += h2('overview', L.sections.overview);
     html += block(ctx, tr(ctx, spec.info));
 

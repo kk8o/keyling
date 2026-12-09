@@ -454,6 +454,16 @@ Agent 让角色一直往前走、视角慢慢转，几秒后改成停下、视�
 - `stick pad-engine` 的「同一份报告」「不丢边」两项原来把「120 ms 窗口里什么都没读到」（这一批来得晚，Wi-Fi 尖峰，约 1–3%）也算成不通过；现在晚的接着读、另记 `late`，不丢边那项晚的重做。
 
 
+### 发版准备（12-09，版本 0.1.3）
+
+- 接口：手柄和宏没有自己的固件端点（站长 12-09 定：成文的应用层接口）。`web/spec/openapi.json` 顶层加 `x-guides` 两篇指南——手柄（切模式、解锁、记录怎么拼、替换、读状态、收尾）与宏（列、取、`plan` 校验、写、`reload`、`select`、`run`、`stop`、删），来源 `host/stick/apiguides.py`，示例字节由 `hidtl` 现算；设备网页接口页与官网接口参考都显示。时间线接口多了 4 个手柄示例。
+- 当前宏：两种模式各记各的（`kv` 的 `cur` / `cur_pad`，`_current.json` 带 `kind` 与 `slots`），`select` 拒绝另一种的宏；设备网页首页的当前宏跟 USB 模式走。真机：手柄模式是「手柄测试」，切到键盘鼠标模式是「画图测试」，切回来还是「手柄测试」。
+- 主机：带「一直」的手柄动作，急停或上锁之后后台续期线程不再把设备重新解锁（`pad._Holder`）。
+- SDK：`session.pad`（`send`、`press`、`hold`、`release`、`stick`、`trigger`、`neutral`、`state`、`stop`）、`session.macros`（`list`、`get`、`check`、`put`、`plan`、`select`、`run`、`stop`、`delete`）、`session.usb()`；键盘鼠标计划在手柄模式下回 `wrong_usb_mode`。SDK 的 MCP 没加手柄工具（用 `stick-mcp` 的 `stick_pad_send`）。
+- 编辑器：「同时」里的轨改成一条一行、从上到下排（并排时三条轨就要横向滚动）。
+- 文档与文案：设备上的 `llms.txt`（中英）、MCP 总说明与宏工具说明、设备网页说明页、官网首页 / 文档 / 接口参考、README（中英）、术语表；自带示例宏加「手柄示例」。
+- 发布包 `out/release/firmware/0.1.3-43af4a4f` 已在本机打好（beta、未验证），没发布；见 docs/web-flash.md。
+
 ## 14. 二期
 
 - **实时通道（跟手到 1 帧多）**：与时间线并列的一条持久连接（UDP 或 WebSocket），每包是一份目标状态 + 序号，设备只用最新的、旧的丢掉（丢包无害），引擎用一个很短的 `ramp` 接上，不抖；超过约 100 ms 没新包就回中（死人开关，主机崩了也安全）。新接口，等真有逐帧跟手的需求再做。

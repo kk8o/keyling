@@ -304,7 +304,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 - 切换（站长 12-09 定）：入口只有设备网页「设置 → USB 模式」、`stick usb xinput|hid`、MCP `stick_usb`，都调 `POST /v1/usb`，回复后约 0.5 秒重启；设备上不加实体切换（BOOT 手势已排满，切模式会改变电脑看到的设备，不该一按就切）。都经 Wi-Fi，模式里没有键盘鼠标也不影响切换；Wi-Fi 换了照样按住 BOOT 5 秒配网。存 NVS，断电、OTA、进恢复再回来都保持，直到有人切回。恢复固件不受影响（始终 USB 串口）。
 - 切换时 HID 正在用（网络来源已解锁，或队列里还有没发完的动作，`hid_busy`）回 409 `busy`、什么也不改：免得一个程序在发，另一个把模式切走。先上锁（`stick hid-lock`）或等发完。
-- 宏播放器在 xinput 下运行宏报 `wrong_usb_mode`，屏幕提示「手柄模式下宏不可用」与切回的办法。
+- 宏播放器：手柄模式下只显示、只能运行手柄宏（顶层 `"kind":"gamepad"`），键盘鼠标模式下只有键盘宏；两种模式各记各的当前宏（docs/web.md 第 7 节）。让它在不对的模式下跑另一种宏回 `error` 事件，说先切模式。
 - 描述符：VID `0x045E` PID `0x028E`、bcdDevice `0x0114`、设备类 0xFF/0xFF/0xFF；一个厂商类接口 0xFF / 子类 0x5D / 协议 0x01，接口后跟 17 字节厂商描述符（类型 0x21）与两个中断端点：IN `0x81`（32 字节，1 毫秒）、OUT `0x01`（32 字节，8 毫秒）。字符串：厂商 `Keyling`、产品 `Keyling XInput`、序列号 = 设备编号。Windows 用自带的 Xbox 360 手柄驱动，设备管理器里显示 Xbox 360 Controller for Windows（名字来自驱动）。对外文档写「XInput（与 Xbox 360 手柄兼容）」，不拿 Xbox 当产品名。
 - 类驱动：`components/stick_hid/hid_xinput.c`，TinyUSB 自定义类驱动（`usbd_app_driver_get_cb`）；hid 模式的描述符里没有它认的接口，不影响 HID。控制请求一律 STALL。
 - 输入报告 20 字节：`00 14`、按键字（u16 小端，位见下）、LT、RT（0–255）、LX、LY、RX、RY（i16 小端，向右、向上为正）、6 字节 0。
@@ -722,6 +722,24 @@ ui.image(parent, {src="sd:logo.bin"})   -- 从应用卡目录读图，规则同�
 
 - 出错抛错，消息以代码开头：`no_card`（没卡）、`sd_busy`（卡被占住超过 100 毫秒，稍后再试）、`io_error`、`bad_path`、`too_large`、`no_space`；`hid.play_file` 另有 `busy`、`bad_action`（长度不对）、`not_found`、`is_dir`、`hid_locked`、`not_mounted`。
 - 每次调用都受 200 毫秒回调时限：实测读 64 KB 约 30–55 毫秒，写 64 KB 约 130–160 毫秒（写临时文件再改名）；一次回调里别连着写几个大块。
+
+### 宏接口（应用层，2026-12-09）
+
+宏没有固件端点（上面「定位与闸门」：固件只做准时执行，宏是文件加一个应用）。成文的做法是「文件接口 + 给宏播放器发消息」，接口定义里作为一篇指南（`/openapi.json` 顶层 `x-guides` 的 `macros`，设备网页「接口」页最前面），主机、MCP、SDK 都按它封装：
+
+| 做什么 | 请求 | 封装 |
+|---|---|---|
+| 列宏 | `GET /v1/fs/list?path=/data/macro`（卡：`GET /v1/sd/list?path=/stick/data/macro`）；`.json` 结尾、不以 `_` `.` 开头、不是 `kv.json` | `stick macro ls` / `stick_macro_ls` / `session.macros.list()` |
+| 取 | `GET /v1/fs?path=/data/macro/<名>.json` | `macro get` / `stick_macro_get` / `macros.get()` |
+| 校验（不按键） | `POST /v1/apps/msg {"data":{"cmd":"plan","doc":{…}}}` → `plan` 事件（`ok`、`message`、`total`、`est_ms`、`trace`）；主机另有本机校验 `macro.check` | `macro plan` / `stick_macro_plan` / `macros.check()`、`macros.plan()` |
+| 建、改 | `PUT /v1/fs?path=/data/macro/<名>.json`，体是整份宏 JSON，`rev` 加 1；改的是当前宏再发 `{"cmd":"reload"}` | `macro put`（先校验、核对 `rev`） / `stick_macro_put` / `macros.put()` |
+| 删 | `DELETE /v1/fs?path=…` | `macro rm` / `stick_macro_rm` / `macros.delete()` |
+| 设为当前 | `{"cmd":"select","name":"..","where":"fs"}` → `selected` 事件；只能选和 USB 模式同种的 | `macro select` / `stick_macro_select` / `macros.select()` |
+| 运行、停 | `{"cmd":"run"}`、`{"cmd":"run","name":"..","rounds":2}`、`{"cmd":"stop"}` → `started` / `done` / `stopped` | `macro run|stop` / `stick_macro_run|stop` / `macros.run()`、`macros.stop()` |
+| 结果、进度 | `GET /v1/apps/events?since=`、`GET /v1/monitor` | `stick events`、`stick monitor` |
+
+消息与事件的字段见 docs/web.md 第 7 节「宏播放器」。直接调 HTTP 时写入不带校验与冲突检查：先 `plan` 校验，写之前再取一次核对 `rev`。
+
 
 ## 10. 主机工具与 MCP（M4）
 

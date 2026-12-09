@@ -1,6 +1,6 @@
 # Keyling
 
-> A Wi-Fi programmable keyboard (ESP32-S3; plugged into the user's computer over USB, it acts as a keyboard + mouse). Two ways to use it: run macros on the device (started with the BOOT button), or control it live from an agent. The device serves this file itself; <device-address> below is the address you fetched it from (e.g. 192.168.1.20).
+> A Wi-Fi programmable keyboard (ESP32-S3; plugged into the user's computer over USB, it acts as a keyboard + mouse, and can be switched to gamepad mode, where the whole device is one XInput gamepad). Two ways to use it: run macros on the device (started with the BOOT button), or control it live from an agent. The device serves this file itself; <device-address> below is the address you fetched it from (e.g. 192.168.1.20).
 
 中文版：/llms.txt
 
@@ -10,6 +10,7 @@
 - The BOOT button on the device: pressing it while armed or during output = emergency stop (releases all keys at once). Tell the user this.
 - Use only the standard 87-key set (up to F12). The device types like a physical keyboard, so it can't type Chinese or other non-ASCII text directly; that has to go through the computer's input method. If a Chinese input method (e.g. Pinyin) is in Chinese mode, it captures English typing too: ask the user to switch to English input before you type.
 - Don't clear Wi-Fi (`wifi-forget` without a name takes the device offline, and you can't bring it back yourself).
+- The device has two USB modes and is in exactly one at a time: keyboard and mouse (`hid`) or gamepad (`xinput`, Xbox 360 controller compatible). Check which with `stick_info` (or `hid.usb` in `GET /v1/info`): in gamepad mode there is no keyboard or mouse, so keyboard and mouse actions are refused (409 `wrong_usb_mode`), and the other way round. Switching (`stick_usb`) restarts the device for about 5 seconds and changes what the computer sees, so **ask the user before switching**.
 
 ## 1. Install the tools (recommended)
 
@@ -28,7 +29,7 @@ The device serves its own host tools package: the `stick` CLI and the `stick-mcp
 
        claude mcp add stick -e STICK_URL=http://<device-address> -- uvx --from http://<device-address>/{{wheel}} stick-mcp
 
-   Then call `stick_info` first to confirm the connection. Common tools: `stick_hid_arm` / `stick_hid_send` (send keyboard and mouse actions) / `stick_hid_lock` (wrap up when done: release and disarm without touching the macro player on the device; `stick_hid_disarm` is the emergency stop), `stick_monitor` (tell the user on the device screen what you are doing), `stick_macro_ls` / `stick_macro_put` / `stick_macro_plan` (dry-walk: report what each step would send, without pressing keys) / `stick_macro_select` (macros), `stick_button` (wait for the user to press BOOT to confirm), `stick_snap` (capture the device screen).
+   Then call `stick_info` first to confirm the connection. Common tools: `stick_hid_arm` / `stick_hid_send` (send keyboard and mouse actions) / `stick_hid_lock` (wrap up when done: release and disarm without touching the macro player on the device; `stick_hid_disarm` is the emergency stop), `stick_monitor` (tell the user on the device screen what you are doing), `stick_macro_ls` / `stick_macro_put` / `stick_macro_plan` (dry-walk: report what each step would send, without pressing keys) / `stick_macro_select` (macros), `stick_usb` (see or switch the USB mode), `stick_pad_send` (send gamepad actions in gamepad mode), `stick_pad` (read the current gamepad state), `stick_button` (wait for the user to press BOOT to confirm), `stick_snap` (capture the device screen).
 
 CLI help: `stick --help`; for each command, `stick <command> --help`.
 
@@ -58,8 +59,42 @@ A macro is a JSON file stored on the device. Clicking BOOT runs the current macr
 - Steps: `tap` (press and release one key; upper-case names from the standard 87-key set, such as `A` `F5` `ENTER` `SLASH`; `mods` are ctrl / shift / alt / gui, right-hand ones prefixed with r), `down` / `up` (hold / release, such as `LSHIFT`; `{"up":"all"}` releases everything), `text` (English letters and symbols only), `media` (media key, lower case: volume_up, play_pause, …), `wait` (milliseconds, or [min, max] for a random delay), `move` (relative, in pixels), `moveto` (percent of the primary display, 0–100), `click` (`n` = count), `press` / `release` (hold / release a mouse button, for dragging and drawing), `wheel` / `hwheel` (vertical / horizontal wheel notches; up / right is positive), `repeat` (nests up to 4 levels). Any step can have a `label`, shown on the device screen.
 - Upload: `stick macro put file.json` (validates first), then `stick macro select <name>` to make it current. The user can also edit macros on the **Macros** page of the web app at http://<device-address>/.
 - Clicking BOOT only works while the macro player is running: check with `stick apps`. It can be set to start at boot under **Settings** in the web app.
+- Dry-run before a real run: `stick macro plan file.json` (`stick_macro_plan`) has the device parse the macro exactly as it would when playing and reports what each step does and how long a round takes, without pressing anything.
 
-## 3. Without the tools: plain HTTP
+### Gamepad macros
+
+With top-level `"kind":"gamepad"` the macro is a gamepad macro, and `steps` are the gamepad actions of section 3 below (each step can still have a `label`, and `repeat` works too):
+
+    {"name": "Combo", "kind": "gamepad", "mode": "once", "steps": [
+      {"motion": "left", "seq": "236", "hit": "x", "label": "Opener"}, {"wait": "20f"}, {"btn": "a"}, {"neutral": true}]}
+
+- Keyboard macros are shown and run only in keyboard and mouse mode, gamepad macros only in gamepad mode. Each mode remembers its own current macro, and clicking BOOT runs the one for the current mode. `stick_macro_ls` lists only the current mode's kind by default.
+- Uploading, dry-running, selecting and running use the same commands and tools (`stick macro put|plan|select|run`). A gamepad macro can be uploaded and dry-run in either mode; selecting and running it needs gamepad mode.
+
+## 3. Gamepad (XInput)
+
+Switch to gamepad mode with `stick usb xinput` (MCP `stick_usb`; `stick usb hid` switches back). After a restart of about 5 seconds the computer sees one XInput gamepad and no keyboard or mouse; the mode survives power-off.
+
+Gamepad actions are a JSON list, one object per action, done in order:
+
+    [{"btn": "a"}, {"wait": "10f"}, {"motion": "left", "seq": "236", "hit": "x"},
+     {"together": [
+        [{"stick": "left", "dir": "up"}, {"wait": 2000}, {"stick": "left", "x": 0, "y": 0}],
+        [{"circle": "right", "turns": 1, "dur": 2000, "r": 0.6}],
+        [{"mash": "a", "hz": 5, "dur": 2000}]]},
+     {"neutral": true}]
+
+- Buttons: `btn` (press, held for `dur`, 4 frames when omitted), `btn_down` / `btn_up` (hold / release), `mash` (rapid presses: `hz` per second for `dur`). Names: `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right`.
+- Triggers: `trigger` (`lt` / `rt`, `value` 0–1).
+- Sticks (`left` / `right`): `stick` pushes and holds, given as a direction `dir` (`up` `down` `left` `right` `up_left` `up_right` `down_left` `down_right`) with strength `r` (0–1), or as `x` and `y` (−1–1, right and up positive); `flick` pushes and returns to center; `motion` is a fighting-game motion (`seq` is a string of numpad positions, e.g. `"236"` = down, down-right, right; `hit` is the button pressed on the last direction); `circle` goes around (`turns`, radius `r`); `wave` swings back and forth; `path` follows a list of points.
+- `neutral` releases everything, zeroes the triggers and centers the sticks. `wait` waits. `together` runs 2–4 lanes side by side and continues when all are done.
+- Durations: a number is milliseconds; a string like `"4f"` is frames (60 per second). Most actions take `dur` (how long to hold or how long the move takes); a timed action with `"async": true` doesn't block, so what follows starts at once; `"until"` for `dur` / `wait` keeps going until taken over or reset.
+- Send with `stick pad-send '<JSON>'` (MCP `stick_pad_send`). It arms by itself and waits until done; `dry_run` only shows what the actions expand to; `replace` takes over what is in progress without resetting first. Read what the computer currently sees with `stick pad state` (MCP `stick_pad`). On Windows, `stick pad-check` (`stick_pad_check`) reads every button back to confirm the computer really receives it.
+- Buttons, triggers and sticks that change at the same moment change in the same report; continuous motion (glides, circles, rapid presses) is computed on the device every millisecond, so you don't send it point by point.
+- The gamepad really drives the game or program in the foreground: ask the user before sending. The BOOT emergency stop works here too (everything released, sticks centered).
+
+
+## 4. Without the tools: plain HTTP
 
 ### Pairing
 
@@ -97,11 +132,17 @@ def call(base, key_hex, method, uri, obj=None):
 | `POST /v1/hid/arm` `{"seconds":60}` | Arm HID output (a lease; when it expires, the device disarms and releases all keys) |
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | Send keyboard and mouse actions |
 | `POST /v1/hid/lock` | Wrap up when done: release all keys and disarm (not an emergency stop; the macro player is unaffected) |
+| `POST /v1/usb` `{"mode":"xinput"}` | Switch the USB mode (`hid` keyboard and mouse / `xinput` gamepad); the device restarts after replying. Ask the user first |
+| `POST /v1/hid/timeline` (binary, 6 bytes per record) | Precisely timed keyboard and mouse sequences; gamepad actions go through it too (how to build the records: the Gamepad guide at the top of the API page in the web app, or just use `stick_pad_send`) |
+| `GET /v1/hid` | HID state: `usb` mode, whether it is armed, the queue; in gamepad mode `pad` is the gamepad state the computer currently sees |
 | `POST /v1/hid/disarm` | Emergency stop and disarm (pauses the macro player's keys: ask the user to hold BOOT for about 1 second to resume; a single click also resumes but runs the current macro at the same time) |
 | `GET /v1/monitor` / `POST /v1/monitor` | State of the monitor screen on the device |
 | `GET /v1/fs/list?path=/data/macro`, `GET` / `PUT` / `DELETE /v1/fs?path=..` | Files in storage; macros are `/data/macro/<macro-name>.json` |
-| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | Macro player: select / run / stop / reload |
+| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | Macro player: select / run / stop / reload / plan (dry run: `{"cmd":"plan","doc":{..}}` validates a macro without pressing anything) |
+| `GET /v1/apps/events?since=..` | What the macro player answers: `selected` `started` `done` `stopped` `plan` `error` |
 | `GET /v1/button` | BOOT button events (ask the user to press it to confirm) |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | Device screen language (`zh` / `en`) |
+
+Macros and the gamepad have no endpoints of their own: a macro is a file plus messages to the player, and gamepad actions are timeline records. What to send at each step is written in the top-level `x-guides` of `/openapi.json` (the Guides at the top of the API page in the web app).
 
 Machine-readable definition of every endpoint (OpenAPI 3.1: parameters, request and reply schemas, error codes, examples; descriptions in Chinese and English): `GET /openapi.json` (open, no signing). For people, with live requests: the web app at http://<device-address>/#/api .

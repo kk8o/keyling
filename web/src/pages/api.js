@@ -3,6 +3,8 @@
 // 吸顶、各自滚动；1024–1279 导航收进「全部接口」抽屉；< 1024 单栏，顶部选接口，「文档 | 调试」切换。
 // 定义是设备上的 /openapi.json（web/spec/openapi.json 压成一行），运行时取，不打进 JS。签名在浏览器里做（core/api.js）；
 // 会按键 / 重启 / 离线 / 改删数据的接口要先勾「我知道」；二进制体网页不发，给逐条含义与「复制为」。缺哪块定义就不显示哪块。
+// 定义顶层的 x-guides 是「指南」（手柄、宏：没有自己的端点，按步骤写清每一步发什么；来源 host/stick/apiguides.py），
+// 排在导航最前面一组，只有文档、没有调试台，每一步带「打开这个接口」跳到真正的端点去调。
 // 文字按当前语言取：中文在标准键，英文在 x-en。样式在下面 CSS（不进首屏）；挂载时给 body 加 ap-on，让 main 全宽。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, Icon, copyText, kb, errText } from '../core/ui.js';
@@ -25,6 +27,7 @@ const CSS = `body.ap-on main{max-width:none;padding:0}
 .ap-try{grid-area:try;position:sticky;top:56px;height:calc(100vh - 56px);padding:16px 16px 16px 0;min-width:0}
 .ap-bar{grid-area:bar;display:none}
 .ap-m{flex:none;width:42px;text-align:center;font:700 10.5px/18px ${MO};border-radius:5px;color:var(--c);background:${MIX('var(--c)', 14)};border:1px solid ${MIX('var(--c)', 30)}}
+.ap-m.GUIDE{--c:var(--accent2);width:auto;padding:0 6px}.ap-gd .ap-s .ap-ep{margin:10px 0}.ap-gd .ap-tx{white-space:nowrap}
 .ap-m.GET{--c:var(--ok)}.ap-m.POST{--c:var(--accent)}.ap-m.PUT{--c:var(--amber)}.ap-m.DELETE{--c:var(--red);letter-spacing:-.04em}.ap-m.PATCH{--c:var(--accent2)}
 .ap-ib,.ap-tx{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:4px;height:28px;min-width:28px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--t2);font-size:12.5px;white-space:nowrap}
 .ap-ib{padding:0;color:var(--t3)}.ap-ib .icon{width:16px;height:16px}
@@ -652,6 +655,29 @@ function Detail({ spec, it, paired, pair, narrow, setView }) {
   return html`${doc}${tryit}`;
 }
 
+// ---- 指南：标题、说明，然后一步一节（请求行、说明、请求体、回复示例） ----
+function Guide({ it }) {
+  const g = it.g;
+  const json = v => html`<pre class="ap-cd" dangerouslySetInnerHTML=${{ __html: hlJson(pretty(v)) }} />`;
+  return html`<section class="ap-doc ap-gd" id="ap-p-doc" aria-label=${L('文档', 'Docs')}><div class="ap-in">
+    <div class="ap-g0">${L('指南', 'Guide')}</div>
+    <h1 class="ap-h">${T(g, 'title')}</h1>
+    <${Rich} t=${T(g)} />
+    ${g.steps.map((st, i) => {
+      const r = st.request, qs = r.query ? '?' + Object.entries(r.query).map(([k, v]) => `${k}=${v}`).join('&') : '';
+      return html`<${Sec} t=${`${i + 1}. ${T(st, 'title')}`}>
+        <div class="ap-ep"><${Mt} m=${r.method} /><code>${r.path}${qs}</code>
+          <a class="ap-tx" href=${'#/api/' + encodeURIComponent(`${r.method} ${r.path}`)}>${L('打开这个接口', 'Open this endpoint')}</a></div>
+        <${Rich} t=${T(st)} cls="ap-pd" />
+        ${r.body !== undefined && html`<div class="ap-cap">${r.media === 'binary' ? L('请求体（二进制；下面按记录写成十六进制，一行一条）', 'Request body (binary; shown as hex, one record per line)')
+            : r.media === 'text' ? L('请求体（text/plain，就是这份 JSON 的文本）', 'Request body (text/plain: the text of this JSON)') : L('请求体', 'Request body')}</div>
+          ${r.media === 'binary' ? html`<pre class="ap-cd">${r.body.split(' ').join('\n')}</pre>
+              ${r.records && html`<${Tbl} h=${['dt', 'op', 'a', 'b', 'c']} rows=${r.records.map(x => [x.dt, html`<code>${x.op}</code>`, x.a, x.b, x.c])} />`}`
+            : json(r.body)}`}
+        ${st.reply !== undefined && html`<div class="ap-cap">${L('回复示例', 'Example reply')}</div>${json(st.reply)}`}<//>`;
+    })}</div></section>`;
+}
+
 // ---- 导航：搜索、分组（可折叠，当前组总展开）、行 = 方法 + 路径（摘要在悬停提示里） ----
 function Nav({ groups, sel, q, setQ, shut, setShut, count, inRef, close }) {
   const nd = q.trim(), lo = nd.toLowerCase(), mk = t => marks(t, nd).map(([x, h]) => (h ? html`<mark>${x}</mark>` : x));
@@ -665,7 +691,8 @@ function Nav({ groups, sel, q, setQ, shut, setShut, count, inRef, close }) {
         ${open && html`<ul>${g.items.map(it => {
           const sum = T(it.o, 'summary'), hint = lo && !keyOf(it).toLowerCase().includes(lo);   // 只有摘要命中：路径后面淡色带出摘要
           return html`<li><a class=${'ap-r' + (it === sel ? ' on' : '')} aria-current=${it === sel ? 'page' : undefined} href=${'#/api/' + encodeURIComponent(keyOf(it))}
-            title=${keyOf(it) + '\n' + sum} onClick=${close}><${Mt} m=${it.m} /><code>${mk(it.p)}</code>${hint && html`<span class="h">${mk(sum)}</span>`}</a></li>`;
+            title=${it.guide ? sum : keyOf(it) + '\n' + sum} onClick=${close}>${it.guide ? html`<span class="s">${mk(T(it.g, 'title'))}</span>`
+              : html`<${Mt} m=${it.m} /><code>${mk(it.p)}</code>${hint && html`<span class="h">${mk(sum)}</span>`}`}</a></li>`;
         })}</ul>`}</div>`; })}
       ${!groups.length && html`<div class="empty">${L('没有匹配的接口', 'No matching endpoints')}</div>`}
     </nav>
@@ -702,13 +729,16 @@ export default function Api({ pair }) {
       out.push({ m: m.toUpperCase(), p, o, tag });
     }
     const order = t => { const i = (spec.tags || []).indexOf(t); return i < 0 ? 1e9 : i; };
-    return out.map((x, i) => [x, i]).sort((a, b) => order(a[0].tag) - order(b[0].tag) || a[1] - b[1]).map(x => x[0]);
+    const GT = { name: '指南', 'x-en': { name: 'Guides' } };   // 指南排在最前面一组
+    const gs = (spec['x-guides'] || []).map(g => ({ m: 'GUIDE', p: g.id, guide: true, g, tag: GT,
+      o: { summary: [g.title, g.summary].join(' '), 'x-en': { summary: [g['x-en'].title, g['x-en'].summary].join(' ') } } }));
+    return [...gs, ...out.map((x, i) => [x, i]).sort((a, b) => order(a[0].tag) - order(b[0].tag) || a[1] - b[1]).map(x => x[0])];
   }, [spec]);
   useEffect(() => {   // #/api/<方法 路径> 选中那个接口（链接、前进后退都跟着走）；换了接口回到页顶
     if (!all.length) return;
     const f = () => {
       const k = decodeURIComponent((location.hash.match(/^#\/api\/(.+)$/) || [])[1] || '');
-      setSel(cur => { const nx = all.find(it => keyOf(it) === k) || cur || all[0]; if (cur && nx !== cur) scrollTo(0, 0); return nx; });
+      setSel(cur => { const nx = all.find(it => keyOf(it) === k) || cur || all.find(it => !it.guide) || all[0]; if (cur && nx !== cur) scrollTo(0, 0); return nx; });
     };
     f();
     addEventListener('hashchange', f);
@@ -748,15 +778,16 @@ export default function Api({ pair }) {
   }
   const close = () => dlg.current.close();
   const nav = inDlg => html`<${Nav} groups=${groups} sel=${sel} q=${q} setQ=${setQ} shut=${shut} setShut=${setShut} count=${all.length} inRef=${inDlg ? dlgIn : sideIn} close=${inDlg && close} />`;
-  return html`<div class="ap" data-v=${view}>
+  return html`<div class="ap" data-v=${sel.guide ? 'doc' : view}>
     ${wide ? html`<aside class="ap-nav" ref=${side}>${nav()}</aside>`
     : html`<div class="ap-bar">${narrow ? html`
-        <button class="ap-pk" aria-haspopup="dialog" title=${T(sel.o, 'summary')} onClick=${() => openDlg()}><${Mt} m=${sel.m} /><code class="s">${sel.p}</code><${Ic} n="down" /></button>
-        <div class="ap-seg" role="tablist" aria-label=${L('视图', 'View')}>${[['doc', L('文档', 'Docs')], ['try', L('调试', 'Try')]].map(([k, t]) => html`
+        <button class="ap-pk" aria-haspopup="dialog" title=${T(sel.o, 'summary')} onClick=${() => openDlg()}>${sel.guide ? html`<span class="s">${T(sel.g, 'title')}</span>` : html`<${Mt} m=${sel.m} /><code class="s">${sel.p}</code>`}<${Ic} n="down" /></button>
+        ${!sel.guide && html`<div class="ap-seg" role="tablist" aria-label=${L('视图', 'View')}>${[['doc', L('文档', 'Docs')], ['try', L('调试', 'Try')]].map(([k, t]) => html`
           <button role="tab" id=${'ap-t-' + k} aria-selected=${view === k} aria-controls=${'ap-p-' + k} tabindex=${view === k ? 0 : -1} onClick=${() => setView(k)}
-            onKeyDown=${e => { if (/^Arrow(Left|Right)$/.test(e.key)) { const v = k === 'doc' ? 'try' : 'doc'; setView(v); document.getElementById('ap-t-' + v).focus(); } }}>${t}</button>`)}</div>`
+            onKeyDown=${e => { if (/^Arrow(Left|Right)$/.test(e.key)) { const v = k === 'doc' ? 'try' : 'doc'; setView(v); document.getElementById('ap-t-' + v).focus(); } }}>${t}</button>`)}</div>`}`
       : html`<button class="ap-pk" aria-haspopup="dialog" onClick=${() => openDlg()}><${Ic} n="list" />${L('全部接口', 'All endpoints')}</button><span class="ap-mu">${all.length}</span>`}</div>`}
-    <${Detail} key=${keyOf(sel)} spec=${spec} it=${sel} paired=${s.paired} pair=${pair} narrow=${narrow} setView=${setView} />
+    ${sel.guide ? html`<${Guide} key=${keyOf(sel)} it=${sel} />`
+      : html`<${Detail} key=${keyOf(sel)} spec=${spec} it=${sel} paired=${s.paired} pair=${pair} narrow=${narrow} setView=${setView} />`}
     <dialog ref=${dlg} class="ap-dlg" closedby="any" aria-label=${L('全部接口', 'All endpoints')}
       onClick=${e => { const r = e.currentTarget.getBoundingClientRect(); if (e.target === e.currentTarget && (e.clientX > r.right || e.clientY > r.bottom || e.clientX < r.left || e.clientY < r.top)) close(); }}>${!wide && nav(true)}</dialog>
   </div>`;

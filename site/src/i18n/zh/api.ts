@@ -10,6 +10,7 @@ export default {
   download: '下载 openapi.json',
   downloadNote: 'OpenAPI 3.1，说明中英双语（英文在 `x-en`）。可以导入 Postman 等工具，也可以直接交给 Agent 读。',
   sections: {
+    guides: '指南',
     overview: '约定',
     server: '地址',
     auth: '鉴权',
@@ -17,6 +18,7 @@ export default {
     commonErrors: '通用错误',
     names: '名字表',
   },
+  guidesNote: '手柄和宏没有自己的端点：手柄动作是时间线记录，宏是设备上的文件加给宏播放器的消息。下面按顺序写清每一步发什么请求；设备网页「接口」页最前面的「指南」是同一份。',
   serverNote: '{var}：{desc}，例如 {example}。',
   authNote: '签名的写法与 Python 示例见 {link}。',
   commonErrorsNote: '所有接口都可能遇到的错误。各接口自己的错误码写在那个接口下面。',

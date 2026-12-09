@@ -7,7 +7,7 @@ order: 100
 
 ## 两个 MCP 服务
 
-`stick-mcp` 是硬件层的 MCP 服务：设备状态、键盘鼠标动作、宏、监视页、截屏、应用与文件。要按屏幕坐标操作窗口，另用软件层的 `stick-sdk-mcp`，见 [软件层 SDK](/docs/sdk)；两者可以同时注册。
+`stick-mcp` 是硬件层的 MCP 服务：设备状态、键盘鼠标动作、手柄动作、宏、监视页、截屏、应用与文件。要按屏幕坐标操作窗口，另用软件层的 `stick-sdk-mcp`，见 [软件层 SDK](/docs/sdk)；两者可以同时注册。
 
 ## 最快的办法
 
@@ -69,10 +69,14 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 | `stick_hid_disarm` | 急停并上锁（会暂停设备上应用的输出，长按 BOOT 约 1 秒恢复） |
 | `stick_hid` | 输出状态：是否解锁、队列、按着的键、最近一次停下的原因 |
 | `stick_hid_play` | 下发时间线（文件、记录数组或动作列表），用于精确节奏的长序列 |
+| `stick_usb` | 看或切 USB 模式：`hid` 键盘鼠标、`xinput` 手柄。切换会重启设备，先问用户 |
+| `stick_pad_send` | 手柄模式下发手柄动作：按键、扳机、摇杆、搓招、转圈、几条轨同时做；`dry_run` 只看会展开成什么 |
+| `stick_pad` | 单个手柄动作，或读电脑现在收到的手柄状态 |
+| `stick_pad_check` | 逐个键回读，核对电脑真的收到了（Windows） |
 | `stick_monitor` | 在设备屏幕的监视页上写明正在做什么 |
 | `stick_button` | 读 BOOT 键事件，或等待用户按键确认 |
 | `stick_snap` | 截取设备屏幕，直接返回图片 |
-| `stick_macro_ls`、`stick_macro_get`、`stick_macro_put`、`stick_macro_select`、`stick_macro_run`、`stick_macro_stop` | 宏的管理与运行 |
+| `stick_macro_ls`、`stick_macro_get`、`stick_macro_put`、`stick_macro_select`、`stick_macro_run`、`stick_macro_stop` | 宏的管理与运行，键盘宏与手柄宏通用 |
 | `stick_pair` | 经 Wi-Fi 申请配对，`wifi=true` |
 | `stick_logs`、`stick_events` | 设备日志、应用事件 |
 | `stick_push`、`stick_try`、`stick_eval` | Lua 应用的推送与调试 |
@@ -88,6 +92,17 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
  {"move": [100, 0]},
  {"click": "left"},
  {"wait": 200}]
+```
+
+手柄动作的写法（`stick_pad_send`，只在手柄模式下）。时长写数字是毫秒，写 `"4f"` 是帧；全部动作见 [宏与积木编辑器](/docs/macros#手柄宏)：
+
+```json
+[{"btn": "a"},
+ {"motion": "left", "seq": "236", "hit": "x"},
+ {"together": [
+   [{"stick": "left", "dir": "up"}, {"wait": 2000}, {"stick": "left", "x": 0, "y": 0}],
+   [{"circle": "right", "turns": 1, "dur": 2000, "r": 0.6}]]},
+ {"neutral": true}]
 ```
 
 ## 推荐工作流
@@ -106,6 +121,18 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 - 可重复的固定流程写成宏，`stick_macro_put` 上传、`stick_macro_select` 设为当前，之后用户单击 BOOT 即可运行。
 - 需要用户确认时，用 `stick_button` 等一次按键。
 
+## 手柄模式
+
+设备可以切成手柄模式：整个设备是一个 XInput 手柄（与 Xbox 360 手柄兼容），这时没有键盘鼠标。
+
+1. `stick_usb`：看现在是哪种模式。要切换先问用户——设备会重启约 5 秒，电脑上的键盘鼠标换成手柄。
+2. 向用户确认前台是要操作的游戏或程序。
+3. `stick_pad_send`：发手柄动作。它自己解锁、等动作做完；`replace` 接管正在做的动作，不先回中。
+4. `stick_pad`：读电脑现在收到的状态；要核对每个键都通，用 `stick_pad_check`。
+5. 收尾：发一个 `{"neutral": true}` 回中，再 `stick_hid_lock`。
+
+键盘鼠标的工具在手柄模式下回 `wrong_usb_mode`，手柄工具在键盘鼠标模式下也一样。固定的手柄流程写成手柄宏（宏 JSON 顶层 `"kind":"gamepad"`），上传、试走、运行用同一套 `stick_macro_*` 工具；两种模式各记各的当前宏。
+
 ## 给 Agent 的规矩
 
 这些规矩写在设备的 `llms.txt` 里，Agent 应当遵守；你也应当知道。
@@ -115,7 +142,9 @@ claude mcp add stick -e STICK_URL=$dev -- uvx --from $whl stick-mcp
 - 只用标准 87 键，到 F12 为止。
 - 键盘设备不能直接打中文。电脑的拼音输入法处于中文模式时，英文也会被截走：打字前请用户切到英文。
 - 不要清 Wi-Fi。不带名字的 `wifi-forget` 会让设备离线，Agent 自己恢复不了。
-- 键盘鼠标工具只在用户要求时使用。
+- 切 USB 模式前先问用户：设备会重启，电脑上的键盘鼠标换成手柄，或者反过来。
+- 手柄动作操作的是前台的游戏或程序，同样先确认。
+- 键盘鼠标与手柄工具只在用户要求时使用。
 
 ## 不装工具
 

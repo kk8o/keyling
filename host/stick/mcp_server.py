@@ -24,10 +24,11 @@ INSTRUCTIONS = """esp-stick（ESP32-S3 小屏设备）的开发工具：构建�
 改应用：stick_push 传目录并启动（带回启动结果、日志、事件），再 stick_events / stick_logs / stick_snap 看效果；试一小段代码用 stick_try。
 改固件：stick_deploy（构建 → 上传 → 等重启 → 健康检查 → 确认；失败自动回滚并带回日志），失败再 stick_crash decode=true；上线后 stick_selftest 体检硬件层（会按 F13–F24、动光标）。
 HID：先 stick_hid_arm（租约，到期设备停下松手）再 stick_hid_send，收尾用 stick_hid_lock（松开并上锁，不影响设备上的应用）；这三个走共用租约（docs/hid-share.md）：只延长不缩短、别的程序在用时只松开自己的键不上锁，stick_hid_holds 看谁在用；stick_hid_release 只松开，stick_hid_disarm 是急停（会暂停宏播放器等应用的 HID，长按 BOOT 约 1 秒恢复）；会真的往插着的电脑上按键、动鼠标，只在用户要求时用。
+USB 模式有两种、一次只有一种：hid（键盘鼠标）与 xinput（整个设备当一个 XInput 手柄，与 Xbox 360 手柄兼容，没有键盘鼠标）；stick_usb 看 / 切（设备会重启约 5 秒，切之前先问用户）。手柄模式下用 stick_pad_send 发手柄动作（btn / stick / motion / circle / together… 写法见它的说明，dry_run 先看会展开成什么）、stick_pad 读电脑现在收到的状态、stick_pad_check 回读核对；键盘鼠标的工具在手柄模式下回 wrong_usb_mode，反过来也一样。
 失败时 next 是下一步的工具写法。
 按屏幕坐标点击、拖动、多步操作，用软件层 SDK 的 MCP 服务 stick-sdk（run_plan，坐标是屏幕像素，会自动解锁与收尾）；这里的 HID 动作是底层写法：move 是相对位移（像素，受鼠标加速影响）、moveto 是主屏百分比（0–100），都不是屏幕像素坐标。
 精确节奏的长序列用 stick_hid_play 下发时间线（文件、记录或动作列表）；大宏先 stick_sd_put 放上 TF 卡，再 stick_sd_play 让设备边读边发；拟人模型不在这里（stick-sdk）。
-宏 JSON（web/spec/macro.schema.json；步骤与 HID 动作同名：tap+mods、text、wheel…）给设备上的宏播放器（应用 macro）播：stick_macro_put 上传、stick_macro_select 设为当前（人单击 BOOT 就跑）、stick_macro_run 跑（会按键）；设备网页 stick_www_build → stick_www_push；新电脑经 Wi-Fi 配对 stick_pair wifi=true（人按 BOOT 允许）。
+宏 JSON（web/spec/macro.schema.json；步骤与 HID 动作同名：tap+mods、text、wheel…）给设备上的宏播放器（应用 macro）播：stick_macro_put 上传（先在本机校验）、stick_macro_plan 试走（设备照真正播放的规则解析一遍，不按键）、stick_macro_select 设为当前（人单击 BOOT 就跑）、stick_macro_run 跑（会按键）。宏分两种：键盘宏，和手柄宏（顶层 "kind":"gamepad"，步骤就是 stick_pad_send 的手柄动作，另可带 label、repeat）；各自只在对应的 USB 模式下显示、能运行，两种模式各记各的当前宏。设备网页 stick_www_build → stick_www_push；新电脑经 Wi-Fi 配对 stick_pair wifi=true（人按 BOOT 允许）。
 协议见 docs/interfaces.md，Lua API 见 docs/lua.md。"""
 
 mcp = MCPServer("stick", instructions=INSTRUCTIONS)
@@ -1186,7 +1187,10 @@ def stick_macro_get(name: MacroName, sd: Sd = False,
     {"down":"LSHIFT"},{"up":"LSHIFT"},{"up":"all"},{"text":"hello"},{"media":"volume_up"},{"wait":500},{"wait":[300,800]},
     {"move":[dx,dy]},{"moveto":[x%,y%]},{"click":"left","n":2},{"press":"left"},{"release":"left"},{"wheel":-3},
     {"hwheel":2},{"repeat":3,"steps":[..]}]}，每步可带 label。键名是标准 87 键（大写规范写法，不分大小写），mods 是
-    ctrl shift alt gui rctrl rshift ralt rgui。不合法时带 errors（每处一条，带步骤路径和改法）。"""
+    ctrl shift alt gui rctrl rshift ralt rgui。不合法时带 errors（每处一条，带步骤路径和改法）。
+    手柄宏顶层多一个 "kind":"gamepad"，steps 是手柄动作（写法见 stick_pad_send：btn / btn_down / btn_up / mash / trigger / stick /
+    flick / motion / circle / wave / path / neutral / wait / together，时长是毫秒数或 "4f" 这样的帧数），每步同样可带 label，
+    也能用 repeat；顶层可带 "fps"（30 / 60 / 120，帧按它换算）与 "deadzone":"xinput"（摇杆力度按游戏里的手感算）。"""
     from . import webops
 
     return _do(lambda: webops.macro_get(_client(device, url, key), name, sd=sd, out=out))
@@ -1207,7 +1211,9 @@ def stick_macro_put(file: Annotated[Optional[str], Field(description="本地宏 
     不合法 error=bad_macro（errors 列出每处，带步骤路径如 steps[3].steps[0]）。rev 是乐观锁：设备上已有同名宏而 doc
     不带 rev 或 rev 与设备上的不同，都 error=conflict（remote_rev、local_rev）——更新已有的宏先 stick_macro_get 取回
     （带 rev）改完再传，或 force=true 覆盖。成功返回新 rev（= 原 rev + 1）。
-    更新的是当前宏且播放器空闲时让它 reload。只上传，不按键。"""
+    更新的是当前宏且播放器空闲时让它 reload。只上传，不按键。
+    手柄宏（doc 顶层 "kind":"gamepad"，步骤是 stick_pad_send 的手柄动作，见 stick_macro_get）同样在这里校验后上传：不合法时
+    errors 说第几个步骤、哪个字段；一轮展开后最多 8000 条记录。哪种 USB 模式下都能上传，但只在手柄模式下显示、能运行。"""
     from . import webops
 
     return _do(lambda: webops.macro_put(_client(device, url, key), file=file, doc=doc, sd=sd, name=name, force=force))
@@ -1226,7 +1232,9 @@ def stick_macro_rm(name: MacroName, sd: Sd = False,
 def stick_macro_select(name: MacroName, sd: Sd = False,
                        device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """设为当前宏（之后单击设备 BOOT 就跑它）。宏播放器没在跑就先启动它（会停掉别的应用，player_started、stopped_app）。
-    宏坏了或不在 error=macro_error；没装播放器 no_player（先 stick_push apps/macro）。不按键。"""
+    宏坏了或不在 error=macro_error；没装播放器 no_player（先 stick_push apps/macro）。不按键。
+    只能选和设备现在的 USB 模式同种的宏（键盘鼠标模式选键盘宏，手柄模式选手柄宏），另一种 error=macro_error，message 说先切模式；
+    两种模式各记各的当前宏，切模式（stick_usb）后用回那个模式上次选的。"""
     from . import webops
 
     return _do(lambda: webops.macro_select(_client(device, url, key), name, sd=sd))
@@ -1239,7 +1247,7 @@ def stick_macro_run(name: Annotated[Optional[str], Field(description="试运行�
                     rounds: Annotated[Optional[int], Field(description="跑几轮后停（1–20），用来试跑 loop 宏；"
                                                                       "省略按宏自己的 mode")] = None,
                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """危险：让设备上的宏播放器跑宏，会真的往插着的电脑按键、打字、动鼠标、点击。调用前先跟用户确认电脑的前台窗口是
+    """危险：让设备上的宏播放器跑宏，会真的往插着的电脑按键、打字、动鼠标、点击（手柄宏是真的按手柄键、推摇杆）。调用前先跟用户确认电脑的前台窗口是
     要操作的那个（否则会打进别的程序，比如这个对话框），只在用户要求时用。立即返回（started 事件在 event 里：name、
     mode、total、rounds）；进度看 stick_monitor，事件看 stick_events（done / stopped 带 sent_keys = 这一轮实际发出的
     HID 动作数），停用 stick_macro_stop 或人单击 BOOT。宏播放器没在跑就先启动它；HID 没就绪（电脑没认到、急停后没恢复）
@@ -1270,7 +1278,7 @@ def stick_macro_plan(name: Annotated[Optional[str], Field(description="设备上
 
 @mcp.tool(annotations=WRITE)
 def stick_macro_stop(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """停下正在跑的宏（取消后面的步骤、松开全部键）；最多再执行完当前这一步（打字最多再打 16 个字符）。
+    """停下正在跑的宏（取消后面的步骤、松开全部键；手柄宏是清掉还没执行的并回中，约 50 毫秒内生效）；键盘宏最多再执行完当前这一步（打字最多再打 16 个字符）。
     结果的 running 是宏播放器（应用 macro）在不在跑，was_running 是停之前有没有宏在跑（false = 本来就空闲），
     sent_keys 是被停的这一轮实际发出的 HID 动作数（新播放器）。播放器没在跑就什么都不做（running=false、was_running=false）。"""
     from . import webops

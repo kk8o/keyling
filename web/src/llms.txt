@@ -1,6 +1,6 @@
 # 键灵 Keyling
 
-> 一块 Wi-Fi 可编程键盘（ESP32-S3，USB 接到用户电脑上当键盘 + 鼠标）。两种用法：设备上跑宏（BOOT 键启动），或由 Agent 实时控制。你正在读的这个文件由设备自己提供，下文的 <设备地址> 就是你取这个文件用的地址（如 192.168.1.20）。
+> 一块 Wi-Fi 可编程键盘（ESP32-S3，USB 接到用户电脑上当键盘 + 鼠标；也能切成手柄模式，整个设备当一个 XInput 手柄）。两种用法：设备上跑宏（BOOT 键启动），或由 Agent 实时控制。你正在读的这个文件由设备自己提供，下文的 <设备地址> 就是你取这个文件用的地址（如 192.168.1.20）。
 
 English: /llms.en.txt
 
@@ -10,6 +10,7 @@ English: /llms.en.txt
 - 设备上的 BOOT 键：已解锁或输出中按下 = 急停（立即松开所有键）。告诉用户这一点。
 - 只用标准 87 键（到 F12）；中文要经输入法，键盘设备不能直接打中文。用户电脑的拼音输入法在中文模式时，英文也会被吞，打字前请用户切到英文。
 - 不要清 Wi-Fi（不带名字的 wifi-forget 会让设备离线，你自己恢复不了）。
+- 设备有两种 USB 模式，一次只有一种：键盘鼠标（`hid`）和手柄（`xinput`，与 Xbox 360 手柄兼容）。先用 `stick_info`（或 `GET /v1/info` 的 `hid.usb`）看现在是哪种：手柄模式下没有键盘鼠标，键盘鼠标动作会被拒绝（409 `wrong_usb_mode`），反过来也一样。切换（`stick_usb`）会让设备重启约 5 秒、电脑上的设备换一种，**切之前先问用户**。
 
 ## 1. 装工具（推荐）
 
@@ -28,7 +29,7 @@ English: /llms.en.txt
 
        claude mcp add stick -e STICK_URL=http://<设备地址> -- uvx --from http://<设备地址>/{{wheel}} stick-mcp
 
-   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）/ `stick_hid_lock`（用完收尾：松开并上锁，不影响设备上的宏播放器；`stick_hid_disarm` 是急停）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_plan`（试走：报每步会发什么，不按键）/ `stick_macro_select`（宏）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
+   之后先调 `stick_info` 确认连上。常用工具：`stick_hid_arm` / `stick_hid_send`（发键盘鼠标动作）/ `stick_hid_lock`（用完收尾：松开并上锁，不影响设备上的宏播放器；`stick_hid_disarm` 是急停）、`stick_monitor`（在设备屏幕上告诉用户你在做什么）、`stick_macro_ls` / `stick_macro_put` / `stick_macro_plan`（试走：报每步会发什么，不按键）/ `stick_macro_select`（宏）、`stick_usb`（看 / 切 USB 模式）、`stick_pad_send`（手柄模式下发手柄动作）、`stick_pad`（读手柄现在的状态）、`stick_button`（等用户按键确认）、`stick_snap`（看设备屏幕）。
 
 命令行帮助：`stick --help`；每个命令 `stick <命令> --help`。
 
@@ -58,8 +59,42 @@ English: /llms.en.txt
 - 步骤：`tap`（点按一个键，键名大写、只认标准 87 键，如 `A` `F5` `ENTER` `SLASH`；`mods` 修饰键 ctrl / shift / alt / gui，右边的加 r）、`down` / `up`（按住 / 松开，如 `LSHIFT`；`{"up":"all"}` 全部松开）、`text`（打字，只限英文与符号）、`media`（多媒体键，小写：volume_up、play_pause…）、`wait`（毫秒，或 [最小, 最大] 随机）、`move`（相对像素）、`moveto`（主屏百分比 0–100）、`click`（`n` 连点次数）、`press` / `release`（鼠标键按住 / 松开，拖动画线用）、`wheel` / `hwheel`（竖 / 横滚轮格数，向上 / 向右为正）、`repeat`（可嵌套 4 层）。每步可带 `label`，设备屏幕显示。
 - 上传：`stick macro put 文件.json`（会先校验），`stick macro select 名字` 设为当前；用户也可以在网页 http://<设备地址>/ 的「宏」页编辑。
 - 宏播放器要在运行，单击 BOOT 才有用：`stick apps` 看；网页「设置」可设开机启动。
+- 写完先试走再真跑：`stick macro plan 文件.json`（`stick_macro_plan`）让设备照真正播放的规则解析一遍，报每步会做什么、一轮多久，不按键。
 
-## 3. 不装工具：直接用 HTTP
+### 手柄宏
+
+顶层写 `"kind":"gamepad"` 就是手柄宏，`steps` 是下面第 3 节的手柄动作（每步同样可带 `label`，也能用 `repeat`）：
+
+    {"name": "连招", "kind": "gamepad", "mode": "once", "steps": [
+      {"motion": "left", "seq": "236", "hit": "x", "label": "起手"}, {"wait": "20f"}, {"btn": "a"}, {"neutral": true}]}
+
+- 键盘宏只在键盘鼠标模式下显示、能运行，手柄宏只在手柄模式下；两种模式各记各的当前宏，单击 BOOT 跑的是当前模式的那一个。`stick_macro_ls` 默认只列和当前模式同种的。
+- 上传、试走、设为当前、运行都是同一套命令和工具（`stick macro put|plan|select|run`）；手柄宏在哪种模式下都能上传和试走，设为当前和运行要先切到手柄模式。
+
+## 3. 手柄（XInput）
+
+切到手柄模式：`stick usb xinput`（MCP `stick_usb`；切回 `stick usb hid`）。设备重启约 5 秒后，电脑认到的是一个 XInput 手柄，没有键盘鼠标；断电也保持。
+
+手柄动作是一串 JSON，一个对象一个动作，按顺序做：
+
+    [{"btn": "a"}, {"wait": "10f"}, {"motion": "left", "seq": "236", "hit": "x"},
+     {"together": [
+        [{"stick": "left", "dir": "up"}, {"wait": 2000}, {"stick": "left", "x": 0, "y": 0}],
+        [{"circle": "right", "turns": 1, "dur": 2000, "r": 0.6}],
+        [{"mash": "a", "hz": 5, "dur": 2000}]]},
+     {"neutral": true}]
+
+- 按键：`btn`（按一下，按住 `dur`，省略 4 帧）、`btn_down` / `btn_up`（按住 / 松开）、`mash`（连发：`hz` 每秒几下、`dur` 多久）。键名 `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right`。
+- 扳机：`trigger`（`lt` / `rt`，`value` 0–1）。
+- 摇杆（`left` / `right`）：`stick` 推到某处并保持——方向 `dir`（`up` `down` `left` `right` `up_left` `up_right` `down_left` `down_right`）加力度 `r`（0–1），或直接写 `x`、`y`（−1–1，右、上为正）；`flick` 推一下就回中；`motion` 搓招（`seq` 是小键盘位置的一串方向，如 `"236"` = 下、右下、右；`hit` 是最后一个方向上按的键）；`circle` 转圈（`turns` 圈数、`r` 半径）；`wave` 来回摆；`path` 照一串点走。
+- `neutral`：全部松开、扳机归零、摇杆回中。`wait`：等待。`together`：2–4 条轨同时做，都做完才往下。
+- 时长：数字是毫秒，`"4f"` 这样是帧（每秒 60 帧）。大多数动作带 `dur`（按住或用多久）；花时间的动作带 `"async": true` 就不等它做完，后面的同时开始；`dur` / `wait` 写 `"until"` 是一直做到被接管或回中。
+- 发：`stick pad-send '<JSON>'`（MCP `stick_pad_send`）。它自己解锁、等做完；`dry_run` 只看会展开成什么，不发；`replace` 接管正在做的动作，不先回中。读电脑现在收到的状态：`stick pad state`（MCP `stick_pad`）。Windows 上 `stick pad-check`（`stick_pad_check`）逐个键回读，核对电脑真的收到了。
+- 同一时刻的按键、扳机、摇杆进同一份报告；连续变化（滑过去、转圈、连发）由设备自己每毫秒算一次，不用逐点发。
+- 手柄会真的操作前台的游戏或程序：发之前先问用户。BOOT 急停照样有效（全部松开、摇杆回中）。
+
+
+## 4. 不装工具：直接用 HTTP
 
 ### 配对
 
@@ -97,11 +132,17 @@ def call(base, key_hex, method, uri, obj=None):
 | `POST /v1/hid/arm` `{"seconds":60}` | 解锁 HID 输出（租约，到期自动上锁并松开所有键） |
 | `POST /v1/hid` `{"actions":[{"tap":"S","mods":["ctrl"]},{"text":"hello"},{"move":[100,0]},{"click":"left"},{"wait":200}]}` | 发键盘鼠标动作 |
 | `POST /v1/hid/lock` | 用完收尾：松开所有键并上锁（不急停，不影响宏播放器） |
+| `POST /v1/usb` `{"mode":"xinput"}` | 切 USB 模式（`hid` 键盘鼠标 / `xinput` 手柄），回复后设备重启；先问用户 |
+| `POST /v1/hid/timeline`（二进制，每条记录 6 字节） | 精确节奏的键盘鼠标序列；手柄动作也走它（记录怎么拼见网页「接口」页最上面的指南「手柄」，或直接用 `stick_pad_send`） |
+| `GET /v1/hid` | HID 状态：`usb` 模式、是否解锁、队列；手柄模式下 `pad` 是电脑现在收到的手柄状态 |
 | `POST /v1/hid/disarm` | 急停并上锁（会暂停宏播放器的按键：请用户长按 BOOT 约 1 秒恢复；单击也能恢复，但会同时运行当前宏） |
 | `GET /v1/monitor` / `POST /v1/monitor` | 设备屏幕监视页的状态 |
 | `GET /v1/fs/list?path=/data/macro`、`GET` / `PUT` / `DELETE /v1/fs?path=..` | 存储区文件；宏是 `/data/macro/<宏名>.json` |
-| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload |
+| `POST /v1/apps/msg` `{"data":{"cmd":"select","name":"..","where":"fs"}}` | 宏播放器：select / run / stop / reload / plan（试走：`{"cmd":"plan","doc":{..}}` 校验一份宏，不按键） |
+| `GET /v1/apps/events?since=..` | 宏播放器的回音：`selected` `started` `done` `stopped` `plan` `error` |
 | `GET /v1/button` | BOOT 键事件（让用户按键确认） |
 | `GET /v1/lang` / `POST /v1/lang` `{"lang":"en"}` | 设备屏幕的语言（`zh` / `en`） |
+
+宏和手柄没有专门的端点：宏是文件加给播放器的消息，手柄动作是时间线记录。每一步发什么，写在 `/openapi.json` 顶层的 `x-guides` 里（网页「接口」页最上面的「指南」）。
 
 全部接口的机器可读定义（OpenAPI 3.1：参数、请求体与回复结构、错误码、示例，说明中英两套）：`GET /openapi.json`（开放，不用签名）。人看与在线调试：网页 http://<设备地址>/#/api 。

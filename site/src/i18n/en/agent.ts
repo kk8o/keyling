@@ -23,9 +23,10 @@ export default {
   },
 
   llms: {
-    summary: 'Give your agent a pair of hands: open-source firmware and host tools that turn a Waveshare ESP32-S3-LCD-1.47 board into a Wi-Fi-programmable USB keyboard and mouse. Plug it in and it works without drivers; drive it from scripts or AI agents over your LAN. Its screen shows what it is doing, and one press of BOOT stops it.',
+    summary: 'Give your agent a pair of hands: open-source firmware and host tools that turn a Waveshare ESP32-S3-LCD-1.47 board into a Wi-Fi-programmable USB keyboard and mouse that can also switch to an XInput gamepad. Plug it in and it works without drivers; drive it from scripts or AI agents over your LAN. Its screen shows what it is doing, and one press of BOOT stops it.',
     facts: [
       'To the computer it is an ordinary USB keyboard and mouse: no drivers, no software to install. Commands travel over the LAN (HTTP, every request HMAC-signed); input goes over USB.',
+      'Two USB modes, one at a time: keyboard and mouse, or gamepad (XInput, Xbox 360 controller compatible; no keyboard or mouse in this mode). Switch in the device web app, with `stick usb` on the command line or with the MCP tool `stick_usb`; the device restarts for about 5 seconds. Gamepad actions (buttons, triggers, sticks, motions, circles, several lanes at once) are evaluated on the device every millisecond and can be sent live or stored as gamepad macros.',
       'Hardware: Waveshare ESP32-S3-LCD-1.47 (USB-A version), with a 1.47-inch screen, a BOOT button and a TF card slot.',
       'Safety: output must be armed first (a lease of 1–600 seconds; when it expires the device releases every key); while sending, the screen gets an amber border; pressing BOOT while sending is an emergency stop. Pairing needs someone to click BOOT on the device.',
       'Use: build macros in the device web app\'s block editor, store them on the device and click BOOT to run them; the `stick` command line and the `stick-mcp` MCP server (hardware layer); the software-layer SDK `stick-sdk` clicks by screen coordinates, targets windows and types like a human (Windows); Lua apps.',

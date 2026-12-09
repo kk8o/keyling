@@ -211,6 +211,17 @@ def refresh(doc: dict) -> dict:
     for name, s in gen.items():
         out.setdefault(name, s)
     doc["components"]["schemas"] = out
+    # 指南（手柄、宏：没有自己的端点，按步骤写清发什么）与时间线接口的手柄示例：字节由 hidtl 现算
+    from . import apiguides
+    doc["x-guides"] = apiguides.guides()
+    try:
+        exs = doc["paths"]["/v1/hid/timeline"]["post"]["requestBody"]["content"]["application/octet-stream"]["examples"]
+    except KeyError:
+        exs = None
+    if exs is not None:
+        for k in [k for k, v in exs.items() if v.get("x-usb") == "xinput"]:
+            del exs[k]
+        exs.update(apiguides.timeline_pad_examples())
     return doc
 
 
