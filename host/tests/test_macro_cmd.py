@@ -47,7 +47,7 @@ def test_put_get_ls(player, client, tmp_path):
     ls = webops.macro_ls(client)
     assert [x["name"] for x in ls["fs"]] == ["填单"] and [x["name"] for x in ls["sd"]] == ["刷新"]
     assert ls["fs"][0]["rev"] == 4 and ls["fs"][0]["expanded"] == 5 and ls["sd"][0]["mode"] == "loop"
-    assert ls["current"] == {"where": "sd", "name": "刷新", "from": "kv.json"} and ls["sd"][0]["current"]
+    assert ls["current"] == {"where": "sd", "name": "刷新", "kind": "keyboard", "from": "kv.json"} and ls["sd"][0]["current"]
     assert ls["player"] == {"installed": True, "running": False, "app": None, "state": "stopped"}
     g = webops.macro_get(client, "刷新", sd=True, out=str(tmp_path))
     assert g["doc"]["rev"] == 1 and g["saved"].endswith("刷新.json")
@@ -112,7 +112,8 @@ def test_select_run_stop(player, client, tmp_path):
     webops.macro_put(client, file=write(tmp_path / "刷新.json", LOOP), sd=True)
     r = webops.macro_select(client, "刷新", sd=True)                # 播放器没在跑：先启动
     assert r["ok"] and r["confirmed"] and r["player_started"] and r["event"]["name"] == "刷新"
-    assert json.loads(player.dev.files["/data/macro/_current.json"]) == {"where": "sd", "name": "刷新"}
+    assert json.loads(player.dev.files["/data/macro/_current.json"]) == {
+        "where": "sd", "name": "刷新", "kind": "keyboard", "slots": {"keyboard": {"where": "sd", "name": "刷新"}}}
     assert webops.macro_ls(client)["current"]["from"] == "_current.json"
     mon = client.monitor()
     assert mon["owner"] == "app" and mon["status"]["source"] == "TF 卡" and mon["status"]["mode"] == "LOOP"
@@ -225,3 +226,25 @@ def test_mcp(player, key, tmp_path):
     res = _run(lambda c: c.call_tool("stick_macro_rm", {"name": "填单", **dev}))
     assert _json(res)["ok"]
     assert macro.APP_ID == "macro"
+
+
+def test_current_macro_follows_usb_mode(player, client):
+    # 两种模式各记各的当前宏：手柄模式下的当前宏是手柄宏，键盘宏那个留着，切回去还是它
+    c, dev = client, player.dev
+    webops.macro_put(c, doc={"name": "保存", "steps": [{"tap": "S", "mods": ["ctrl"]}]})
+    webops.macro_put(c, doc={"name": "连招", "kind": "gamepad", "steps": [{"btn": "a"}]})
+    webops.macro_select(c, "保存")
+    with pytest.raises(StickError) as ei:
+        webops.macro_select(c, "连招")                          # 手柄宏不能当键盘鼠标模式的当前宏
+    assert "手柄宏" in ei.value.message
+    assert webops.macro_current(c)["name"] == "保存"
+    dev.usb_mode = dev.usb_nvs = "xinput"                   # 切到手柄模式：播放器重启
+    dev.macro_boot()
+    cur = webops.macro_current(c)
+    assert (cur["name"], cur["kind"]) == ("连招", "gamepad")
+    assert webops.macro_current(c, "keyboard")["name"] == "保存"   # 另一种记着的还查得到
+    ls = webops.macro_ls(c)
+    assert ls["current"]["name"] == "连招" and [m["name"] for m in ls["fs"]] == ["连招"]
+    dev.usb_mode = dev.usb_nvs = "hid"
+    dev.macro_boot()
+    assert webops.macro_current(c)["name"] == "保存"

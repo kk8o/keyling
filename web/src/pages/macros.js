@@ -63,7 +63,8 @@ export default function Macros({ pair }) {
   const [showAll, setShowAll] = useState(false);
   const narrow = useNarrow();
   const file = useRef();
-  const load = () => M.listAll().then(d => { setData(d); setErr(null); }, e => setErr(e));
+  const wantRef = useRef('keyboard');   // 当前宏按 USB 模式取（两种模式各记各的）
+  const load = () => M.listAll(true, wantRef.current).then(d => { setData(d); setErr(null); }, e => setErr(e));
   useEffect(() => { if (s.paired) load(); }, [s.paired]);
 
   if (!s.paired) return html`<h1>${L('宏', 'Macros')}</h1><div class="note" style="margin-top:16px"><${Icon} n="key" cls="warn" />
@@ -72,6 +73,7 @@ export default function Macros({ pair }) {
   const busy = running(s.mon) && s.mon.owner === 'app' ? s.mon.status.name : null;
   // 只列和 USB 模式同种的宏（12-09）：键盘鼠标模式列键盘宏，手柄模式列手柄宏；读不了的照列。另一种的个数写在下面，点开能看
   const want = s.info?.hid?.usb === 'xinput' ? 'gamepad' : 'keyboard';
+  useEffect(() => { if (wantRef.current !== want) { wantRef.current = want; if (s.paired) load(); } }, [want]);
   const ofKind = l => showAll ? l : l.filter(m => m.bad || m.kind === want);
   const hidden = data ? [...data.fs, ...(data.sd || [])].filter(m => !m.bad && m.kind !== want).length : 0;
   const names = data ? [...data.fs, ...(data.sd || [])].map(m => m.name) : [];
@@ -81,6 +83,8 @@ export default function Macros({ pair }) {
     if (kind === 'trial') return setDlg({ kind: 'trial', m });
     if (kind === 'rm') return setDlg({ kind: 'rm', m });
     if (kind === 'select') return guard((async () => {
+      if (!m.bad && m.kind !== want) return toast(m.kind === 'gamepad' ? L('这是手柄宏：切到手柄模式后再设为当前', 'This is a gamepad macro. Switch to gamepad mode, then set it as current.')
+        : L('这是键盘宏：切回键盘鼠标模式后再设为当前', 'This is a keyboard macro. Switch back to keyboard and mouse mode, then set it as current.'), 'err');
       setData(d => ({ ...d, cur: { where: m.where, name: m.name } }));   // 先在页面上换过去，再核对设备
       await M.player({ cmd: 'select', name: m.name, where: m.where });
       if (await M.waitCurrent(m.where, m.name)) toast(L(`BOOT 现在运行「${m.name}」`, `BOOT now runs “${m.name}”`));

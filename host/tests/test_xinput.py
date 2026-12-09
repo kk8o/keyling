@@ -520,6 +520,18 @@ def test_replace_ends_hold(xclient, monkeypatch):
     ops.hid_lock(xclient)
 
 
+def test_hold_stops_after_emergency_stop(xclient, monkeypatch):
+    # 急停（或别人上了锁）之后，替「一直」续租约的线程不能再把设备解锁
+    monkeypatch.setattr(pad, "HOLD_RENEW_S", 1)
+    ops.hid_arm(xclient, 30)
+    pad.send(xclient, [{"circle": "right", "period": 300, "dur": "until"}], hold_max=30)
+    assert pad.holding(xclient) is not None
+    xclient.hid_disarm()
+    time.sleep(1.3)                                          # 等过两次续期的时刻
+    st = pad.state(xclient)
+    assert not st["armed"] and st["segs"] == [] and pad.holding(xclient) is None
+
+
 # ---- 设备上的展开（apps/macro/pad.lua）与主机逐字节相同（对照样例 web/test/pad_vectors.json） ----
 
 def _lua_pad():

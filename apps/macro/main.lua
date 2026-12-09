@@ -431,12 +431,24 @@ local function list_all()
   return out
 end
 
+-- 当前宏按种类各记一个（12-09）：键盘宏记在 kv 的 cur，手柄宏记在 cur_pad；切 USB 模式后各用各的，互不覆盖。
+-- _current.json 顶层是这次开机的模式下的当前宏（where、name、kind），slots 里是两种各自记着的，给主机与网页读
+local function cur_key(kind) return kind == "gamepad" and "cur_pad" or "cur" end
+local function slot(kind)
+  local c = kv.get(cur_key(kind))
+  if type(c) == "table" and type(c.name) == "string" then return {where = c.where == "sd" and "sd" or "fs", name = c.name} end
+end
+local function current_text(m)
+  local c = {kind = want_kind(), slots = {keyboard = slot("keyboard"), gamepad = slot("gamepad")}}
+  if m then c.where, c.name = m.where, m.name end
+  return json.encode(c)
+end
+
 local function save_current(m)
-  local c = {where = m.where, name = m.name}
-  kv.set("cur", c)
+  kv.set(cur_key(m.kind), {where = m.where, name = m.name})
   if m.where == "sd" and not m.cached and m.text then kv.set("sd_cache", {name = m.name, text = m.text}) end
   m.text = nil                           -- 原文只为存这一份副本
-  local text = json.encode(c)
+  local text = current_text(m)
   local tries = 0
   local function write()
     if not (cur and cur.where == m.where and cur.name == m.name) then return end   -- 已经又换了，不写旧的
@@ -453,6 +465,11 @@ local function save_current(m)
   write()
 end
 
+-- 这个模式没有当前宏（一个同种的都没有）：_current.json 只留种类与两种各自记着的，网页与主机据此显示「没有」
+local function save_none()
+  pcall(fs.write, CURRENT, current_text(nil))
+end
+
 -- ---- 执行 ----
 local PAUSED_MSG = "应用按键已被急停暂停：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器"
 
@@ -463,7 +480,7 @@ local function hid_msg(err)
   end
   if e:find("not_mounted", 1, true) then return "电脑没认到 HID：插好或唤醒电脑" end
   if e:find("wrong_usb_mode", 1, true) then   -- USB 模式 xinput：只有手柄，宏里的键盘鼠标步骤发不出去
-    return "手柄模式下宏不可用：设备网页「设置 → USB 模式」或 stick usb hid 切回键盘鼠标"
+    return "这一步在现在的 USB 模式下发不出去：键盘宏只在键盘鼠标模式跑，手柄宏只在手柄模式跑"
   end
   return e
 end
@@ -939,6 +956,13 @@ local function select_macro(where, name, by)
       show_idle("选不了：" .. err)
       return
     end
+    if m.kind ~= want_kind() then        -- 另一种的宏不能当这个模式的当前宏（切过去之后再选）
+      local msg = m.kind == "gamepad" and "这是手柄宏，现在是键盘鼠标模式：切到手柄模式后再设为当前"
+                  or "这是键盘宏，现在是手柄模式：切回键盘鼠标模式后再设为当前"
+      app.emit{ev = "error", name = name, where = where, kind = m.kind, message = msg}
+      show_idle()
+      return
+    end
     cur = m
     app.emit{ev = "selected", name = m.name, where = m.where, kind = m.kind, mode = m.mode, total = m.total, by = by}
     show_idle()
@@ -953,9 +977,10 @@ local function kind_word(k) return k == "gamepad" and "手柄宏" or "键盘宏"
 local function select_next(skip)
   skip = skip or 0
   local list = list_all()
-  if #list == 0 then cur = nil; show_idle(); return end
-  if skip >= #list then
-    pending = nil
+  if #list == 0 then cur = nil; save_none(); show_idle(); return end
+  if skip >= #list then                  -- 绕了一圈没有同种的：这个模式没有当前宏
+    pending, cur = nil, nil
+    save_none()
     show_idle("没有" .. kind_word(want_kind()) .. "：在网页上新建")   -- line1 ≤ 48 字节
     return
   end
@@ -998,8 +1023,13 @@ local function reload()
       show_idle()
       return
     end
+    if m.kind ~= want_kind() then        -- 改完成了另一种宏：这个模式换下一个同种的
+      cur = nil
+      select_next()
+      return
+    end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, reload = true}
+    app.emit{ev = "selected", name = m.name, where = m.where, kind = m.kind, mode = m.mode, total = m.total, reload = true}
     show_idle()
     timer.after(0, function() save_current(m) end)
   end)
@@ -1072,32 +1102,22 @@ app.on_stop(function()
   run = nil
 end)
 
--- ---- 启动：读 kv 里的当前宏；没有就选第一个（载入同样分段做） ----
+-- ---- 启动：读 kv 里这个模式记着的当前宏；没有（或它已经不是这一种）就选同种的第一个（载入同样分段做） ----
 do
-  local c = kv.get("cur")
-  local where, name
-  if type(c) == "table" and type(c.name) == "string" then
-    where, name = c.where == "sd" and "sd" or "fs", c.name
-  else
-    local first = list_all()[1]
-    if first then where, name = first.where, first.name end
-  end
-  if name then
-    show{title = name, line1 = "正在载入…", line2 = ""}
-    local fresh = not (type(c) == "table" and c.name == name)
-    load_async(where, name, function(m, err)
-      cur = m or {where = where, name = name, err = err}
-      if m and m.kind ~= want_kind() then   -- 上次的宏和这次开机的 USB 模式不同种：换到同种的第一个
-        m.text = nil
+  local c = slot(want_kind())
+  if c then
+    show{title = c.name, line1 = "正在载入…", line2 = ""}
+    load_async(c.where, c.name, function(m, err)
+      if m and m.kind ~= want_kind() then   -- 记着的那个被改成了另一种：换到同种的第一个
         select_next()
         return
       end
+      cur = m or {where = c.where, name = c.name, err = err}
       show_idle()
-      if m and fresh then timer.after(0, function() save_current(m) end)
-      elseif m then m.text = nil end
+      if m then timer.after(0, function() save_current(m) end) end   -- _current.json 跟着这次的模式写一遍
     end)
   else
-    show_idle()
+    select_next()                        -- 这个模式还没选过：同种的第一个；一个都没有就说没有
   end
   timer.every(500, refresh)              -- 主机急停、长按恢复都不经应用回调：半秒看一次暂停状态
   print("宏播放器已启动")

@@ -61,6 +61,7 @@ h1{font-size:22px;margin:0}h2{font-size:15px;margin:0;font-weight:600}
 /* ---- 胶囊、徽章、状态点 ---- */
 .pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.02em;
   color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 1px 3px rgba(0,0,0,.4)}
+.pill.kind{background:#ffffff14;color:var(--t2);font-weight:600;box-shadow:none}.pill.kind .icon{width:14px;height:14px}
 .pill.loop{background:linear-gradient(180deg,#8ff0b8,var(--ok))}
 .pill.once{background:linear-gradient(180deg,#a8e6ff,var(--accent))}
 .pill.boot{background:linear-gradient(180deg,#c3baff,var(--accent2))}

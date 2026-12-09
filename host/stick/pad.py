@@ -155,9 +155,12 @@ class _Holder:
             if time.monotonic() >= self.deadline:
                 break
             try:
+                if not self.c.hid().get("armed"):   # 已经上锁了（急停、别人收尾、租约到期）：不再续，免得停下之后又被解锁
+                    _holders.pop(self.c.url, None)
+                    return
                 self.c.hid_arm(max(1, int(HOLD_RENEW_S)))
             except StickError:
-                return                    # 设备没了或已经上锁：不用管了
+                return                    # 设备没了：不用管了
         else:
             return                        # 被 release 叫停：别的发送接手了
         ops._quiet_lock(self.c)           # 到了最长保持：上锁回中

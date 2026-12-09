@@ -554,7 +554,8 @@ def test_lua_no_macros():
 def test_lua_once_runs_all_steps():
     s = Sim(fs={"填单.json": FILL})
     assert s.kv["cur"] == {"where": "fs", "name": "填单"}
-    assert json.loads(s.fs["_current.json"]) == {"where": "fs", "name": "填单"} and not s.logs[:-1]
+    assert json.loads(s.fs["_current.json"]) == {"where": "fs", "name": "填单", "kind": "keyboard",
+                                                 "slots": {"keyboard": {"where": "fs", "name": "填单"}}} and not s.logs[:-1]
     assert s.mon["title"] == "填单" and s.mon["mode"] == "单次" and s.mon["source"] == "设备"
     assert macro.expand_count(FILL) == 12
     s.press("click")
@@ -760,7 +761,7 @@ def test_lua_not_ready_and_locked():
 def test_lua_current_file_and_listing():
     # _current.json 写得进（fs 名字只拒绝 . 开头）；它与 kv.json、. 开头的都不算宏
     s = Sim(fs={"填单.json": FILL, "_old.json": LOOP, ".x.json": LOOP, "kv.json": "{}"})
-    assert json.loads(s.fs["_current.json"]) == {"where": "fs", "name": "填单"}
+    assert json.loads(s.fs["_current.json"])["name"] == "填单"
     s.press("double")
     s.advance(0)                                              # 载入分几次回调做
     assert s.evs("selected")[-1]["count"] == 1 and s.evs("selected")[-1]["name"] == "填单"
@@ -795,7 +796,7 @@ def _pad_recs(s):
 
 def test_lua_gamepad_macro_plays_expanded_records():
     s = Sim(fs={"连招.json": GAMEPAD}, usb="xinput")
-    assert s.kv["cur"]["name"] == "连招"
+    assert s.kv["cur_pad"]["name"] == "连招" and "cur" not in s.kv   # 手柄宏记在 cur_pad，不占键盘宏的 cur
     s.msg({"cmd": "run"})
     s.advance(1500)
     want = hidtl.from_pad_actions(GAMEPAD["steps"], macro=True)
@@ -887,18 +888,60 @@ def test_lua_double_click_cycles_only_same_kind():
           "d 跳.json": {"kind": "gamepad", "steps": [{"btn": "a"}]}}
     s = Sim(fs=fs, usb="xinput")
     s.advance(0)
-    assert s.kv["cur"]["name"] == "b 连招"           # 上次没有当前宏：同种的第一个
+    assert s.kv["cur_pad"]["name"] == "b 连招"       # 上次没有当前宏：同种的第一个
     s.press("double")
     s.advance(0)
-    assert s.kv["cur"]["name"] == "d 跳"
+    assert s.kv["cur_pad"]["name"] == "d 跳"
     s.press("double")
     s.advance(0)
-    assert s.kv["cur"]["name"] == "b 连招"           # 绕回来，跳过两个键盘宏
+    assert s.kv["cur_pad"]["name"] == "b 连招"       # 绕回来，跳过两个键盘宏
     k = Sim(fs=fs, usb="hid")
     k.advance(0)
     k.press("double")
     k.advance(0)
     assert k.kv["cur"]["name"] == "c 撤销"
+
+
+def test_lua_current_macro_is_kept_per_kind():
+    # 两种模式各记各的当前宏：切到手柄模式选了手柄宏，回到键盘鼠标模式还是原来那个键盘宏
+    fs = {"a 保存.json": KB, "b 连招.json": GAMEPAD, "c 撤销.json": {"steps": [{"tap": "Z", "mods": ["ctrl"]}]},
+          "d 跳.json": {"kind": "gamepad", "steps": [{"btn": "a"}]}}
+    k = Sim(fs=fs, usb="hid")
+    k.msg({"cmd": "select", "name": "c 撤销"})
+    k.advance(50)
+    assert k.kv["cur"]["name"] == "c 撤销"
+    p = Sim(fs=dict(k.fs), kv=dict(k.kv), usb="xinput")          # 切到手柄模式重启
+    p.advance(50)
+    cur = json.loads(p.fs["_current.json"])
+    assert (cur["name"], cur["kind"]) == ("b 连招", "gamepad")    # 手柄模式没选过：同种的第一个
+    assert cur["slots"] == {"keyboard": {"where": "fs", "name": "c 撤销"}, "gamepad": {"where": "fs", "name": "b 连招"}}
+    p.msg({"cmd": "select", "name": "d 跳"})
+    p.advance(50)
+    assert p.kv["cur_pad"]["name"] == "d 跳" and p.kv["cur"]["name"] == "c 撤销"
+    k2 = Sim(fs=dict(p.fs), kv=dict(p.kv), usb="hid")            # 切回键盘鼠标模式
+    k2.advance(50)
+    cur = json.loads(k2.fs["_current.json"])
+    assert (cur["name"], cur["kind"]) == ("c 撤销", "keyboard") and cur["slots"]["gamepad"]["name"] == "d 跳"
+    assert k2.mon["title"] == "c 撤销"
+
+
+def test_lua_select_rejects_other_kind_and_none_of_this_kind():
+    s = Sim(fs={"保存.json": KB, "连招.json": GAMEPAD}, usb="hid")
+    s.advance(50)
+    s.msg({"cmd": "select", "name": "连招"})                       # 手柄宏不能当键盘鼠标模式的当前宏
+    s.advance(50)
+    err = s.evs("error")[-1]
+    assert "手柄宏" in err["message"] and err["kind"] == "gamepad" and s.kv["cur"]["name"] == "保存"
+    assert json.loads(s.fs["_current.json"])["name"] == "保存" and "cur_pad" not in s.kv
+    # 这个模式一个同种的宏都没有：没有当前宏，_current.json 不带 name，另一种记着的还在
+    n = Sim(fs={"保存.json": KB}, kv={"cur": {"where": "fs", "name": "保存"}}, usb="xinput")
+    n.advance(50)
+    cur = json.loads(n.fs["_current.json"])
+    assert "name" not in cur and cur["kind"] == "gamepad" and cur["slots"] == {"keyboard": {"where": "fs", "name": "保存"}}
+    assert "没有手柄宏" in n.mon["line1"] and n.kv["cur"]["name"] == "保存"
+    n.press("click")
+    n.advance(50)
+    assert not n.hid_log and "没有宏" in n.evs("error")[-1]["message"]
 
 
 def test_lua_gamepad_plan_and_errors():

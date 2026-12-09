@@ -166,9 +166,9 @@ function UsbMode({ setDlg }) {
   const go = mode => setDlg({
     title: mode === 'xinput' ? L('切到手柄模式？', 'Switch to gamepad mode?') : L('切回键盘鼠标？', 'Switch back to keyboard and mouse?'),
     text: mode === 'xinput'
-      ? L('设备重启约 5 秒后，电脑只认到一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标，宏不能用。断电也保持，随时回这里切回。',
-        'The device restarts (about 5 s) and the computer then sees only an XInput gamepad (Xbox 360 controller compatible): no keyboard or mouse, and macros won’t run. It stays this way after power-off; switch back here any time.')
-      : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away.'),
+      ? L('设备重启约 5 秒后，电脑只认到一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标；只显示、只能跑手柄宏。断电也保持，随时回这里切回。',
+        'The device restarts (about 5 s) and the computer then sees only an XInput gamepad (Xbox 360 controller compatible): no keyboard or mouse, and only gamepad macros are shown and run. It stays this way after power-off; switch back here any time.')
+      : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失；只显示、只能跑键盘宏。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away, and only keyboard macros are shown and run.'),
     ok: L('切换并重启', 'Switch and restart'), danger: false,
     onOk: () => api.postJSON('/v1/usb', { mode }).then(() => toast(L('正在重启，约 5 秒后回来', 'Restarting. Back in about 5 seconds.')),
       e => toast(errText(e), 'err')),

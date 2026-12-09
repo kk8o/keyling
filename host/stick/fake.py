@@ -915,39 +915,52 @@ class FakeDevice:
               "line1": line1, "line2": line2, "progress": progress}
         self.monitor = {"status": st, "owner": "app", "until": None}
 
-    def _macro_save(self, cur: dict) -> None:
-        body = json.dumps(cur, ensure_ascii=False).encode("utf-8")
+    def _macro_kind(self) -> str:
+        return "gamepad" if self.usb_mode == "xinput" else "keyboard"
+
+    def _macro_save(self, cur: Optional[dict]) -> None:
+        """同 main.lua 的 save_current / save_none：kv 按种类记（cur 键盘宏、cur_pad 手柄宏），_current.json 顶层是
+        这个模式的当前宏（带 kind），slots 是两种各自记着的。"""
+        kind = self._macro_kind()
         self.mkdirs(macromod.FS_DIR)
-        self.files[f"{macromod.FS_DIR}/{macromod.CURRENT_FILE}"] = body
         kvp = f"{macromod.FS_DIR}/{macromod.KV_FILE}"
         try:
             kv = json.loads(self.files.get(kvp, b"{}"))
         except ValueError:
             kv = {}
-        kv["cur"] = cur
+        if cur:
+            kv["cur_pad" if kind == "gamepad" else "cur"] = {"where": cur["where"], "name": cur["name"]}
         self.files[kvp] = json.dumps(kv, ensure_ascii=False).encode("utf-8")
+        slots = {k: kv[key] for k, key in (("keyboard", "cur"), ("gamepad", "cur_pad")) if isinstance(kv.get(key), dict)}
+        body = {**({"where": cur["where"], "name": cur["name"]} if cur else {}), "kind": kind, "slots": slots}
+        self.files[f"{macromod.FS_DIR}/{macromod.CURRENT_FILE}"] = json.dumps(body, ensure_ascii=False).encode("utf-8")
 
     def macro_boot(self) -> None:
-        """播放器启动：读 _current.json（没有就 kv.json 里备份的 cur），都没有选第一个。"""
+        """播放器启动（同 main.lua）：读 kv 里这个模式记着的当前宏（键盘宏 cur、手柄宏 cur_pad）；没有、读不了或已经
+        不是这一种，就选同种的第一个；一个同种的都没有就没有当前宏。_current.json 跟着这次的模式写一遍。"""
+        kind = self._macro_kind()
+        try:
+            kv = json.loads(self.files.get(f"{macromod.FS_DIR}/{macromod.KV_FILE}", b"{}"))
+        except ValueError:
+            kv = {}
+        c = kv.get("cur_pad" if kind == "gamepad" else "cur") if isinstance(kv, dict) else None
         cur = None
-        for p, pick in ((macromod.CURRENT_FILE, lambda d: d), (macromod.KV_FILE, lambda d: d.get("cur"))):
-            raw = self.files.get(f"{macromod.FS_DIR}/{p}")
-            if raw:
-                try:
-                    c = pick(json.loads(raw))
-                except (ValueError, AttributeError):
-                    c = None
-                if isinstance(c, dict) and isinstance(c.get("name"), str):
-                    cur = {"where": "sd" if c.get("where") == "sd" else "fs", "name": c["name"]}
-                    break
+        if isinstance(c, dict) and isinstance(c.get("name"), str):
+            cur = {"where": "sd" if c.get("where") == "sd" else "fs", "name": c["name"]}
+
+        def same_kind(e) -> bool:
+            doc = self._macro_load(e["where"], e["name"])[0]
+            return doc is not None and macromod.kind_of(doc) == kind
+
+        if cur is not None and self._macro_load(cur["where"], cur["name"])[0] is not None and not same_kind(cur):
+            cur = None
         if cur is None:
-            lst = self.macro_list()
-            if lst:
-                cur = lst[0]
-                self._macro_save(cur)
+            cur = next((e for e in self.macro_list() if same_kind(e)), None)
+        self._macro_save(cur)
         self.macro.update(cur=cur, state="ready", run=None)
         doc = self._macro_load(cur["where"], cur["name"])[0] if cur else None
-        self._macro_show("ready", "单击运行 · 双击换下一个" if cur else "没有宏", doc=doc)
+        none = "没有手柄宏：在网页上新建" if kind == "gamepad" else "没有键盘宏：在网页上新建"
+        self._macro_show("ready", "单击运行 · 双击换下一个" if cur else none, doc=doc)
 
     def macro_msg(self, d) -> None:
         """apps/msg 送到播放器：同 main.lua 的命令与事件（不真的按键）。"""
@@ -996,9 +1009,15 @@ class FakeDevice:
             doc, err = self._macro_load(cur["where"], cur["name"])
             if err:
                 return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "name": cur["name"], "where": cur["where"], "message": err})
+            if macromod.kind_of(doc) != self._macro_kind():   # 另一种的宏不能当这个模式的当前宏
+                msg = ("这是手柄宏，现在是键盘鼠标模式：切到手柄模式后再设为当前" if macromod.kind_of(doc) == "gamepad"
+                       else "这是键盘宏，现在是手柄模式：切回键盘鼠标模式后再设为当前")
+                return self.emit(APP_MACRO, {"ev": "error", "sent_keys": 0, "name": cur["name"], "where": cur["where"],
+                                             "kind": macromod.kind_of(doc), "message": msg})
             m["cur"] = cur
             self._macro_save(cur)
-            ev = {"ev": "selected", "name": cur["name"], "where": cur["where"], "mode": doc.get("mode", "once"),
+            ev = {"ev": "selected", "name": cur["name"], "where": cur["where"], "kind": macromod.kind_of(doc),
+                  "mode": doc.get("mode", "once"),
                   "total": macromod.expand_count(doc)}
             ev.update({"by": "host"} if cmd == "select" else {"reload": True})
             self._macro_show("ready", "单击运行 · 双击换下一个", doc=doc)

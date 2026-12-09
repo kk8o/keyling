@@ -288,9 +288,26 @@ def _list_dir(c: Client, where: str) -> list[dict]:
             if not e.get("dir") and mac.is_macro_file(e["name"])]
 
 
-def macro_current(c: Client) -> Optional[dict]:
-    """当前宏：/data/macro/_current.json；读不到（或坏了）退回播放器 kv.json 里备份的 cur。"""
-    for f, pick in ((mac.CURRENT_FILE, lambda d: d), (mac.KV_FILE, lambda d: d.get("cur"))):
+def _usb_kind(c: Client) -> str:
+    """设备现在的 USB 模式对应哪种宏（xinput → gamepad，其余 keyboard）；问不到按 keyboard。"""
+    try:
+        return "gamepad" if (c.info().get("hid") or {}).get("usb") == "xinput" else "keyboard"
+    except StickError:
+        return "keyboard"
+
+
+def macro_current(c: Client, want: Optional[str] = None) -> Optional[dict]:
+    """当前宏。两种模式各记各的（12-09）：键盘鼠标模式一个、手柄模式一个，want（keyboard / gamepad）省略按设备现在的
+    USB 模式。读 /data/macro/_current.json：顶层是播放器上次启动时那个模式的（带 kind），slots 里是两种各自记着的；
+    读不到（或坏了）退回播放器 kv.json 里的 cur（键盘宏）/ cur_pad（手柄宏）。旧播放器写的文件没有 kind，原样用顶层。"""
+    want = want or _usb_kind(c)
+
+    def of_file(d):
+        if isinstance(d, dict) and d.get("kind") in mac.MACRO_KINDS and d["kind"] != want:
+            return (d.get("slots") or {}).get(want)
+        return d
+
+    for f, pick in ((mac.CURRENT_FILE, of_file), (mac.KV_FILE, lambda d: d.get("cur_pad" if want == "gamepad" else "cur"))):
         try:
             d = json.loads(c.fs_get(f"{mac.FS_DIR}/{f}"))
             cur = pick(d)
@@ -301,7 +318,7 @@ def macro_current(c: Client) -> Optional[dict]:
         except (ValueError, AttributeError):
             continue
         if isinstance(cur, dict) and isinstance(cur.get("name"), str):
-            return {"where": "sd" if cur.get("where") == "sd" else "fs", "name": cur["name"], "from": f}
+            return {"where": "sd" if cur.get("where") == "sd" else "fs", "name": cur["name"], "kind": want, "from": f}
     return None
 
 
@@ -330,7 +347,7 @@ def macro_ls(c: Client, detail: bool = True, all_kinds: bool = False) -> dict:
         usb = "hid"
     want = None if all_kinds or not detail else ("gamepad" if usb == "xinput" else "keyboard")
     hidden = 0
-    cur = macro_current(c)
+    cur = macro_current(c, "gamepad" if usb == "xinput" else "keyboard")
     groups: dict = {}
     sd_error = None
     for where in mac.WHERES:

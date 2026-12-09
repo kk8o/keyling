@@ -30,17 +30,21 @@ function DeviceCard({ info }) {
     </div></div>`;
 }
 
-function CurrentCard({ paired, pair, mon, apps }) {
+function CurrentCard({ paired, pair, mon, apps, usb }) {
+  const pad = usb === 'xinput', want = pad ? 'gamepad' : 'keyboard';   // 当前宏跟 USB 模式走：两种模式各记各的（12-09）
   const [cur, setCur] = useState(undefined);   // undefined 读取中，null 没有
+  // 播放器空闲时监视页上的名字就是当前宏：双击 BOOT 换了宏、切了模式，名字一变就重读
+  const idleName = mon && mon.owner === 'app' && !running(mon) ? mon.status?.name : undefined;
   useEffect(() => {
     if (!paired) return;
     (async () => {
-      const c = await M.current();
+      const c = await M.current(want);
       if (!c) return setCur(null);
       const d = await M.readMacro(c.where, c.name).catch(() => null);
+      if (d && (d.kind === 'gamepad') !== pad) return setCur(null);   // 旧播放器写的文件不分种类：另一种的不算这个模式的当前宏
       setCur(d ? { ...c, mode: d.mode, steps: M.countSteps(d.steps), author: d.author } : { ...c, missing: true });
     })().catch(e => { setCur(null); toast(errText(e), 'err'); });
-  }, [paired]);
+  }, [paired, want, idleName]);
   const st = mon?.status;
   const run = running(mon) && mon.owner === 'app' && !!cur && st.name === cur.name;   // 试跑别的宏时不算
   const ctl = cmd => M.player({ cmd }).catch(e => toast(errText(e), 'err'));
@@ -48,8 +52,10 @@ function CurrentCard({ paired, pair, mon, apps }) {
   if (!paired) body = html`<p class="dim" style="font-size:14px">${L('配对后能看到绑定 BOOT 的宏。', 'Pair to see the macro bound to BOOT.')}</p>
     <button class="btn sm" onClick=${pair}><${Icon} n="key" />${L('配对', 'Pair')}</button>`;
   else if (cur === undefined) body = html`<p class="faint">${L('读取中…', 'Loading…')}</p>`;
-  else if (!cur) body = html`<p class="dim" style="font-size:14px">${L('还没选宏。到「宏」里点「设为当前」，之后单击 BOOT 就运行它。',
-      'No macro selected. In Macros, choose Set as current; clicking BOOT then runs it.')}</p>
+  else if (!cur) body = html`<p class="dim" style="font-size:14px">${pad
+      ? L('手柄模式下还没选手柄宏。到「宏」里新建一个手柄宏，或把已有的点「设为当前」，之后单击 BOOT 就运行它。键盘宏在切回键盘鼠标模式后照旧。',
+        'No gamepad macro selected for gamepad mode. In Macros, create one or choose Set as current; clicking BOOT then runs it. Your keyboard macro is kept for keyboard and mouse mode.')
+      : L('还没选宏。到「宏」里点「设为当前」，之后单击 BOOT 就运行它。', 'No macro selected. In Macros, choose Set as current; clicking BOOT then runs it.')}</p>
     <a class="btn sm ghost" href="#/macros"><${Icon} n="macro" />${L('去选一个', 'Choose one')}</a>`;
   else body = html`<div class="macro-name">${cur.name}</div>
     <div class="row"><${Mode} m=${cur.mode} /><span class="dim" style="font-size:13px">${steps(cur.steps)} · ${AUTHOR[cur.author] || '—'}</span></div>
@@ -62,7 +68,8 @@ function CurrentCard({ paired, pair, mon, apps }) {
     <div class="row" style="margin-top:16px"><a class="btn sm ghost" href="#/macros"><${Icon} n="edit" />${L('管理', 'Manage')}</a>
       ${run ? html`<button class="btn sm ghost" onClick=${() => ctl('stop')}><${Icon} n="stop" />${L('停止', 'Stop')}</button>` : ''}</div>`;
   const on = !['stopped', 'missing', 'error'].includes(playerState(apps));
-  return html`<div class=${'card' + (run ? ' hl' : '')}><div class="row"><span class="dim">${L('当前宏', 'Current macro')}</span>${bootPill(on)}
+  return html`<div class=${'card' + (run ? ' hl' : '')}><div class="row"><span class="dim">${L('当前宏', 'Current macro')}</span><span class="pill kind" title=${pad ? L('现在是手柄模式：这里是手柄宏', 'Gamepad mode: this is the gamepad macro')
+      : L('现在是键盘鼠标模式：这里是键盘宏', 'Keyboard and mouse mode: this is the keyboard macro')}><${Icon} n=${pad ? 'pad' : 'kbd'} />${pad ? L('手柄', 'Gamepad') : L('键盘', 'Keyboard')}</span>${bootPill(on)}
     ${run && modePill(st.mode)}<span class="grow"></span>${paired && html`<a class="link" href="#/macros">${L('换一个', 'Change')}</a>`}</div>${body}${paired && cur && html`<${PlayerNote} style="margin-top:12px" />`}</div>`;
 }
 
@@ -77,7 +84,7 @@ export default function Home({ pair }) {
     ${!s.paired && html`<div class="note" style="margin-bottom:14px"><${Icon} n="key" cls="warn" /><span class="grow">${L('这个浏览器还没配对：能看状态，改宏、调接口要先配对。',
         "This browser isn't paired. You can view status; pair to edit macros or call the API.")}</span>
       <button class="btn sm" onClick=${pair}>${L('配对', 'Pair')}</button></div>`}
-    <div class="grid g2"><${DeviceCard} info=${info} /><${CurrentCard} paired=${s.paired} pair=${pair} mon=${s.mon} apps=${s.apps} /></div>
+    <div class="grid g2"><${DeviceCard} info=${info} /><${CurrentCard} paired=${s.paired} pair=${pair} mon=${s.mon} apps=${s.apps} usb=${info.hid?.usb} /></div>
     <div class="card" style="margin-top:14px"><div class="row"><${Icon} n="bot" cls="ok" /><h2>${L('接入 Agent', 'Connect an agent')}</h2></div>
       <div class="dim" style="font-size:13px;margin-top:4px">${L('把这句话发给 Claude 等 Agent，它会自己装好工具并请求配对',
         'Send this to Claude or another agent. It installs the tools and requests pairing on its own.')}</div>

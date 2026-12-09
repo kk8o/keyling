@@ -30,13 +30,19 @@ export async function writeMacro(where, name, doc) {
 
 export const removeMacro = (where, name) => (where === 'sd' ? api.sdDel : api.fsDel)(pathOf(where, name));
 
-export async function current() {
-  try { return JSON.parse(await api.fsGet(CURRENT)); } catch (e) { if (e.code === 'not_found') return null; throw e; }
+/** 当前宏 {where, name, kind?}，没有返回 null。两种模式各记各的（12-09）：_current.json 顶层是播放器上次启动时那个模式的，
+ * slots 里是键盘宏、手柄宏各自记着的。want（'keyboard' / 'gamepad'）给了就取这一种的——切了模式、播放器还没重写文件时也对 */
+export async function current(want) {
+  let c;
+  try { c = JSON.parse(await api.fsGet(CURRENT)); } catch (e) { if (e.code === 'not_found') return null; throw e; }
+  if (!c || typeof c !== 'object') return null;
+  if (want && c.kind && c.kind !== want) c = c.slots && c.slots[want] ? { ...c.slots[want], kind: want } : null;
+  return c && typeof c.name === 'string' ? c : null;
 }
 
 /** 列两组；sd 为 null 表示没插卡。逐个读 JSON（单任务服务器：顺序读，不并发） */
-export async function listAll(withSd = true) {
-  const out = { fs: [], sd: null, cur: await current() };
+export async function listAll(withSd = true, want) {
+  const out = { fs: [], sd: null, cur: await current(want) };
   const fs = await api.fsList(FS_DIR).catch(e => (e.code === 'not_found' ? { entries: [] } : Promise.reject(e)));
   for (const e of fs.entries.filter(isMacro)) out.fs.push(await summary('fs', nameOf(e.name), e.size));
   const isCur = m => out.cur && out.cur.where === 'fs' && out.cur.name === m.name;

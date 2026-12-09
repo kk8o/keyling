@@ -1,5 +1,5 @@
 // 积木编辑器（#/edit/fs/<宏名>、#/edit/sd/<宏名>、#/edit/new，不进导航）：Blockly 风格（自己写，不嵌 Blockly 库），宏 JSON（core/macro-format.js）。
-// 左边积木箱（分类配色）、中间工作区（开始帽子块 + 一串积木，重复是 C 形）、右边 JSON（实时、选中的积木高亮）。
+// 左边积木箱（分类配色）、中间工作区（开始帽子块 + 一串积木，重复是 C 形；手柄宏的「同时」也是 C 形，里面一条轨一行、从上到下排）、右边 JSON（实时、选中的积木高亮）。
 // 指针事件拖放（鼠标与触屏）：拖一块带着它下面的一串（按住 Alt 只拖这一块），松手吸附到最近的连接点（不散放），
 // 拖回积木箱或垃圾桶删除；Delete 只删选中的这一块（重复连同里面的），下面的补上。窄屏：分类条 + 弹层点选追加，积木靠左边把手拖动，长按出菜单。
 // 读设备上的宏：写法不对（顶层 v、key / type / scroll）的不打开，说清楚怎么改；保存写 author blocks、rev 加 1，先核对 rev，被别人（Agent）改过就问。
@@ -117,8 +117,8 @@ body.bk-dragging,body.bk-dragging *{cursor:grabbing!important}
 .bk-pad{position:relative;width:300px;max-width:100%;aspect-ratio:16/9;margin:4px 0 10px;border-radius:8px;background:#0b1018 linear-gradient(90deg,transparent 49.8%,rgba(255,255,255,.08) 50%,transparent 50.2%),linear-gradient(transparent 49.6%,rgba(255,255,255,.08) 50%,transparent 50.4%);border:1px solid var(--line);cursor:crosshair;touch-action:none}
 .bk-sep{width:1px;height:18px;background:var(--line);margin:0 4px}.bk-chip .icon{width:14px;height:14px;margin-right:3px}
 .bk-rng{width:110px;accent-color:#fff}
-.bk-lanes{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:flex-start;padding-top:2px;padding-bottom:8px}
-.bk-lane{min-width:130px;padding-left:8px;border-left:2px dashed rgba(150,162,184,.45)}.bk-lane>.bk-stack{min-height:36px}
+.bk-lanes{display:flex;flex-direction:column;gap:4px;padding-top:2px;padding-bottom:8px}
+.bk-lane{padding-left:8px;border-left:2px dashed rgba(150,162,184,.45)}.bk-lane>.bk-stack{min-height:36px}
 .bk-lh{display:flex;align-items:center;gap:6px;height:20px;font-size:11.5px;color:var(--t3)}.bk-lh button{border:0;background:none;color:var(--t3);padding:0 4px;font-size:12px}.bk-lh button:hover{color:var(--err)}
 .bk-b.now>.bk-row{filter:drop-shadow(0 0 1px #6ef0a0) drop-shadow(0 0 2px #6ef0a0) drop-shadow(0 0 3px #6ef0a0)}
 .bk-dial.sm{width:150px;height:150px;cursor:default}.bk-dial.xs{width:44px;height:44px;cursor:default;border-radius:8px;flex:none}.bk-dial .tr{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
