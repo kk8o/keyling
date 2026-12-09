@@ -348,10 +348,15 @@ class Sim:
 
     displays：Display 列表或 (l,t,r,b) 元组列表（元组里第一个是主屏），省略 = 单屏 1920×1080；
     windows：WinInfo 列表（Z 序从上到下）；foreground：前台 hwnd；cursor：起始光标，省略 = 主屏中心。
+    usb：假设备的 USB 模式，hid（默认，键盘鼠标）或 xinput（手柄：dev.pad 能用，按屏幕坐标的计划报 wrong_usb_mode）。
+    手柄动作在假设备里按真实时间走（转一秒的圈就要一秒），手柄状态用 dev.pad.state() 看，summary() 只管键盘鼠标。
     """
 
     def __init__(self, displays: Optional[Sequence[DisplayLike]] = None, windows: Sequence[WinInfo] = (),
-                 foreground: Optional[int] = None, cursor: Optional[tuple[int, int]] = None, accel: Accel = ACCEL):
+                 foreground: Optional[int] = None, cursor: Optional[tuple[int, int]] = None, accel: Accel = ACCEL,
+                 usb: str = "hid"):
+        if usb not in ("hid", "xinput"):
+            raise ValueError("usb 只认 hid / xinput")
         ds = _displays(displays if displays is not None else [(0, 0, 1920, 1080)])
         primary = next(d for d in ds if d.primary).rect
         self._key = os.urandom(32)
@@ -359,6 +364,7 @@ class Sim:
         self._started = False
         self._closed = False
         self.device: FakeDevice = self._server.dev
+        self.device.usb_mode = self.device.usb_nvs = usb
         self.backend = SimBackend(self.device, ds, windows, foreground,
                                   cursor if cursor is not None else primary.center, accel)
         self.screen = Screen(self.backend)

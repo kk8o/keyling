@@ -13,6 +13,8 @@ The SDK imports the hardware layer's Python package; the hardware layer does not
 
 The SDK works purely with coordinates and does not recognize UI elements. Working out where the Save button is falls to the agent or to you; turn it into coordinates first, then hand it to the SDK.
 
+When the device is switched to act as a gamepad, the SDK also gives Python scripts a way to send gamepad actions and manage the macros on the device; see [Gamepad and macros](#gamepad-and-macros).
+
 ## What it can do
 
 - **One plan, one batch**: Write moves, clicks, drags, typing, key presses, and scrolling into a single plan. The SDK compiles it into a timeline that the device runs continuously, with no round trips between steps.
@@ -29,7 +31,7 @@ The SDK works purely with coordinates and does not recognize UI elements. Workin
 |---|---|
 | OS | Windows. Reading displays, windows, and the cursor is currently implemented only for Windows |
 | Location | Runs on **the computer the device is plugged into**: the SDK reads the local screen and windows. The SDK detects whether the device is plugged in locally (`device_local` in the MCP tool `screen` and in run results); if it isn't, coordinates refer to the primary display of the device's computer, secondary-display pointing and post-run verification are unavailable, and plans with a `guard` or a window `frame` fail with `not_local` without running |
-| Device | Already set up on Wi-Fi and paired with the host tools. See [The stick command line](/en/docs/cli) |
+| Device | Already set up on Wi-Fi and paired with the host tools. See [The stick command line](/en/docs/cli). Working by screen coordinates needs the device in keyboard and mouse mode (USB mode `hid`, the default) |
 | Environment | The computer provides the runtime and dependencies: it needs uv, which downloads Python and third-party dependencies from the internet on first install. The device serves the SDK and host tools packages itself; for the latest version, get them from GitHub Releases. To change the SDK or run the examples, run it from the repository, which also needs Git |
 
 > **Note** The SDK really moves the cursor, clicks, and types. Confirm the foreground window is the right one before running. While a plan is running (the device is armed and sending output), pressing the device's BOOT button triggers an emergency stop. When idle, a BOOT click is not an emergency stop; it goes to the app on the device (the macro player, for example, runs the current macro).
@@ -50,7 +52,7 @@ uvx --from $sdk --with $whl stick-sdk screen
 **From GitHub (latest version).** The assets of a [GitHub Release](https://github.com/kk8o/keyling/releases/latest) include the same two packages; give them together in the same way:
 
 ```powershell
-$ver = "0.1.2"   # use the latest version on the Releases page
+$ver = "0.1.3"   # use the latest version on the Releases page
 $rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
 $sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
 $whl = "$rel/stick-$ver-py3-none-any.whl"
@@ -261,6 +263,60 @@ All the examples in the repository really operate the computer:
 
 The full Python API reference is on GitHub: [sdk/docs/api.md](https://github.com/kk8o/keyling/blob/main/sdk/docs/api.md).
 
+## Gamepad and macros
+
+In gamepad mode (USB mode `xinput`) the computer sees one XInput gamepad (Xbox 360 controller compatible) and no keyboard or mouse. Plans that work by screen coordinates can't run in this mode: they fail with `wrong_usb_mode`, and the message says how to switch back. Use `dev.pad` on the session for the gamepad and `dev.macros` for the macros stored on the device. For how the modes differ, see [USB modes](/en/docs/hardware#usb-modes).
+
+### Gamepad
+
+```python
+from stick_sdk import connect
+
+with connect() as dev:
+    dev.usb("xinput")                                    # switch to gamepad mode: the device restarts; returns once it is back
+    dev.pad.press("a")                                   # press A once
+    dev.pad.send([{"stick": "left", "dir": "up", "dur": 300},        # push the left stick straight up over 300 ms
+                  {"wait": 1000},
+                  {"circle": "right", "turns": 2, "dur": 1500},      # two circles on the right stick
+                  {"neutral": True}])                                # reset everything
+    print(dev.pad.state())                               # what the computer sees now: buttons held, triggers, sticks
+    dev.usb("hid")                                       # switch back to keyboard and mouse when done
+```
+
+- Actions use the same format as the steps of a gamepad macro and as `stick pad-send` on the command line; see [Gamepad macros](/en/docs/macros#gamepad-macros).
+- `send` sends a list of actions and returns when they have finished. `press`, `hold`, `release`, `stick`, `trigger`, and `neutral` each send a single action, and `state()` reads the gamepad state the computer currently sees. `send(..., dry_run=True)` works out the result without sending anything.
+- `dev.usb()` with no argument only reports the current mode. If the device is already in the mode you ask for, nothing happens and it doesn't restart.
+- The session arms the device by itself. Leaving the `with` block resets the gamepad and locks; `dev.pad.stop()` does the same at any time; `dev.stop()` is the emergency stop.
+- A pushed stick or a held button stays that way, but the device resets the gamepad by itself after about 30 seconds without a new action. To keep something going, end the list with `"until"`, for example `{"circle": "right", "period": 400, "dur": "until"}`: the session renews the lease in the background for up to `hold_max` seconds, 60 by default.
+
+> **Note** Gamepad actions really reach the computer, and the game or program in the foreground responds to them. Check what is in the foreground before you run.
+
+### Macros
+
+Macros on the device are played by the macro player; for the format, see [Macros and the block editor](/en/docs/macros). Keyboard macros are listed and run only in keyboard and mouse mode, gamepad macros only in gamepad mode.
+
+```python
+from stick_sdk import connect
+
+jump = {"name": "连跳", "kind": "gamepad", "mode": "once",
+        "steps": [{"btn": "a"}, {"wait": "10f"}, {"btn": "a"}, {"neutral": True}]}
+
+with connect() as dev:
+    print(dev.macros.check(jump))                        # validate locally: a list of errors, empty when the macro is valid
+    dev.macros.put(jump)                                 # upload to the device
+    print(dev.macros.plan(name="连跳")["trace"])          # dry-walk: reports what each step would do, sends nothing
+    dev.macros.select("连跳")                             # set as the current macro: a BOOT click runs it from now on
+    dev.macros.run("连跳")                                # test-run it once, right now
+```
+
+The example macro is named 连跳 ("double jump").
+
+- There are also `list()`, `get(name)`, `stop()`, and `delete(name)`. By default `list()` shows only the macros that match the current USB mode.
+- To change a macro that is already on the device, fetch it with `get`, edit it, then `put` it back. Uploading a new macro under the same name fails with `conflict`; pass `force=True` if you really mean to overwrite.
+- The device plays macros by itself, so they don't need the session to arm anything. A session that only manages macros doesn't lock when it exits, and a macro that is playing keeps going.
+
+`stick-sdk-mcp` has no gamepad or macro tools. Agents use `stick_usb`, `stick_pad_send`, and `stick_macro_*` from the hardware layer's `stick-mcp`; see [Gamepad mode](/en/docs/agent#gamepad-mode).
+
 ## Debugging without the device
 
 | Tool | Use |
@@ -276,4 +332,5 @@ For Python tests, use `stick_sdk.sim.Sim`. It has the same interface as a real s
 - Reading the screen and windows is supported only on Windows.
 - The absolute pointer covers only the primary display; secondary displays rely on the feedback loop, which needs the device plugged in locally. When the device is not local, only the primary display can be targeted, and `guard` and window `frame` are unavailable (`not_local`).
 - The SDK does not recognize UI elements, read screen content, or compare screenshots.
+- Plans, the command line, and the MCP tools all send keyboard and mouse input, so they need the device in keyboard and mouse mode. In gamepad mode only `dev.pad` and gamepad macros are available.
 - Hardware-layer rate limits and leases still apply. See [Safety and limits](/en/docs/safety).

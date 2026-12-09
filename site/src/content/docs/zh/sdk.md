@@ -13,6 +13,8 @@ SDK 引用硬件层的 Python 包，硬件层不依赖 SDK，两层的分工见 
 
 SDK 只按坐标操作，不识别界面元素。「保存按钮在哪」由 Agent 或你自己先定成坐标，再交给 SDK。
 
+设备切成手柄时，SDK 也给 Python 脚本提供发手柄动作、管理设备上的宏的入口，见 [手柄与宏](#手柄与宏)。
+
 ## 能做什么
 
 - **一份计划，一批下发**：把移动、点击、拖动、打字、按键、滚轮写成一份计划，SDK 编译成时间线交给设备连续执行，步骤之间没有往返等待。
@@ -29,7 +31,7 @@ SDK 只按坐标操作，不识别界面元素。「保存按钮在哪」由 Age
 |---|---|
 | 系统 | Windows。读取显示器、窗口、光标目前只有 Windows 的实现 |
 | 位置 | 运行在**插着设备的那台电脑**上：SDK 读的是本机的屏幕与窗口。SDK 会自动判断设备在不在本机（MCP 工具 `screen` 与执行结果里的 `device_local`）；不在本机时坐标指的是设备那台电脑的主屏，副屏闭环指向与执行后核对都用不了，带 `guard` 或窗口 `frame` 的计划报 `not_local`、不执行 |
-| 设备 | 已配网，并且主机工具已经与它配对，见 [命令行 stick](/docs/cli) |
+| 设备 | 已配网，并且主机工具已经与它配对，见 [命令行 stick](/docs/cli)。按屏幕坐标操作要设备在键盘鼠标模式（USB 模式 `hid`，默认） |
 | 环境 | 电脑提供运行环境与依赖：要有 uv，第一次安装时 uv 从网上取 Python 与第三方依赖。SDK 与主机工具的安装包由设备自己提供，要最新版从 GitHub Release 取；要改 SDK 或跑示例时从仓库运行，另需 Git |
 
 > **注意** SDK 会真的移动光标、点击、打字。运行前确认前台窗口是对的；执行期间（设备已解锁、正在输出）按一下设备的 BOOT 键就会急停。空闲时单击 BOOT 不是急停，会交给设备上的应用（如宏播放器运行当前宏）。
@@ -50,7 +52,7 @@ uvx --from $sdk --with $whl stick-sdk screen
 **从 GitHub 装（最新版）。** 在 [GitHub Release](https://github.com/kk8o/keyling/releases/latest) 的附件里有同样两个安装包，同样要一起给：
 
 ```powershell
-$ver = "0.1.2"   # 换成 Release 页上的最新版本号
+$ver = "0.1.3"   # 换成 Release 页上的最新版本号
 $rel = "https://github.com/kk8o/keyling/releases/download/v$ver"
 $sdk = "$rel/stick_sdk-$ver-py3-none-any.whl"
 $whl = "$rel/stick-$ver-py3-none-any.whl"
@@ -261,6 +263,58 @@ with connect() as dev:                                   # 只配对了一台时
 
 完整的 Python 接口参考在 GitHub 上的 [sdk/docs/api.md](https://github.com/kk8o/keyling/blob/main/sdk/docs/api.md)。
 
+## 手柄与宏
+
+设备切到手柄模式（USB 模式 `xinput`）后，电脑认到的是一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标。这时按屏幕坐标的计划用不了，会报 `wrong_usb_mode` 并写明怎么切回。手柄和设备上的宏，从会话的 `dev.pad` 与 `dev.macros` 用。两种模式的区别见 [USB 模式](/docs/hardware#usb-模式)。
+
+### 手柄
+
+```python
+from stick_sdk import connect
+
+with connect() as dev:
+    dev.usb("xinput")                                    # 切到手柄模式：设备重启，等它回来才返回
+    dev.pad.press("a")                                   # 按一下 A
+    dev.pad.send([{"stick": "left", "dir": "up", "dur": 300},        # 用 300 毫秒把左摇杆推到正上方
+                  {"wait": 1000},
+                  {"circle": "right", "turns": 2, "dur": 1500},      # 右摇杆转两圈
+                  {"neutral": True}])                                # 全部回中
+    print(dev.pad.state())                               # 电脑现在收到的：按着的键、扳机、摇杆
+    dev.usb("hid")                                       # 用完切回键盘鼠标
+```
+
+- 动作的写法与手柄宏的步骤、命令行的 `stick pad-send` 是同一套，见 [手柄宏](/docs/macros#手柄宏)。
+- `send` 发一串动作，做完才返回；`press`、`hold`、`release`、`stick`、`trigger`、`neutral` 各发一个动作；`state()` 读电脑现在收到的手柄状态。`send(..., dry_run=True)` 只算不发。
+- `dev.usb()` 不带参数只看当前模式；已经在要切的模式上时什么都不做，设备不重启。
+- 会话自己解锁。退出 `with` 时手柄回中并上锁；`dev.pad.stop()` 随时回中并上锁；`dev.stop()` 是急停。
+- 推住的摇杆、按住的键会一直保持，但约 30 秒没有新动作，设备会自己回中。要一直做下去，让这一串以 `"until"` 结束，如 `{"circle": "right", "period": 400, "dur": "until"}`：会话在后台给租约续期，最长 `hold_max` 秒，默认 60。
+
+> **注意** 手柄动作会真的发给电脑，前台的游戏或程序会响应。运行前确认前台是对的。
+
+### 宏
+
+设备上的宏由宏播放器播放，格式见 [宏与积木编辑器](/docs/macros)。键盘宏只在键盘鼠标模式下列出与运行，手柄宏只在手柄模式下。
+
+```python
+from stick_sdk import connect
+
+jump = {"name": "连跳", "kind": "gamepad", "mode": "once",
+        "steps": [{"btn": "a"}, {"wait": "10f"}, {"btn": "a"}, {"neutral": True}]}
+
+with connect() as dev:
+    print(dev.macros.check(jump))                        # 在本机校验：错误列表，空表示合规
+    dev.macros.put(jump)                                 # 上传到设备
+    print(dev.macros.plan(name="连跳")["trace"])          # 试走：报每步会做什么，不按键
+    dev.macros.select("连跳")                             # 设为当前宏：之后单击 BOOT 就运行
+    dev.macros.run("连跳")                                # 现在就试运行一遍
+```
+
+- 另有 `list()`、`get(name)`、`stop()`、`delete(name)`。`list()` 默认只列与当前 USB 模式同种的宏。
+- 改设备上已有的宏：先 `get` 取回，改完再 `put`。直接传一份同名的新宏会报 `conflict`，确定要覆盖就写 `force=True`。
+- 宏由设备自己播放，不占会话的解锁。只管宏的会话退出时不上锁，不打断正在播的宏。
+
+`stick-sdk-mcp` 没有手柄与宏的工具。Agent 用硬件层 `stick-mcp` 的 `stick_usb`、`stick_pad_send` 与 `stick_macro_*`，见 [手柄模式](/docs/agent#手柄模式)。
+
 ## 不碰设备的调试
 
 | 工具 | 用途 |
@@ -276,4 +330,5 @@ with connect() as dev:                                   # 只配对了一台时
 - 只支持 Windows 读取屏幕与窗口。
 - 绝对指针只覆盖主屏；副屏靠闭环，设备插在本机时才能用。设备不在本机时只能操作主屏，也不能用 `guard` 与窗口 `frame`（报 `not_local`）。
 - 不识别界面元素，不读屏幕内容，不做截图比对。
+- 计划、命令行与 MCP 工具都按键盘鼠标发，要设备在键盘鼠标模式；手柄模式下只有 `dev.pad` 与手柄宏可用。
 - 硬件层的限速与租约照常生效，见 [安全与边界](/docs/safety)。

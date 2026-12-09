@@ -104,6 +104,11 @@ dev.stop()                                               # 任何时候：立即
 - `dev.screen`：显示器布局（`EnumDisplayMonitors`）、窗口查找（`window` / `find` / `windows`）、`Window`（`frame` / `point` / `foreground` / `within`）、`Frame`（单位坐标 → 像素）、`Rect`（`contains`）。DPI 感知在包导入时设好（每显示器 v2）。读的都是**本机**：设备插在另一台电脑上时它们说的不是设备那台电脑（第 6 节「设备不在本机」）。
 - `dev.plan(...)` 返回编排器；方法与第 3 节步骤一一对应。`p.to_json()` 得到第 3 节的 JSON；`Plan.from_json(d)` 反过来。
 - `p.compile()` 只编译不执行，返回段列表与规划时长，便于测试和预览。
+- 计划之外的三个入口（2026-12-09，接口见 `docs/api.md` 第 14 节）：
+  - `dev.usb()` 看 USB 模式，`dev.usb("xinput")` / `dev.usb("hid")` 切换（设备重启，等它回来才返回）。本层的计划是键盘鼠标的，要模式是 `hid`；设备在手柄模式（`xinput`，整个设备只当一个 XInput 手柄，没有键盘鼠标）时计划报 `wrong_usb_mode`，什么都不发。
+  - `dev.pad`：手柄。`send(actions)` 发硬件层的手柄动作（仓库 `docs/pad-actions.md`）并等做完，`press` / `hold` / `release` / `stick` / `trigger` / `neutral` 各拼一个动作，`state()` 读电脑现在读到的手柄，`stop()` 回中上锁。只是硬件层 `stick.pad` 的薄封装：展开、「一直做下去」时给租约续期都在硬件层，本层只管会话的事（按需解锁走共用租约、退出时回中上锁、模式不对时说清怎么切）。手柄不走计划：没有屏幕坐标、前提与拟人风格可言。
+  - `dev.macros`：设备上的宏（宏播放器播的宏 JSON，仓库 `docs/web.md` 第 7 节）。`check` 本机校验，`put` / `get` / `list` / `delete` 管文件，`plan` 试走，`select` / `run` / `stop` 交给播放器。是硬件层 `stick.webops.macro_*` 的薄封装；宏由设备自己播，不占会话的租约，只管宏的会话退出时不上锁。
+  - 这三个入口成功返回 dict、出错抛 `StickError`（同硬件层），不像 `Session.run` 那样返回 `ok:false`。
 
 ## 5. 编译
 
@@ -142,7 +147,7 @@ dev.stop()                                               # 任何时候：立即
 
 ## 6. 执行
 
-- **会话**：建会话（`with connect()`）不解锁、不连设备；执行计划时才按需解锁（租约剩余不够规划时长 + 15 秒时，≤ 600 秒），执行中按硬件层 `ops.Lease` 的规则续期；解锁走主机侧的共用租约（`stick.hidshare`，持有者 `stick-sdk`，见仓库 docs/hid-share.md）：只延长不缩短别人的租约；退出时归还——没有别的程序登记在用才正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm），还有别人在用（如无限工坊本机扩展按着 W）就只删自己的登记、不上锁，`last_lock` 为 `{"ok":true,"locked":false,"others":[...]}`。上传的段记进登记的按住表，有别人在用时段里收尾的 RELEASE_ALL 换成只松本会话按住的键；执行中出错收尾时没有别人在用就 RELEASE_ALL，有就只松开本会话按住的键。`connect(share_mode="exclusive")` 独占：有别人在借时报 `busy`，执行期间别人借不到。执行中巡检不满足才急停（disarm，全局）。
+- **会话**：建会话（`with connect()`）不解锁、不连设备；执行计划时才按需解锁（租约剩余不够规划时长 + 15 秒时，≤ 600 秒），执行中按硬件层 `ops.Lease` 的规则续期；解锁走主机侧的共用租约（`stick.hidshare`，持有者 `stick-sdk`，见仓库 docs/hid-share.md）：只延长不缩短别人的租约；退出时归还——没有别的程序登记在用才正常上锁（`ops.hid_lock` → `POST /v1/hid/lock`：松开全部、上锁，不急停、不暂停设备上应用的 HID；旧固件回落到 disarm），还有别人在用（如无限工坊本机扩展按着 W）就只删自己的登记、不上锁，`last_lock` 为 `{"ok":true,"locked":false,"others":[...]}`。会话连过设备但没解锁过（只读状态、只管设备上的宏）时退出不上锁（2026-12-09：上锁会松开全部，打断设备上正在播的宏）。上传的段记进登记的按住表，有别人在用时段里收尾的 RELEASE_ALL 换成只松本会话按住的键；执行中出错收尾时没有别人在用就 RELEASE_ALL，有就只松开本会话按住的键。`connect(share_mode="exclusive")` 独占：有别人在借时报 `busy`，执行期间别人借不到。执行中巡检不满足才急停（disarm，全局）。
 - **同步点**：等已下发的段执行完、读本机光标、交回编译器算下一步（闭环指向）。只有这里会停下等设备。
 - **巡检**：开始前查一次前提 `guard`；执行期间每 `checkpoint_ms`（默认 200，`0` = 只在开始前）在本机再查一次，不满足就立即急停（实测约 20 ms 生效，连同已经传上去的段一起清掉）并报 `guard_failed`，带当时执行到第几段（`segment`，从 1 起）。巡检只读本机窗口信息，不打断设备。
 - **流水线**：同步点之外，段一产出就下发（队列满了才等），设备连续执行，段与段之间没有往返空档。
@@ -180,6 +185,7 @@ dev.stop()                                               # 任何时候：立即
 | `bad_plan` `bad_text` | 计划格式或文字不合法 |
 | `not_reached` | 闭环指向在上限步数内没到达 |
 | `busy` | 共用租约冲突：本会话要独占而有别的程序在借，或别的程序正独占（带 `holders`） |
+| `wrong_usb_mode` | 设备在手柄模式（USB 模式 `xinput`），没有键盘鼠标：什么都不发，`message` 写怎么切回（`dev.usb("hid")`） |
 | 硬件层的码 | `hid_locked` `not_mounted` `hid_stopped` `hid_lease_expired` `unreachable` 等，原样透出（设备队列满时 SDK 自己等空间再传，不报 `queue_full`） |
 
 ## 7. 给 Agent（MCP，`stick-sdk-mcp`）
@@ -193,6 +199,7 @@ dev.stop()                                               # 任何时候：立即
 | `stop` | 立即急停 |
 
 - 工具描述写清：会真的操作电脑；坐标是屏幕物理像素，或带 `frame` 的单位坐标。
+- 这里不加手柄与宏的工具：硬件层 `stick-mcp` 已经有 `stick_usb`、`stick_pad_send`、`stick_macro_*`，Agent 直接用它们；instructions 里写明本服务的工具要 USB 模式 `hid`。
 - 原 `stick_sdk_type` / `move` / `point` / `click` / `drag` 已并入上表并删除（待定 10 解决）。
 
 ## 8. 测试
@@ -223,7 +230,9 @@ stick_sdk/
   screen.py      显示器、窗口、Frame、DPI
   plan.py        编排器、步骤、JSON 双向、校验（docs/plan-schema.json）
   compile.py     坐标换算、指向策略、风格、收尾、分段
-  run.py         会话 connect()、执行、巡检、流水线、结果
+  run.py         会话 connect()、执行、巡检、流水线、结果；USB 模式（Session.usb）
+  pad.py         手柄（Session.pad）：硬件层 stick.pad 的薄封装
+  macros.py      设备上的宏（Session.macros）：硬件层 stick.webops.macro_* 的薄封装
   humanize.py    现有：拟人模型
   pointing.py    相对闭环指向：增益模型、边缘点（原 intents.py 已删除）
   mcp_server.py  第 7 节的工具

@@ -18,7 +18,8 @@ import pytest
 DOC = Path(__file__).resolve().parent.parent / "docs" / "api.md"
 
 MODULES = ["stick_sdk", "stick_sdk.plan", "stick_sdk.run", "stick_sdk.screen", "stick_sdk.compile",
-           "stick_sdk.pointing", "stick_sdk.humanize", "stick_sdk.sim", "stick_sdk.viz", "stick_sdk.gainstore"]
+           "stick_sdk.pointing", "stick_sdk.humanize", "stick_sdk.sim", "stick_sdk.viz", "stick_sdk.gainstore",
+           "stick_sdk.pad", "stick_sdk.macros"]
 OPTIONAL = {"stick_sdk.sim", "stick_sdk.viz", "stick_sdk.gainstore"}   # 并行开发中：没有时跳过
 
 # 不写进参考的公开名字："模块.名字" → 原因

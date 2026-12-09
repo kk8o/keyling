@@ -49,7 +49,9 @@ INSTRUCTIONS = f"""键灵的软件层 SDK（stick-sdk）：按屏幕坐标移动
 - 自动解锁、执行中续期，结束（正常、出错、急停）一定松开全部并上锁；不用先 stick_hid_arm。
 - 打字前确认目标电脑的输入法是英文：中文输入法在中文模式时会把英文字母吞进候选框。
 - stop 是急停（清队列、松开、上锁）；硬件层 stick-mcp 的 stick_stop 是停设备上的 Lua 应用，两者不同。
-- 风格默认 {{"kind":"robot"}}（精确快速）；要像人用 {{"kind":"human","wpm":55,"typos":0,"think":[150,600],"seed":N}}。"""
+- 风格默认 {{"kind":"robot"}}（精确快速）；要像人用 {{"kind":"human","wpm":55,"typos":0,"think":[150,600],"seed":N}}。
+- 这里的工具都按键盘鼠标发，要设备的 USB 模式是 hid；设备在手柄模式（xinput，只当一个 XInput 手柄）时它们报 wrong_usb_mode。
+  手柄动作走硬件层 stick-mcp 的 stick_pad_send，手柄宏走 stick_macro_*，切换模式用 stick_usb；写 Python 用 session.pad / session.macros。"""
 
 mcp = MCPServer("stick-sdk", instructions=INSTRUCTIONS)
 

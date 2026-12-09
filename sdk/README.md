@@ -7,7 +7,7 @@ esp-stick 之上的软件层。esp-stick 只做最纯粹的硬件层：设备按
 | 层 | 仓库 | 管什么 |
 |---|---|---|
 | 硬件层 | 仓库根目录 | 固件、设备协议、时间线格式（`stick.hidtl`）与分批下发（`stick.ops.hid_play`）、解锁与急停 |
-| 软件层 | `sdk/`（本目录） | 意图层（会话、计划、编译、执行：`stick_sdk`）、拟人模型（`stick_sdk.humanize`）、MCP 工具（`stick-sdk-mcp`） |
+| 软件层 | `sdk/`（本目录） | 意图层（会话、计划、编译、执行：`stick_sdk`）、拟人模型（`stick_sdk.humanize`）、MCP 工具（`stick-sdk-mcp`）；手柄与设备上的宏的 Python 入口（`dev.pad`、`dev.macros`） |
 
 依赖关系是单向的：本包引用硬件层的 Python 包 `stick`（`pyproject.toml` 里按路径引用 `../host`），硬件层不知道本包存在。
 
@@ -148,6 +148,58 @@ Agent 推荐流程（也写在 MCP 的 instructions 里）：
 
 原来的意图级接口 `stick_sdk.intents`（`hid_type` / `hid_point` 等）与 MCP 旧工具 `stick_sdk_type` / `_move` / `_point` / `_click` / `_drag`
 已删除：打字用计划的 `type` 步骤（要像人就 `style=Human(...)`），按像素指向用 `move_to` / `click`（副屏自动闭环）。
+
+## 手柄
+
+设备的 USB 模式切到 `xinput` 后，整个设备只当一个 XInput 手柄（与 Xbox 360 手柄兼容），这时没有键盘鼠标，上面按屏幕坐标的计划用不了
+（报 `wrong_usb_mode`，提示切回 `hid`）。手柄从会话的 `dev.pad` 发，动作的写法与硬件层 `stick pad-send`、MCP `stick_pad_send`、
+手柄宏的步骤是同一套（仓库 `docs/pad-actions.md`）；`dev.pad` 只是硬件层 `stick.pad` 的薄封装，加上会话该管的解锁与收尾。
+
+```python
+from stick_sdk import connect
+
+with connect() as dev:
+    dev.usb("xinput")                                     # 切到手柄模式：设备重启，等它回来才返回；已经是就什么都不做
+    dev.pad.press("a")                                    # 按一下 A
+    dev.pad.send([{"stick": "left", "dir": "up", "dur": 300},          # 300 毫秒把左摇杆推到正上方
+                  {"wait": 1000},
+                  {"circle": "right", "turns": 2, "dur": 1500},        # 右摇杆转两圈
+                  {"neutral": True}])                                  # 全部回中
+    print(dev.pad.state())                                # 电脑现在读到的：按着的键、扳机、摇杆
+    dev.usb("hid")                                        # 用完切回键盘鼠标
+```
+
+- `send(actions)` 发一串动作并等做完；`press` / `hold` / `release` / `stick` / `trigger` / `neutral` 各拼一个动作；
+  `send(..., dry_run=True)` 只算不发（时长、每条通道在什么时刻做什么）；`send(..., replace=True)` 换掉设备上正在做的。
+- 推住、按住会保持，但约 30 秒没有新动作设备会自己回中。要一直做下去，让这一串以 `"until"` 结束
+  （如 `{"circle": "right", "period": 400, "dur": "until"}`）：会话在后台替它给租约续期，最长 `hold_max` 秒。
+- `dev.pad.stop()` 回中并上锁；`with` 退出时也一样。急停仍是 `dev.stop()`。
+- 会真的让插着的电脑收到手柄输入，前台的游戏会响应。
+
+## 宏
+
+设备上的宏播放器播的宏（宏 JSON 见仓库 `docs/web.md` 第 7 节）从会话的 `dev.macros` 管，是硬件层 `stick macro …` 的薄封装。
+键盘宏只在 USB 模式 `hid` 下列出与运行，手柄宏（顶层 `"kind": "gamepad"`，步骤就是上面的手柄动作）只在 `xinput` 下。
+
+```python
+from stick_sdk import connect
+
+jump = {"name": "连跳", "kind": "gamepad", "mode": "once",
+        "steps": [{"btn": "a"}, {"wait": "10f"}, {"btn": "a"}, {"neutral": True}]}
+
+with connect() as dev:
+    print(dev.macros.check(jump))                         # 本机校验：错误列表，空 = 合法
+    dev.macros.put(jump)                                  # 上传到设备
+    print(dev.macros.plan(name="连跳")["trace"])           # 试走：每步会做什么，不按键
+    dev.macros.select("连跳")                              # 设为当前宏：之后单击 BOOT 就运行
+    dev.macros.run("连跳")                                 # 现在就试运行一遍（会真的发手柄输入）
+```
+
+另有 `list()`（默认只列和当前 USB 模式同种的）、`get(name)`、`stop()`、`delete(name)`。宏由设备自己播，不占会话的解锁租约，
+会话退出不打断正在播的宏。全部签名见 [`docs/api.md`](docs/api.md) 第 14 节。
+
+MCP 这边没有另加工具：`stick-sdk-mcp` 只有键盘鼠标的屏幕工具（要 USB 模式 `hid`）；手柄与宏给 Agent 用硬件层 `stick-mcp` 的
+`stick_usb`、`stick_pad_send`、`stick_macro_*`。
 
 ## 模型
 

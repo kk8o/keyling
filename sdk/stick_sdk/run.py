@@ -6,6 +6,8 @@ with connect() as dev:  —— 建会话不解锁；执行计划时按需解锁�
 收尾时还有别的程序（如无限工坊的本机扩展）登记在用，就只删自己的登记、不上锁，不把它按着的键松掉。
 设备连接是惰性的：只编译（dry_run）、坏计划都不碰设备。
 设备不在本机（device_local 为 False）时，用了 guard 或窗口 frame 的计划一律先报 not_local（查的是本机窗口，不是设备那台）。
+按屏幕坐标的计划要设备的 USB 模式是 hid（键盘鼠标）；手柄模式（xinput）下报 wrong_usb_mode，手柄走 Session.pad（pad.py），
+设备上的宏走 Session.macros（macros.py），切换模式用 Session.usb。
 
 执行（Session.run）：
     0. 设备不在本机而计划用了 guard / 窗口 frame：报 not_local，什么都不做。
@@ -26,11 +28,14 @@ import time
 from typing import Callable, Optional
 
 from stick import hidtl, ops
+from stick import pad as hpad
 from stick.client import Client, StickError
 from stick.hidshare import HidShareError, SharedHid
 
 from . import gainstore
 from .compile import Caps, Compiled, Segment, Sync, compile_plan, iter_compile, step_one_based
+from .macros import Macros
+from .pad import Pad
 from .plan import Plan, Robot, Style
 from .pointing import GainModel
 from .screen import Frame, Screen
@@ -45,6 +50,9 @@ POLL_S = 0.1          # 执行中查 GET /v1/hid 的间隔
 DONE_POLL_S = 0.02    # 过了规划结束时刻还没执行完，每隔这么久查一次
 WAIT_GRACE_S = 10.0   # 规划结束后再等这么久还没执行完算超时
 SYNC_SETTLE_S = 0.02  # 同步点：设备报执行完后再等这么久才读光标（等系统处理完最后一帧）
+USB_WAIT_S = 40.0     # 切 USB 模式后等设备重新上线最多这么久
+USB_MOUNT_S = 8.0     # 重新上线后再等电脑认到它（mounted）最多这么久
+USB_POLL_S = 0.2
 
 
 def new_run_id() -> str:
@@ -57,6 +65,11 @@ NOT_LOCAL_MSG = ("设备没插在跑本程序的这台电脑上（插在另一�
                  "窗口，不是设备那台电脑的，前台检查会在这里「通过」、按键却打进那台电脑的前台窗口，所以这份计划不执行。"
                  "改法：把设备插到跑 SDK 的这台电脑上，或在设备插着的那台电脑上运行 SDK；"
                  "或者去掉 guard 与窗口 frame，改用设备那台电脑主屏上的物理像素坐标（frame 可用 rect 形式），执行前自己确认那台电脑的前台窗口。")
+
+
+NEED_HID_MSG = ('设备现在是手柄模式（USB 模式 xinput）：只当一个 XInput 手柄，没有键盘鼠标，按屏幕坐标的计划发不出去。'
+                '先切回键盘鼠标：session.usb("hid")（设备会重启；命令行 stick usb hid，MCP 是 stick-mcp 的 stick_usb mode=hid）。'
+                "手柄动作用 session.pad（MCP：stick-mcp 的 stick_pad_send）")
 
 
 def local_only(plan: Plan) -> list[str]:
@@ -258,6 +271,8 @@ class Session:
         self.share_mode = share_mode              # 共用租约的模式：shared，或 exclusive（独占：别人借不到）
         self._connect = connect
         self._share: Optional[SharedHid] = None
+        self._pad: Optional[Pad] = None
+        self._macros: Optional[Macros] = None
         self.screen = screen if screen is not None else Screen()
         self.caps = caps if caps is not None else Caps(self.screen.primary().rect, False)
         self.gain = GainModel()
@@ -312,6 +327,56 @@ class Session:
             self._share = SharedHid(HOLDER, c, mode=self.share_mode, keepalive=False,
                                     lock_fn=lambda: ops.hid_lock(c))
         return self._share
+
+    @property
+    def pad(self) -> Pad:
+        """手柄（USB 模式 xinput）：send / press / hold / release / stick / trigger / neutral / state / stop，见 pad.py。"""
+        if self._pad is None:
+            self._pad = Pad(self)
+        return self._pad
+
+    @property
+    def macros(self) -> Macros:
+        """设备上的宏：list / get / check / put / plan / select / run / stop / delete，见 macros.py。"""
+        if self._macros is None:
+            self._macros = Macros(self)
+        return self._macros
+
+    def usb(self, mode: Optional[str] = None, wait: bool = True, timeout: float = USB_WAIT_S) -> dict:
+        """USB 模式。不给 mode：只看，返回 {"ok","usb","mounted","armed"}。
+        给 hid（键盘鼠标）/ xinput（只当一个 XInput 手柄，没有键盘鼠标）/ serial（调试用的串口，没有 HID）：
+        已经是这个模式就什么都不做（changed: false）；否则先正常收尾（归还租约、上锁：设备解锁着不让切），再切换，
+        设备立即重启。wait=True（默认）等它重新上线、电脑重新认到它再返回（最多 timeout 秒，等不到抛 timeout）；
+        wait=False 发出就返回（mounted 为 None）。返回 {"ok","usb","changed","reboot","mounted","note"}，
+        usb 是设备现在的模式。设备被别的程序解锁着（没走共用租约）时切不了，抛 busy。"""
+        c = self.client
+        st = c.hid()
+        if mode is None:
+            return {"ok": True, "usb": st.get("usb"), "mounted": st.get("mounted"), "armed": st.get("armed")}
+        if mode not in hidtl.USB_MODES:
+            raise StickError("bad_mode", f"USB 模式只认 {' / '.join(hidtl.USB_MODES)}")
+        if st.get("usb") == mode:
+            return {"ok": True, "usb": mode, "changed": False, "reboot": False, "mounted": st.get("mounted")}
+        hpad.release(c)
+        if self._share is not None:
+            self._give_back()
+        u0, t0 = int(c.info().get("uptime_ms") or 0), time.time()
+        r = ops.usb_mode(c, mode)
+        res = {"ok": True, "usb": mode, "changed": True, "reboot": True, "mounted": None, "note": r.get("note")}
+        if not wait:
+            return res
+        end = time.monotonic() + timeout
+        c2, _info = ops.wait_reboot(self._connect or (lambda: c), c, u0, t0, timeout, poll=USB_POLL_S)
+        if c2 is not c:                              # 地址变了：换客户端，共用租约的登记跟着重建
+            self._client, self._share = c2, None
+        st = c2.hid()
+        if mode != "serial":
+            stop = min(end, time.monotonic() + USB_MOUNT_S)
+            while not st.get("mounted") and time.monotonic() < stop:
+                time.sleep(USB_POLL_S)
+                st = c2.hid()
+        res.update(usb=st.get("usb") or mode, mounted=st.get("mounted"))
+        return res
 
     def _note(self, data: bytes) -> None:
         """传上去的段记进共用租约的按住表（归还或进程死后，别人能只松开本会话按下的键）。"""
@@ -395,10 +460,10 @@ class Session:
         return compile_plan(plan, self.screen, self.caps, cursor if cursor is not None else self._cursor(),
                                gain=self.gain)
 
-    def _ensure_armed(self, planned_ms: int) -> dict:
-        """借用共用租约：登记，租约剩余不够（规划时长 + 15 秒，≤ 600）才解锁，只延长不缩短；执行中自己续期。
-        返回解锁前查到的状态。"""
-        need = min(ARM_MAX_S, math.ceil(planned_ms / 1000) + ARM_MARGIN_S)
+    def _ensure_armed(self, planned_ms: int, margin_s: Optional[int] = None) -> dict:
+        """借用共用租约：登记，租约剩余不够（规划时长 + margin_s 秒，省略 = ARM_MARGIN_S，≤ 600）才解锁，只延长不缩短；
+        执行中自己续期。返回解锁前查到的状态。"""
+        need = min(ARM_MAX_S, math.ceil(planned_ms / 1000) + (ARM_MARGIN_S if margin_s is None else margin_s))
         try:
             return self.share.acquire(need)["hid"]
         except HidShareError as e:
@@ -477,6 +542,8 @@ class Session:
 
         try:
             st0 = self._ensure_armed(pre.planned_ms)
+            if st0.get("usb") == "xinput" and hidtl.mode_error(pre.records, "xinput"):
+                raise StickError("wrong_usb_mode", NEED_HID_MSG, data={"usb": "xinput"})
             ex = _Exec(self, plan, run_id, pre.planned_ms, pre.points, st0, checks)
             gen = iter_compile(plan, self.screen, self.caps, cursor, gain=self.gain, seed=pre.seed)
             send = None
@@ -527,8 +594,10 @@ class Session:
                 "syncs": final.syncs, "pointing": final.pointing, "guard_checks": ex.guard_checks,
                 "renewals": ex.renewals}
 
-    def stop(self) -> dict:                      # stick.ops.hid_disarm（立即急停）
-        return ops.hid_disarm(self.client)
+    def stop(self) -> dict:                      # stick.ops.hid_disarm（立即急停；手柄也回中）
+        c = self.client
+        hpad.release(c)                          # 不再替「一直做下去」的手柄动作给租约续期
+        return ops.hid_disarm(c)
 
     def _safe(self, what: str, fn) -> None:
         try:
@@ -540,14 +609,23 @@ class Session:
         """尽力收尾，归还共用租约：没有别的程序登记在用时正常上锁（stick.ops.hid_lock：清网络来源、松开全部、上锁，
         一次请求；不急停，所以不暂停设备上应用的 HID，宏播放器照常响应 BOOT；旧固件回落到 disarm），回复存进 last_lock；
         还有别人在用就只删自己的登记、不上锁，last_lock = {"ok": true, "locked": false, "others": [持有者名]}。
-        没连过设备就什么都不做；任何异常只记日志。"""
+        手柄模式下上锁就是手柄回中；「一直做下去」的手柄动作到此为止。
+        没连过设备、或连过但没借用过租约（只看状态、只管宏：设备上正在播的宏不该被这次上锁打断）就不上锁；
+        任何异常只记日志。"""
         if self._client is None:
             return
         try:
-            r = self.share.release()
-            self.last_lock = r["lock"] if r.get("locked") else {"ok": True, "locked": False, "others": r["others"]}
+            hpad.release(self._client)
+            if self._share is not None:
+                self._give_back()
         except Exception as e:
             log.warning("上锁失败（忽略）：%s", e)
+
+    def _give_back(self) -> dict:
+        """归还共用租约（没有别的程序登记在用就上锁），结果记进 last_lock 并返回。"""
+        r = self.share.release()
+        self.last_lock = r["lock"] if r.get("locked") else {"ok": True, "locked": False, "others": r["others"]}
+        return self.last_lock
 
 
 def device_local(screen: Optional[Screen] = None) -> Optional[bool]:

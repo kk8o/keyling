@@ -19,13 +19,14 @@
 11. [增益存档 gainstore](#11-增益存档-gainstore)
 12. [其他模块](#12-其他模块)：verify、selftest、mcp_server、cli
 13. [错误码](#13-错误码)
+14. [手柄与宏](#14-手柄与宏)：`Pad` `Macros`、USB 模式
 
 ## 1. 约定
 
-- **导入**：常用名字从包顶层导入：`from stick_sdk import connect, Session, Plan, Robot, Human, Screen, Sim`。包顶层的 `__all__` 是 `connect` `run_plan` `device_local` `PlanFailed` `Session` `Plan` `Robot` `Human` `Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `compile_plan` `Caps` `Compiled` `Segment` `GainModel` `Sim`（`Sim` 首次访问时才导入）。其余名字从各自的模块导入。
+- **导入**：常用名字从包顶层导入：`from stick_sdk import connect, Session, Plan, Robot, Human, Screen, Sim`。包顶层的 `__all__` 是 `connect` `run_plan` `device_local` `PlanFailed` `Session` `Pad` `Macros` `Plan` `Robot` `Human` `Screen` `Window` `WindowQuery` `Frame` `Rect` `Display` `compile_plan` `Caps` `Compiled` `Segment` `GainModel` `Sim`（`Sim` 首次访问时才导入）。其余名字从各自的模块导入。
 - **坐标**：屏幕坐标是虚拟桌面的物理像素（主屏（主显示器）左上为 `(0, 0)`，导入 `stick_sdk.screen` 时设为每显示器 DPI 感知 v2）；计划带 `frame` 时，`at` / `path` 是该区域里的单位坐标。点写作 `(x, y)` 元组，JSON 里是 `[x, y]`。
 - **时间**：毫秒；时间线记录是硬件层的 `stick.hidtl.Rec`。
-- **错误**：构造、校验、编译类接口抛 `stick.client.StickError`（`code`、`message`、`data`）；执行类接口（`Session.run`、`run_plan`、`Sim.run_plan`）不抛，返回 `{"ok": false, "error": 码, ...}`；`with dev.plan() as p:` 的写法默认（`check=True`）执行失败抛 `PlanFailed`（`StickError` 的子类，完整结果在 `.result`）。码表见[第 13 节](#13-错误码)。
+- **错误**：构造、校验、编译类接口抛 `stick.client.StickError`（`code`、`message`、`data`）；执行类接口（`Session.run`、`run_plan`、`Sim.run_plan`）不抛，返回 `{"ok": false, "error": 码, ...}`；`with dev.plan() as p:` 的写法默认（`check=True`）执行失败抛 `PlanFailed`（`StickError` 的子类，完整结果在 `.result`）；手柄与宏（`Session.pad`、`Session.macros`、`Session.usb`，[第 14 节](#14-手柄与宏)）是硬件层函数的薄封装，同硬件层一样出错抛 `StickError`。码表见[第 13 节](#13-错误码)。
 - **步骤序号**：返回结果与 `compile_plan` 抛出的错误里，`step` 从 1 起；`Plan.validate` / `Plan.from_json` 直接抛出的错误里，`data["step"]` 是下标，从 0 起。
 - **段号**：返回结果里的段号（`segment`、段标签 `<run>.<段号>`、消息里的「第 N 段」）与段覆盖的步骤（`segments[].steps` = `[第一步, 最后一步]`，含两端）都从 1 起；Python 对象 `Segment.steps` / `owners` 仍是从 0 起的下标（第 6 节）。
 
@@ -157,6 +158,9 @@ Session(client=None, screen=None, caps=None, connect=None, persist_gain=False)
 | `client` | `Client`；第一次访问时连接，没有设备抛 `no_device` |
 | `recorder` | 类属性：`verify` 用的记录器工厂，`None` = `verify.Recorder`（测试注入假事件源） |
 | `device_local` | 设备是否插在本机（`connect` 填）；`None` = 不知道 |
+| `pad` | `Pad`：手柄，设备 USB 模式是 `xinput` 时用（[第 14 节](#14-手柄与宏)） |
+| `macros` | `Macros`：设备上的宏（[第 14 节](#14-手柄与宏)） |
+| `last_lock` | 最近一次收尾上锁的回复；没上锁过为 `None`，还有别的程序在用时是 `{"ok": true, "locked": false, "others": [...]}` |
 
 方法：
 
@@ -164,9 +168,10 @@ Session(client=None, screen=None, caps=None, connect=None, persist_gain=False)
 |---|---|---|
 | `plan(style=None, guard=None, frame=None, checkpoint_ms=200, verify=False, keyset="87", check=True)` | `PlanContext` | 新建编排器；参数同 `Plan` 的字段；`check=True` 时执行失败抛 `PlanFailed` |
 | `compile(plan, cursor=None)` | `Compiled` | 只编译：`compile_plan(plan, screen, caps, 光标, gain)`；同步点假设到达目标，不改增益 |
-| `run(plan)` | `dict` | 预编译 → 查 `guard` → 按需解锁 → 边编译边下发（同步点处读光标闭环），失败返回 `ok:false` |
-| `stop()` | `dict` | 立即急停（清队列、松开、上锁），即 `stick.ops.hid_disarm`；出错抛 `StickError` |
-| `close()` | `None` | 尽力松开全部并上锁（一次请求）；没连过设备就什么都不做；异常只记日志 |
+| `run(plan)` | `dict` | 预编译 → 查 `guard` → 按需解锁 → 边编译边下发（同步点处读光标闭环），失败返回 `ok:false`。设备在手柄模式（USB 模式 `xinput`）时报 `wrong_usb_mode`，什么都不发 |
+| `usb(mode=None, wait=True, timeout=40.0)` | `dict` | USB 模式。不给 `mode` 只看：`{"ok","usb","mounted","armed"}`。给 `"hid"`（键盘鼠标）/ `"xinput"`（只当一个 XInput 手柄）/ `"serial"`（调试用的串口，没有 HID）就切换：已经是这个模式什么都不做（`changed: false`）；否则会话先正常收尾上锁（设备解锁着不让切），再切换，**设备立即重启**。`wait=True` 等它重新上线、电脑重新认到它再返回（最多 `timeout` 秒，等不到抛 `timeout`）。返回 `{"ok","usb","changed","reboot","mounted","note"}`。设备被别的程序解锁着时抛 `busy`；模式名不对抛 `bad_mode` |
+| `stop()` | `dict` | 立即急停（清队列、松开、手柄回中、上锁），即 `stick.ops.hid_disarm`；也不再替「一直做下去」的手柄动作给租约续期。出错抛 `StickError` |
+| `close()` | `None` | 尽力松开全部并上锁（一次请求；手柄模式下就是手柄回中）；没连过设备、或连过但没解锁过（只看状态、只管宏）就不上锁；异常只记日志 |
 
 上下文管理器：`with` 退出时调用 `close()`，不吞异常。
 
@@ -914,7 +919,7 @@ assert humanize.simulate(humanize.plan_drag(200, 0, seed=2))["drags"] == [{"butt
 ### `Sim`
 
 ```python
-Sim(displays=None, windows=(), foreground=None, cursor=None, accel=ACCEL)
+Sim(displays=None, windows=(), foreground=None, cursor=None, accel=ACCEL, usb="hid")
 ```
 
 替身环境。上下文管理器起停假设备的服务（`connect()`、`run_plan()` 没起也会自动起）。
@@ -926,6 +931,7 @@ Sim(displays=None, windows=(), foreground=None, cursor=None, accel=ACCEL)
 | `foreground` | `int \| None` | 前台窗口 hwnd |
 | `cursor` | `(int, int) \| None` | 起始光标；省略 = 主屏中心 |
 | `accel` | 曲线或函数 | 相对移动的加速：每帧计数 → 像素/计数，默认 `ACCEL` |
+| `usb` | `str` | 假设备的 USB 模式：`"hid"`（默认，键盘鼠标）或 `"xinput"`（手柄：`dev.pad` 能用，按屏幕坐标的计划报 `wrong_usb_mode`）。手柄动作在假设备里按真实时间走；手柄状态用 `dev.pad.state()` 看，`summary()` 只管键盘鼠标 |
 
 | 成员 | 返回 | 说明 |
 |---|---|---|
@@ -1131,7 +1137,7 @@ assert gainstore.reset() == 1 and gainstore.entries() == []
 |---|---|---|
 | `stick_sdk.verify` | `Recorder(source=None, settle_s=0.15)`：`start()` `stop()` `verify(records)`，也是上下文管理器；`expected(records) -> Expected`；`compare(expected, events) -> dict` | 本机核对（sdk.md 第 8 节）：执行期间用 Raw Input 只收本设备的输入，结束后与编译出的记录比对；非 Windows 或读不到本设备时 `verify()` 返回 `{"ok": None, "skipped": 原因}`。鼠标步骤的 `mods` 照样进键序列比对；多媒体键（Consumer）不比对，只在 `note` 里写一句 |
 | `stick_sdk.selftest` | `run(session=None, pointer=True, progress=None) -> dict` | 体检，返回 `{"ok","elapsed_ms","checks":[{"name","ok","value","detail","ms"}]}`；检查项见 README「命令行」 |
-| `stick_sdk.mcp_server` | `main()` | MCP 服务 `stick-sdk-mcp`；工具（`screen` `windows` `run_plan` 单步工具 `stop`）见 README |
+| `stick_sdk.mcp_server` | `main()` | MCP 服务 `stick-sdk-mcp`；工具（`screen` `windows` `run_plan` 单步工具 `stop`）见 README。只有键盘鼠标的工具；手柄与宏走硬件层 `stick-mcp` 的 `stick_pad_send`、`stick_macro_*`、`stick_usb` |
 | `stick_sdk.cli` | `main()` | 命令行 `stick-sdk`，见 README |
 
 ## 13. 错误码
@@ -1157,20 +1163,25 @@ SDK 模块的其他码：
 | `bad_args` | `GainModel.from_dict` 档数对不上；`humanize` 参数越界 |
 | `bad_action` | `humanize` 的文字打不出、鼠标键名认不出 |
 | `no_device` | 会话没有设备（`Session` 既没有 `client` 也没有 `connect`），或硬件层还没配对设备 |
+| `wrong_usb_mode` | 设备的 USB 模式和要做的事对不上：按屏幕坐标的计划要 `hid`，`Session.pad` 要 `xinput`。`message` 写怎么切（`Session.usb`），附带 `usb`（当前模式）。什么都不发 |
 
 硬件层透出的码（原样返回）：
 
 | 码 | 含义 |
 |---|---|
 | `hid_locked` | 设备没解锁（会话自动解锁，一般见不到） |
-| `not_mounted` | 设备没作为 HID 枚举：USB 没插、模式不是 hid |
+| `not_mounted` | 电脑没认到设备（键盘鼠标或手柄）：USB 没插，或模式是 serial |
 | `hid_stopped` | 设备被急停（按键、`stop`、别的主机）；带 `stopped` |
 | `hid_lease_expired` | 解锁租约到期，设备已清队列、松开并上锁 |
 | `unreachable` | 连不上设备 |
 | `unknown_device` `ambiguous_device` | 设备编号没配对过；对得上多台或有多台没指定 |
 | `timeout` | 等设备执行超时 |
 | `unsupported` | 固件不支持时间线或 RELEASE_ALL，要先升级 |
-| `bad_action` | 设备拒收某条时间线记录（`timeline` 步骤原样下发时） |
+| `bad_action` | 设备拒收某条时间线记录（`timeline` 步骤原样下发时）；`Pad.send` 的手柄动作写错 |
+| `busy` | `Session.usb` 切换时设备被别的程序解锁着；独占模式下别的程序在借用 |
+| `bad_mode` | `Session.usb` 的模式名不是 `hid` / `xinput` / `serial` |
+| `bad_macro` `conflict` `not_found` | `Macros`：宏不合规（`data["errors"]`）；设备上同名的宏 `rev` 不同（`remote_rev`、`local_rev`）；没有这个宏 |
+| `no_player` `macro_error` | `Macros`：设备上没装宏播放器；播放器报的错（宏读不到、和 USB 模式不同种、应用按键被急停暂停） |
 
 执行失败的结果：
 
@@ -1189,3 +1200,201 @@ SDK 模块的其他码：
 | `segment` `guard_checks` | 执行到第几段（从 1 起）、巡检次数 |
 | `device_local` | 同成功结果 |
 | `stopped` | 设备停下的原因（`{"why": ...}`），没停为 `None` |
+
+## 14. 手柄与宏
+
+设备的 USB 模式是 `xinput` 时，整个设备只当一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标；模式是 `hid` 时相反。所以：
+
+| 会话的入口 | 要的 USB 模式 | 模式不对时 |
+|---|---|---|
+| `dev.plan()` / `dev.run()`（按屏幕坐标的计划） | `hid` | 结果 `error: "wrong_usb_mode"`（`dev.plan()` 抛 `PlanFailed`），`message` 写怎么切回 |
+| `dev.pad`（手柄动作） | `xinput` | 抛 `wrong_usb_mode`，`message` 写怎么切过去 |
+| `dev.macros`（设备上的宏） | 都行 | 只列、只运行和当前模式同种的宏：`hid` 是键盘宏，`xinput` 是手柄宏 |
+
+看与切换模式用 `dev.usb()`（[第 2 节](#session) `Session` 的方法表）：`dev.usb()` 只看；`dev.usb("xinput")` / `dev.usb("hid")` 切换，设备会重启，默认等它重新上线、电脑重新认到它才返回；已经是那个模式就什么都不做。
+
+`Pad` 与 `Macros` 是硬件层（`stick.pad`、`stick.webops`、`stick.macro`）的薄封装，规则都在硬件层：动作的写法与展开见仓库的 `docs/pad-actions.md`，宏 JSON 见 `docs/web.md` 第 7 节。它们成功返回 `dict`（含 `ok`），出错抛 `StickError`，不像 `Session.run` 那样返回 `ok:false`。
+
+### `Pad`
+
+```python
+class Pad            # 不直接构造：用 dev.pad
+```
+
+会话的手柄。解锁走会话的共用租约（同 `Session.run`：按需解锁、只延长不缩短），`with connect()` 退出时回中、上锁。
+
+手柄动作：一个对象是一个动作，键名说做什么、值说对谁做。一串动作里一个做完做下一个。
+
+| 动作 | 含义 |
+|---|---|
+| `{"btn": "a", "dur": "4f"}` | 按一下：按下、按住 `dur`（省略 `"4f"`）、松开 |
+| `{"btn_down": "lb"}` / `{"btn_up": "lb"}` | 只按下 / 只松开 |
+| `{"mash": "a", "hz": 15, "dur": 2000}` | 连发：每秒按 `hz` 下，连按 `dur` |
+| `{"trigger": "rt", "value": 1, "dur": 0}` | 扳机 `lt` / `rt` 压到 `value`（0–1）并保持；`dur` 不为 0 时用这么久压过去 |
+| `{"stick": "left", "dir": "up_right", "r": 0.7, "dur": "5f"}` | 摇杆 `left` / `right` 推到某处并保持。方向写 `dir` 加力度 `r`（0–1），或写 `x`、`y`（各 −1–1，向右、向上为正）；`dur` 不为 0 时滑过去，可带 `"ease": "smooth"` |
+| `{"flick": "left", "dir": "down", "dur": "6f"}` | 拨一下：推到那里，过 `dur` 回中 |
+| `{"motion": "left", "seq": "236", "step": "2f", "hit": "x"}` | 搓招：依次推过 `seq` 里的方向（数字键盘位置，5 是中），最后一个方向上按 `hit` |
+| `{"circle": "right", "turns": 1, "dur": 4000, "r": 0.6}` | 转圈；`dur` 写 `"until"` 时改写 `period`（一圈多久） |
+| `{"wave": ...}` / `{"path": "right", "pts": [[0, 0, 0], [300, 1, 0]]}` | 摆动 / 按点走的轨迹 |
+| `{"neutral": true}` | 全部回中：松开全部键、扳机归零、两个摇杆回中 |
+| `{"wait": 500}` | 等这么久 |
+| `{"together": [[...], [...]]}` | 同时：2–4 条轨，每条是一串动作，一起开始 |
+
+键名：`a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right`。方向名：`up` `down` `left` `right` `up_left` `up_right` `down_left` `down_right`。时长：数字是毫秒，`"4f"` 这样的字符串是帧（按 `fps` 换算）。花时间的动作可带 `"async": true`（不等它做完，和后面的同时做）。连发、转圈、摆动的 `dur` 与 `wait` 可以写 `"until"`（一直做下去，只能是所在那一串的最后一步）。全部字段与取值范围以硬件层为准（`stick.hidtl.from_pad_actions`）。
+
+| 方法 | 返回 | 说明 |
+|---|---|---|
+| `send(actions, *, replace=None, fps=60, deadzone="none", hold_max=60, dry_run=False)` | `dict` | 发一串动作并等做完（`stick.pad.send`）。详见下 |
+| `press(button, dur="4f")` | `dict` | 按一下，= `send([{"btn": button, "dur": dur}])` |
+| `hold(button)` / `release(button)` | `dict` | 按住不放 / 松开，= `btn_down` / `btn_up` |
+| `stick(side, *, dir=None, r=1.0, x=None, y=None, dur=0, ease=None)` | `dict` | 推摇杆并保持：给 `dir`（加 `r`），或给 `x`、`y`（只给一个时另一个是 0）；都不给 = 回中 |
+| `trigger(side, value, dur=0)` | `dict` | 压扳机并保持；`value` 0 是松开 |
+| `neutral()` | `dict` | 全部回中，不上锁 |
+| `state()` | `dict` | 电脑现在读到的手柄（`stick.pad.state`），只读、不解锁 |
+| `stop()` | `dict` | 停下：手柄回中并上锁（正常收尾，不是急停） |
+
+`send` 的参数：
+
+| 参数 | 说明 |
+|---|---|
+| `actions` | 动作列表。写错抛 `bad_action`（`message` 写第几个动作、哪里不对），一个都不发、不解锁 |
+| `replace` | 省略 = 排在设备上正在做的后面；`True` = 替换（排着的扔掉，正在变化的停在当前值，这一批从现在开始，不回中）；`"keep"` = 只扔排着的，正在变化的接着做 |
+| `fps` | 帧数按每秒几帧换算：30 / 60 / 120 |
+| `deadzone` | `"xinput"`：摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；`"none"`：原样发 |
+| `hold_max` | 以 `"until"` 结束时，最长替它给租约续期多少秒（1–600） |
+| `dry_run` | 只算不发，不连设备、不看 USB 模式：返回 `{"ok","dry_run","actions","ms","until","records","steps"}`，`steps` 是每条通道在什么时刻做什么 |
+
+`send` 返回硬件层的结果，常用的键：`ok`、`actions`（几个动作）、`ms`（这批共多久）、`until`（是否以一直做下去结束）、`hold_s`（替它给租约续期最长多久，`until` 时才有）、`hid`（做完时的 `GET /v1/hid`）。
+
+保持多久：
+
+- 推住的摇杆、压住的扳机、按住的键会一直保持，到别的动作接管、`neutral()`、`stop()` 或会话收尾为止。但设备有自己的安全规则：约 30 秒没有新的 `send`，它会自己回中。
+- 要保持更久，让这一串以 `"until"` 结束，如 `[{"btn_down": "a"}, {"wait": "until"}]`。这时 `send` 不等它，后台替它给租约续期，最长 `hold_max` 秒；期间每次 `send` 重新计时；到时间没有新的 `send` 就上锁回中。
+- `stop()`：不再给租约续期，归还会话的租约。没有别的程序在用设备就上锁（排着的清掉、手柄回中），返回 `{"ok": true, "locked": true, ...}`；还有别的程序在用（共用租约）就只回中、不上锁，返回 `{"ok": true, "locked": false, "others": [持有者名]}`。之后再 `send` 会重新解锁。
+- 急停用 `dev.stop()`：手柄同样回中，但会暂停设备上应用的 HID（宏播放器要长按 BOOT 约 1 秒恢复）。
+
+`state()` 的键：`ok`、`mounted`（电脑认到手柄没有）、`armed`、`buttons`（按着的键名）、`lt` `rt`（0–255）、`lx` `ly` `rx` `ry`（−32768–32767，向右、向上为正）、`segs`（正在变化的片段 `{"ch","curve","left_ms"}`，一直做下去的 `left_ms` 为 `null`）、`rumble` `led`（电脑发来的震动与玩家灯）。
+
+错误：`wrong_usb_mode`（设备不在手柄模式，`data["usb"]` 是当前模式；什么都不发、不解锁）、`bad_action`、`bad_args`（`hold_max` 越界）、`not_mounted`（电脑没认到手柄），以及硬件层的 `hid_stopped`、`hid_lease_expired`、`unreachable` 等。
+
+```python run
+from stick_sdk.sim import Sim
+
+with Sim(usb="xinput") as sim, sim.connect() as dev:      # 替身里的假设备在手柄模式
+    assert dev.usb()["usb"] == "xinput"
+    plan = dev.pad.send([{"btn": "a"}, {"circle": "right", "turns": 1, "dur": 400}], dry_run=True)
+    assert plan["ms"] == 67 + 400 and plan["until"] is False     # 只算不发
+
+    dev.pad.hold("lb")
+    dev.pad.trigger("rt", 1)
+    dev.pad.send([{"stick": "left", "dir": "up", "dur": 100}])   # 100 毫秒滑到正上方，推住
+    st = dev.pad.state()
+    assert st["buttons"] == ["lb"] and st["rt"] == 255 and (st["lx"], st["ly"]) == (0, 32767)
+
+    dev.pad.send([{"circle": "right", "period": 300, "dur": "until"}], hold_max=30)   # 一直转，不等它
+    assert dev.pad.state()["segs"][0]["left_ms"] is None
+    r = dev.pad.stop()                                           # 回中、上锁
+    st = dev.pad.state()
+    assert r["locked"] and not st["armed"] and st["buttons"] == [] and st["segs"] == []
+```
+
+模式不对时的两种报错：
+
+```python run
+from stick.client import StickError
+from stick_sdk import PlanFailed
+from stick_sdk.sim import Sim
+
+with Sim() as sim, sim.connect() as dev:                  # 键盘鼠标模式：没有手柄
+    try:
+        dev.pad.press("a")
+    except StickError as e:
+        assert e.code == "wrong_usb_mode" and 'usb("xinput")' in e.message
+
+with Sim(usb="xinput") as sim, sim.connect() as dev:      # 手柄模式：没有键盘鼠标
+    try:
+        with dev.plan() as p:
+            p.type("hi")
+    except PlanFailed as e:
+        assert e.code == "wrong_usb_mode" and 'usb("hid")' in e.message
+```
+
+真设备上（会真的让电脑收到手柄输入，前台的游戏会响应）：
+
+```python
+from stick_sdk import connect
+
+with connect() as dev:
+    dev.usb("xinput")                                     # 设备重启；已经是手柄模式就什么都不做
+    dev.pad.press("a")
+    dev.pad.send([{"stick": "left", "dir": "up", "dur": 300}, {"wait": 1000}, {"neutral": True}])
+    dev.usb("hid")                                        # 用完切回键盘鼠标
+```
+
+### `Macros`
+
+```python
+class Macros         # 不直接构造：用 dev.macros
+```
+
+设备上的宏（由设备上的宏播放器播，应用 `macro`）。宏是一份 JSON：`{"name", "kind"?, "mode": "once" | "loop", "steps": [...]}`。键盘宏的步骤是 `tap` / `text` / `click` 等；手柄宏顶层写 `"kind": "gamepad"`，步骤是上面的手柄动作，另可带 `label`、用 `{"repeat": n, "steps": [...]}`，顶层可写 `fps`、`deadzone`。宏只在同种的 USB 模式下列出与运行。宏由设备自己播，不占会话的解锁租约：只管宏的会话退出时不上锁，不打断正在播的宏。
+
+参数 `sd=True` 指 TF 卡上的宏，否则是设备存储区里的。
+
+| 方法 | 返回 | 说明 |
+|---|---|---|
+| `list(all_kinds=False)` | `dict` | 列宏（`stick.webops.macro_ls`）：`fs`、`sd`（没卡为 `None`）两组，每项带 `name` `kind` `mode` `steps` `expanded` `rev` `current`；另有 `current`（当前宏）、`player`（播放器状态）、`usb`、`kind`（这次列的种类）、`hidden`（没列出来的另一种有几个）。`all_kinds=True` 两种都列 |
+| `get(name, sd=False)` | `dict` | 取一个宏：`{"ok","name","where","path","size","doc"}`，`doc` 是宏对象；宏有错时多一个 `errors`。没有抛 `not_found` |
+| `check(doc)` | `list[str]` | 本机校验（`stick.macro.check`），不连设备。返回错误列表，每条带位置与改法；空 = 合法 |
+| `put(doc, *, name=None, sd=False, force=False)` | `dict` | 校验后上传。宏名取 `name`，省略取 `doc["name"]`。设备上已有同名的宏时，`doc` 要带它的 `rev`（先 `get` 取回来改），不同抛 `conflict`；`force=True` 覆盖。上传的那份 `rev` 加 1。不合规抛 `bad_macro`（`data["errors"]` 是全部错误） |
+| `plan(doc=None, *, name=None, sd=False, trace=20)` | `dict` | 试走：播放器按真正播放的规则解析、展开，报 `mode`、`objects`、`total`（展开后一轮步数）、`est_ms`、`trace`（前几步各做什么），不按键、不改当前宏。给 `doc`（不上传）或 `name`，二选一 |
+| `select(name, sd=False)` | `dict` | 设为当前宏：之后人单击设备的 BOOT 键就运行它 |
+| `run(name=None, *, sd=False, rounds=None)` | `dict` | 运行：不给 `name` 跑当前宏；给了就试运行那个宏（不改当前宏，跑一遍）。`rounds`（1–20）跑几轮后停。发出命令就返回，不等宏跑完。**会真的按键或发手柄输入** |
+| `stop()` | `dict` | 停下正在跑的宏：`was_running` 说停之前有没有宏在跑 |
+| `delete(name, sd=False)` | `dict` | 删一个宏。没有抛 `not_found` |
+
+`plan`、`select`、`run` 要设备上装着宏播放器；它没在跑会先启动它（前台若是别的应用会被停掉）。没装抛 `no_player`；播放器报的错（宏读不到、和 USB 模式不同种、应用按键被急停暂停）抛 `macro_error`。
+
+```python run
+from stick.client import StickError
+from stick_sdk.sim import Sim
+
+jump = {"name": "连跳", "kind": "gamepad", "mode": "once",
+        "steps": [{"btn": "a"}, {"wait": "10f"}, {"btn": "a"}, {"neutral": True}]}
+fill = {"name": "填单", "steps": [{"tap": "A", "mods": ["ctrl"]}, {"text": "hi"}]}      # 键盘宏
+
+with Sim(usb="xinput") as sim, sim.connect() as dev:
+    m = dev.macros
+    assert m.check(jump) == [] and m.check(fill) == []
+    assert "nope" in m.check({"kind": "gamepad", "steps": [{"btn": "nope"}]})[0]
+
+    assert m.put(jump)["rev"] == 1
+    m.put(fill)
+    ls = m.list()                                         # 手柄模式：只列手柄宏
+    assert [x["name"] for x in ls["fs"]] == ["连跳"] and ls["kind"] == "gamepad" and ls["hidden"] == 1
+    assert len(m.list(all_kinds=True)["fs"]) == 2
+
+    doc = m.get("连跳")["doc"]                            # 改已有的宏：取回来（带 rev）改了再传
+    doc["mode"] = "loop"
+    assert m.put(doc)["rev"] == 2
+    try:
+        m.put(jump)                                       # 不带设备上的 rev：冲突
+    except StickError as e:
+        assert e.code == "conflict"
+
+    m.delete("连跳")
+    assert m.list()["fs"] == []
+```
+
+真设备上：
+
+```python
+from stick_sdk import connect
+
+with connect() as dev:
+    r = dev.macros.plan(name="连跳")                      # 试走：不按键
+    print(r["total"], r["est_ms"], r["trace"])
+    dev.macros.select("连跳")                             # 设为当前：之后单击 BOOT 就运行
+    dev.macros.run("连跳", rounds=2)                      # 现在就跑两轮
+    dev.macros.stop()
+```

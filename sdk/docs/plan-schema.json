@@ -115,13 +115,13 @@
         "op": {
           "oneOf": [
             {"enum": ["nop", "key_down", "key_up", "move", "btn_down", "btn_up", "wheel", "release_all", "consumer", "abs_x", "moveto",
-                      "pad_down", "pad_up", "pad_trigger", "pad_stick_x", "pad_stick"]},
-            {"type": "integer", "minimum": 0, "maximum": 15}
+                      "pad_down", "pad_up", "pad_trigger", "pad_stick_x", "pad_stick", "pad_seg", "pad_data"]},
+            {"type": "integer", "minimum": 0, "maximum": 17}
           ]
         },
         "a": {"type": "integer", "minimum": 0, "maximum": 255, "default": 0},
         "b": {"type": "integer", "minimum": -127, "maximum": 255, "default": 0},
-        "c": {"type": "integer", "minimum": -128, "maximum": 127, "default": 0}
+        "c": {"type": "integer", "minimum": -128, "maximum": 255, "default": 0}
       }
     },
 
