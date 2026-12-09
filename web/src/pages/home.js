@@ -78,8 +78,10 @@ export default function Home({ pair }) {
   const info = s.info;
   if (!info) return html`<div class="empty">${s.online ? L('读取设备信息…', 'Reading device info…') : L('连不上设备', "Can't reach the device")}</div>`;
   const ip = info.wifi?.ip || location.host;
-  const prompt = L(`我有一个键灵（Keyling）可编程键盘，地址 http://${ip} 。请先读 http://${ip}/llms.txt ，按里面的步骤接入它的 MCP；配对时我会按设备上的 BOOT 键。`,
-    `I have a Keyling programmable keyboard at http://${ip}. Read http://${ip}/llms.en.txt first and follow its steps to connect to its MCP. When it asks to pair, I'll press the BOOT button on the device.`);
+  // 给 Agent 的那句话跟 USB 模式走：先说清现在是键盘鼠标还是手柄，它读 llms.txt 时就知道该用哪一套工具
+  const usb = info.hid?.usb;
+  const prompt = L(`我有一个键灵（Keyling）可编程键盘，${usb === 'xinput' ? '现在切在手柄模式（电脑认到的是一个 XInput 手柄，没有键盘鼠标）' : usb === 'hid' ? '现在是键盘鼠标模式（也能切成手柄）' : '能当键盘鼠标，也能切成手柄'}，地址 http://${ip} 。请先读 http://${ip}/llms.txt ，按里面的步骤接入它的 MCP；配对时我会按设备上的 BOOT 键。`,
+    `I have a Keyling programmable keyboard at http://${ip}. ${usb === 'xinput' ? 'It is in gamepad mode right now (the computer sees an XInput gamepad, with no keyboard or mouse).' : usb === 'hid' ? 'It is in keyboard and mouse mode right now and can also switch to a gamepad.' : 'It works as a keyboard and mouse and can also switch to a gamepad.'} Read http://${ip}/llms.en.txt first and follow its steps to connect to its MCP. When it asks to pair, I'll press the BOOT button on the device.`);
   return html`
     ${!s.paired && html`<div class="note" style="margin-bottom:14px"><${Icon} n="key" cls="warn" /><span class="grow">${L('这个浏览器还没配对：能看状态，改宏、调接口要先配对。',
         "This browser isn't paired. You can view status; pair to edit macros or call the API.")}</span>
