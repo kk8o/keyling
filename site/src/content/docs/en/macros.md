@@ -135,8 +135,34 @@ Macro-only extensions:
 | `"label"` | Allowed on any step, up to 24 bytes, shown on the screen when that step runs |
 | Long waits and text | `wait` up to 600000 ms (API: 5000), `text` up to 1000 characters (API: 256) |
 
-- Top-level fields: `name`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
+- Top-level fields: `name`, `kind`, `mode`, `author`, `rev`, `note`, `steps`. Any extra field is an error.
 - `rev` is a revision number that goes up by 1 on every save; it is used to detect conflicts.
+
+### Gamepad macros
+
+When the device is switched to gamepad mode (XInput), the computer sees a gamepad, and only **gamepad macros** are shown and can run; in keyboard and mouse mode only keyboard macros are. The keyboard and gamepad icons at the right of the web app's top bar show the current mode; click the other one to switch (the device restarts, about 5 seconds).
+
+A gamepad macro has `"kind":"gamepad"` at the top level. You build it with blocks in the same editor as a keyboard macro; the toolbox shows Gamepad blocks instead:
+
+```json
+{"name": "Fireball", "kind": "gamepad", "steps": [
+  {"stick": "left", "x": 0, "y": -1},
+  {"stick": "left", "x": 0.71, "y": -0.71, "ms": 80},
+  {"stick": "left", "x": 1, "y": 0, "ms": 80},
+  {"btn": "x"},
+  {"neutral": true}
+]}
+```
+
+| Step | Meaning |
+|---|---|
+| `{"btn":"a","ms":60}` | Press a button and hold it for `ms` milliseconds (default 60). Names: `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right` |
+| `{"btn_down":"lb"}` / `{"btn_up":"lb"}` | Hold / let go of a button |
+| `{"trigger":"rt","value":1}` | Pull trigger `lt` / `rt` to 0–1 |
+| `{"stick":"left","x":0.7,"y":-0.7,"ms":80}` | Push stick `left` / `right` to (x, y), each −1 to 1, right and up positive; `ms` glides there from the previous position, omitted means at once. In the editor, pick the point on the dial |
+| `{"neutral":true}` | Release all buttons, zero the triggers, center both sticks |
+
+Both kinds can use `wait` and `repeat`. A keyboard macro can't contain gamepad steps, and a gamepad macro can't contain keyboard or mouse steps. When a macro stops or fails, the gamepad is reset to neutral.
 
 ### Limits
 

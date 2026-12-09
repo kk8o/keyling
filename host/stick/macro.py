@@ -36,12 +36,22 @@ BUTTONS = tuple(hidtl.BUTTONS)
 MEDIA = tuple(hidtl.MEDIA)
 MODS = tuple(hidtl.MODS)                       # ctrl shift alt gui rctrl rshift ralt rgui
 KEYS87 = tuple(hidtl.KEYS_87_NAMES)            # 规范写法（大写）
-TOP_KEYS = ("name", "mode", "author", "rev", "note", "steps")
+TOP_KEYS = ("name", "kind", "mode", "author", "rev", "note", "steps")
+# 宏的种类（12-09）：键盘宏（键盘鼠标，USB 模式 hid）/ 手柄宏（USB 模式 xinput）；不写是键盘宏（以前的宏不用改）
+MACRO_KINDS = ("keyboard", "gamepad")
+USB_OF_KIND = {"keyboard": "hid", "gamepad": "xinput"}
 # 步骤种类，顺序同 macro-format.js 的 KINDS
 KINDS = ("tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
-         "wait", "repeat")
+         "wait", "repeat", "btn", "btn_down", "btn_up", "trigger", "stick", "neutral")
+# 只在键盘宏 / 只在手柄宏里的步骤；wait、repeat 两种宏都有
+PAD_KINDS = ("btn", "btn_down", "btn_up", "trigger", "stick", "neutral")
+COMMON_KINDS = ("wait", "repeat")
+KB_KINDS = tuple(k for k in KINDS if k not in PAD_KINDS and k not in COMMON_KINDS)
 # 步骤里除了类型键与 label 还允许的字段
-EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"}}
+EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"},
+         "btn": {"ms"}, "trigger": {"value"}, "stick": {"x", "y", "ms"}}
+PAD_BUTTONS = tuple(hidtl.PAD_BUTTONS)       # a b x y lb rb ls rs start back guide dpad_*（不分大小写）
+PAD_MS_MAX = hidtl.PAD_HOLD_MAX              # btn 按住 / stick 推过去的时长上限（毫秒）
 # 不认识的步骤键 → 该写成什么（只用来给出改法，不自动改）
 RENAMED = {"key": "tap + mods", "type": "text", "scroll": "wheel"}
 
@@ -228,7 +238,11 @@ def _key_why(v, field: str, allow_all: bool = False) -> Optional[str]:
     return f"未知键名 {v}（只认标准 87 键" + ("，或 all" if allow_all else "") + "）"
 
 
-def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) -> None:
+def _unit(v, lo: float) -> bool:
+    return _num(v) and lo <= v <= 1
+
+
+def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int], mkind: str = "keyboard") -> None:
     counter[0] += 1
     if not isinstance(s, dict):
         errs.append(f"{path}：步骤要是对象")
@@ -246,6 +260,10 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
         return
     k = kinds[0]
     v = s[k]
+    if mkind == "gamepad" and k in KB_KINDS:
+        errs.append(f"{path}：手柄宏里不能有键盘鼠标步骤 {k}（手柄宏只用 {' / '.join(PAD_KINDS + COMMON_KINDS)}）")
+    elif mkind == "keyboard" and k in PAD_KINDS:
+        errs.append(f"{path}：键盘宏里不能有手柄步骤 {k}（要做手柄宏，顶层写 \"kind\":\"gamepad\"）")
     extra = set(s) - {k, "label"} - EXTRA.get(k, set())
     if extra:
         errs.append(f"{path}：多余字段 {', '.join(sorted(extra))}")
@@ -319,7 +337,28 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int]) 
             errs.append(f"{path}.steps：repeat 要带非空的 steps 数组")
             return
         for i, x in enumerate(sub):            # 超了层数也往里数（步骤对象总数同网页的算法）
-            _step_errors(x, f"{path}.steps[{i}]", depth + 1, errs, counter)
+            _step_errors(x, f"{path}.steps[{i}]", depth + 1, errs, counter, mkind)
+    elif k in ("btn", "btn_down", "btn_up"):
+        if not _ci_in(v, PAD_BUTTONS):
+            errs.append(f"{path}：{k} 只认手柄键 {' '.join(PAD_BUTTONS)}")
+        if k == "btn" and "ms" in s and not (_int(s["ms"]) and 0 <= s["ms"] <= PAD_MS_MAX):
+            errs.append(f"{path}.ms：按住多久要是 0–{PAD_MS_MAX} 的整数毫秒")
+    elif k == "trigger":
+        if not _ci_in(v, ("lt", "rt")):
+            errs.append(f"{path}：trigger 只认 lt / rt")
+        if "value" not in s or not _unit(s["value"], 0):
+            errs.append(f"{path}.value：扳机要写 0–1 的数（0 松开，1 压到底）")
+    elif k == "stick":
+        if not _ci_in(v, ("left", "right")):
+            errs.append(f"{path}：stick 只认 left / right")
+        for ax in ("x", "y"):
+            if ax not in s or not _unit(s[ax], -1):
+                errs.append(f"{path}.{ax}：要写 −1–1 的数（向右、向上为正）")
+        if "ms" in s and not (_int(s["ms"]) and 0 <= s["ms"] <= PAD_MS_MAX):
+            errs.append(f"{path}.ms：推过去用时要是 0–{PAD_MS_MAX} 的整数毫秒")
+    elif k == "neutral":
+        if v is not True:
+            errs.append(f"{path}：neutral 写 true")
 
 
 def _fix(old: str, v) -> str:
@@ -350,6 +389,9 @@ def check(doc: Any) -> list[str]:
         why = check_name(doc["name"])
         if why:
             errs.append(f"name：{why}")
+    if "kind" in doc and doc["kind"] not in MACRO_KINDS:
+        errs.append(f"kind：只认 {' / '.join(MACRO_KINDS)}（不写是 keyboard）")
+    mkind = doc.get("kind") if doc.get("kind") in MACRO_KINDS else "keyboard"
     if "mode" in doc and doc["mode"] not in MODES:
         errs.append(f"mode：只认 {' / '.join(MODES)}")
     if "author" in doc and doc["author"] not in AUTHORS:
@@ -364,7 +406,7 @@ def check(doc: Any) -> list[str]:
     else:
         counter = [0]
         for i, s in enumerate(steps):
-            _step_errors(s, f"steps[{i}]", 0, errs, counter)
+            _step_errors(s, f"steps[{i}]", 0, errs, counter, mkind)
         if counter[0] > STEPS_MAX:
             errs.append(f"steps：展开前共 {counter[0]} 个步骤对象，最多 {STEPS_MAX}")
     size = len(compact(doc))
@@ -398,8 +440,14 @@ def expand_count(doc: dict) -> int:
 
 def summary(doc: dict) -> dict:
     """列表里显示的摘要：mode、author、rev、步数、展开后步数。"""
-    return {"mode": doc.get("mode", "once"), "author": doc.get("author"), "rev": doc.get("rev"),
+    return {"kind": kind_of(doc), "mode": doc.get("mode", "once"), "author": doc.get("author"), "rev": doc.get("rev"),
             "steps": count_steps(doc), "expanded": expand_count(doc), "note": doc.get("note") or ""}
+
+
+def kind_of(doc) -> str:
+    """宏的种类：顶层 kind，不写或写错按 keyboard。"""
+    k = doc.get("kind") if isinstance(doc, dict) else None
+    return k if k in MACRO_KINDS else "keyboard"
 
 
 def web_tables() -> dict:
@@ -415,9 +463,11 @@ def web_tables() -> dict:
         "shifted": "".join(sorted(ch for ch, sh in asc.items() if sh)),
         "buttons": list(BUTTONS),
         "media": list(MEDIA),
+        "pad_buttons": list(PAD_BUTTONS),
+        "kinds": {"keyboard": list(KB_KINDS), "gamepad": list(PAD_KINDS), "common": list(COMMON_KINDS)},
         "limits": {"steps": STEPS_MAX, "file": FILE_MAX, "depth": DEPTH_MAX, "repeat": REPEAT_MAX, "label": LABEL_MAX,
                    "name": NAME_MAX, "note": NOTE_MAX, "type": TEXT_MAX, "wait": WAIT_MAX, "move": MOVE_MAX,
-                   "wheel": WHEEL_MAX, "click_n": CLICK_N_MAX},
+                   "wheel": WHEEL_MAX, "click_n": CLICK_N_MAX, "pad_ms": PAD_MS_MAX},
     }
 
 

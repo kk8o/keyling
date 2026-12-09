@@ -29,6 +29,16 @@
    "x-max-bytes": 48,
    "pattern": "^(?![._ ])(?!.* $)(?![kK][vV]$)[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+$"
   },
+  "kind": {
+   "description": "宏的种类：keyboard 键盘宏（键盘鼠标，USB 模式 hid）/ gamepad 手柄宏（USB 模式 xinput）；省略为 keyboard。只在同模式下显示、能运行",
+   "x-en": {
+    "description": "Macro kind: keyboard (keyboard and mouse, USB mode hid) or gamepad (USB mode xinput); keyboard when omitted. Shown and runnable only in the matching mode"
+   },
+   "enum": [
+    "keyboard",
+    "gamepad"
+   ]
+  },
   "mode": {
    "description": "once 单次 / loop 循环，省略为 once",
    "x-en": {
@@ -506,6 +516,196 @@
      },
      "additionalProperties": false,
      "x-macro-only": true
+    },
+    {
+     "title": "按一下手柄键",
+     "description": "按下、按住 ms 毫秒（省略 60）再松开",
+     "x-en": {
+      "title": "Press a gamepad button",
+      "description": "Press, hold ms milliseconds (60 when omitted), then release"
+     },
+     "type": "object",
+     "required": [
+      "btn"
+     ],
+     "properties": {
+      "btn": {
+       "$ref": "#/$defs/PadButton",
+       "description": "手柄键",
+       "x-en": {
+        "description": "Gamepad button"
+       }
+      },
+      "ms": {
+       "$ref": "#/$defs/PadMs",
+       "description": "按住多久（毫秒）",
+       "x-en": {
+        "description": "How long to hold (ms)"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
+    },
+    {
+     "title": "按住手柄键",
+     "description": "按下不松开，之后用 btn_up 松开",
+     "x-en": {
+      "title": "Hold a gamepad button",
+      "description": "Press without releasing; release later with btn_up"
+     },
+     "type": "object",
+     "required": [
+      "btn_down"
+     ],
+     "properties": {
+      "btn_down": {
+       "$ref": "#/$defs/PadButton",
+       "description": "手柄键",
+       "x-en": {
+        "description": "Gamepad button"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
+    },
+    {
+     "title": "松开手柄键",
+     "description": "松开按住的手柄键",
+     "x-en": {
+      "title": "Release a gamepad button",
+      "description": "Release a held gamepad button"
+     },
+     "type": "object",
+     "required": [
+      "btn_up"
+     ],
+     "properties": {
+      "btn_up": {
+       "$ref": "#/$defs/PadButton",
+       "description": "手柄键",
+       "x-en": {
+        "description": "Gamepad button"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
+    },
+    {
+     "title": "扳机",
+     "description": "扳机压到 value（0 松开，1 压到底）",
+     "x-en": {
+      "title": "Trigger",
+      "description": "Pull the trigger to value (0 released, 1 fully pulled)"
+     },
+     "type": "object",
+     "required": [
+      "trigger",
+      "value"
+     ],
+     "properties": {
+      "trigger": {
+       "description": "lt 左 / rt 右",
+       "x-en": {
+        "description": "lt left / rt right"
+       },
+       "enum": [
+        "lt",
+        "rt"
+       ],
+       "x-case-insensitive": true
+      },
+      "value": {
+       "$ref": "#/$defs/Unit"
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
+    },
+    {
+     "title": "摇杆",
+     "description": "摇杆推到 (x, y)，向右、向上为正；带 ms 时在这段时间里从当前位置平滑推过去",
+     "x-en": {
+      "title": "Stick",
+      "description": "Move the stick to (x, y), right and up positive; with ms it glides there from its current position over that time"
+     },
+     "type": "object",
+     "required": [
+      "stick",
+      "x",
+      "y"
+     ],
+     "properties": {
+      "stick": {
+       "description": "left 左 / right 右",
+       "x-en": {
+        "description": "left / right"
+       },
+       "enum": [
+        "left",
+        "right"
+       ],
+       "x-case-insensitive": true
+      },
+      "x": {
+       "$ref": "#/$defs/Axis"
+      },
+      "y": {
+       "$ref": "#/$defs/Axis"
+      },
+      "ms": {
+       "$ref": "#/$defs/PadMs",
+       "description": "推过去用时（毫秒），0 或省略 = 一下推到",
+       "x-en": {
+        "description": "Glide time (ms); 0 or omitted moves at once"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
+    },
+    {
+     "title": "回中",
+     "description": "松开全部手柄键、扳机归零、摇杆回中",
+     "x-en": {
+      "title": "Centre",
+      "description": "Release all buttons, zero the triggers and centre the sticks"
+     },
+     "type": "object",
+     "required": [
+      "neutral"
+     ],
+     "properties": {
+      "neutral": {
+       "const": true,
+       "description": "写 true",
+       "x-en": {
+        "description": "Write true"
+       }
+      },
+      "label": {
+       "$ref": "#/$defs/Label"
+      }
+     },
+     "additionalProperties": false,
+     "x-macro-kind": "gamepad"
     }
    ]
   },
@@ -710,6 +910,59 @@
    "type": "string",
    "x-max-bytes": 24,
    "x-macro-only": true
+  },
+  "PadButton": {
+   "description": "手柄键（USB 模式 xinput，与 Xbox 360 手柄同名）。不分大小写；x-bits 是键位（时间线 pad_down / pad_up 的 a）",
+   "x-en": {
+    "description": "Gamepad button (USB mode xinput, named as on an Xbox 360 controller). Case-insensitive; x-bits are button bits (field a of timeline pad_down / pad_up)"
+   },
+   "type": "string",
+   "enum": [
+    "dpad_up",
+    "dpad_down",
+    "dpad_left",
+    "dpad_right",
+    "start",
+    "back",
+    "ls",
+    "rs",
+    "lb",
+    "rb",
+    "guide",
+    "a",
+    "b",
+    "x",
+    "y"
+   ],
+   "x-case-insensitive": true,
+   "x-from": "openapi.json#/components/schemas/PadButton"
+  },
+  "PadMs": {
+   "description": "毫秒，0–5000",
+   "x-en": {
+    "description": "Milliseconds, 0–5000"
+   },
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 5000
+  },
+  "Unit": {
+   "description": "0–1",
+   "x-en": {
+    "description": "0–1"
+   },
+   "type": "number",
+   "minimum": 0,
+   "maximum": 1
+  },
+  "Axis": {
+   "description": "−1–1（向右、向上为正）",
+   "x-en": {
+    "description": "−1–1 (right and up positive)"
+   },
+   "type": "number",
+   "minimum": -1,
+   "maximum": 1
   }
  },
  "examples": [
@@ -905,6 +1158,70 @@
     },
     {
      "wait": 60000
+    }
+   ]
+  },
+  {
+   "name": "波动拳",
+   "kind": "gamepad",
+   "mode": "once",
+   "author": "blocks",
+   "rev": 1,
+   "steps": [
+    {
+     "stick": "left",
+     "x": 0,
+     "y": -1,
+     "label": "下"
+    },
+    {
+     "stick": "left",
+     "x": 0.71,
+     "y": -0.71,
+     "ms": 80
+    },
+    {
+     "stick": "left",
+     "x": 1,
+     "y": 0,
+     "ms": 80
+    },
+    {
+     "btn": "x",
+     "ms": 60
+    },
+    {
+     "wait": 120
+    },
+    {
+     "trigger": "rt",
+     "value": 1
+    },
+    {
+     "btn_down": "a"
+    },
+    {
+     "wait": [
+      200,
+      400
+     ]
+    },
+    {
+     "btn_up": "a"
+    },
+    {
+     "repeat": 2,
+     "steps": [
+      {
+       "btn": "dpad_up"
+      },
+      {
+       "wait": 50
+      }
+     ]
+    },
+    {
+     "neutral": true
     }
    ]
   }

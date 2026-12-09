@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from stick import macro
+from stick import hidtl, macro
 from stick.paths import ROOT
 
 APP = ROOT / "apps" / "macro"
@@ -297,6 +297,7 @@ function hid.play(s) local r, e = py.hid("play", (s:gsub(".", function(c) return
 function hid.ready() return py.hid_ready() end
 function hid.busy() return py.hid_busy() end
 function hid.paused() return py.hid_paused() end
+function hid.usb() return py.hid_usb() end
 monitor = {set = function(t) chk(py.monitor(t)) end, clear = function() py.monitor(nil) end,
            visible = function() return true end}
 sys = {uptime_ms = function() return py.now() end, id = function() return "stick-fake01" end,
@@ -313,7 +314,7 @@ class Sim:
     """apps/macro/main.lua 跑在假 API 上：时钟、定时器、HID 队列（每帧 8 ms）、kv / fs / sd、监视页、事件。
     规则照 docs/lua.md：fs 名字不能以 . 开头（同 lua_rt.c）、monitor 字段长度、app.emit ≤ 4096 字节。"""
 
-    def __init__(self, fs=None, sd=None, kv=None, ready=True, card=True, deny_prefix="."):
+    def __init__(self, fs=None, sd=None, kv=None, ready=True, card=True, deny_prefix=".", usb="hid"):
         self.lua = lua54.LuaRuntime(unpack_returned_tuples=True)
         self.now = 0
         self.timers = {}      # id → [due, fn, every]
@@ -324,6 +325,7 @@ class Sim:
         self.locked = False
         self.paused = False   # hid.paused()：急停暂停了应用按键
         self.lang = "zh"      # sys.lang()
+        self.usb = usb        # hid.usb()：这次开机的 USB 模式（hid / xinput / serial）
         self.ready, self.card, self.deny_prefix = ready, card, deny_prefix
         self.fs = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (fs or {}).items()}
         self.sd = {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for k, v in (sd or {}).items()}
@@ -466,7 +468,7 @@ class Sim:
             "sd_ready": lambda: sim.card, "sd_read": sd_read, "sd_list": sd_list,
             "hid": hid_call, "hid_ready": lambda: sim.ready and not sim.locked,
             "hid_busy": lambda: sim.now < sim.busy_until,
-            "hid_paused": lambda: sim.paused, "lang": lambda: sim.lang,
+            "hid_paused": lambda: sim.paused, "hid_usb": lambda: sim.usb, "lang": lambda: sim.lang,
             "monitor": monitor, "now": lambda: sim.now,
             "log": lambda lvl, *a: sim.logs.append(f"{lvl} " + " ".join(str(x) for x in a)),
         }
@@ -655,8 +657,8 @@ def test_lua_messages():
     assert s.kv["cur"]["name"] == "填单"                       # 没有当前宏：按名字（UTF-8 字节序）排第一个
     s.msg({"cmd": "select", "name": "填单"})
     s.advance(0)                                              # 载入分几次回调做
-    assert s.evs("selected")[-1] == {"ev": "selected", "name": "填单", "where": "fs", "mode": "once", "total": 12,
-                                     "by": "host"}
+    assert s.evs("selected")[-1] == {"ev": "selected", "name": "填单", "where": "fs", "kind": "keyboard", "mode": "once",
+                                     "total": 12, "by": "host"}
     s.msg({"cmd": "select", "name": "没有"})
     s.advance(0)                                              # 载入分几次回调做
     assert "读不到" in s.evs("error")[-1]["message"] and s.kv["cur"]["name"] == "填单"
@@ -761,3 +763,77 @@ def test_lua_long_names_kept_whole():
     s.press("click")
     s.advance(1)
     assert s.mon["line2"] == "一二三四五六七八"
+
+
+# ---- 手柄宏（kind gamepad，USB 模式 xinput；12-09） ----
+GAMEPAD = {"name": "连招", "kind": "gamepad", "steps": [
+    {"btn": "a", "ms": 80}, {"trigger": "rt", "value": 1}, {"stick": "left", "x": 1, "y": 0, "ms": 32},
+    {"btn_down": "LB"}, {"btn_up": "lb"}, {"neutral": True}]}
+KB = {"name": "保存", "steps": [{"tap": "S", "mods": ["ctrl"]}]}
+
+
+def _plays(s):
+    return [hidtl.decode(x[2]) for x in s.hid_log if x[1] == "play"]
+
+
+def test_lua_gamepad_macro_runs_as_pad_records():
+    s = Sim(fs={"连招.json": GAMEPAD}, usb="xinput")
+    assert s.kv["cur"]["name"] == "连招"
+    s.msg({"cmd": "run"})
+    s.advance(2000)
+    plays = _plays(s)
+    assert [r.op for r in plays[0]] == [hidtl.OP_PAD_DOWN, hidtl.OP_PAD_UP] and plays[0][1].dt == 80
+    assert plays[0][0].a == hidtl.PAD_BUTTONS["a"]
+    assert (plays[1][0].op, plays[1][0].a, plays[1][0].b) == (hidtl.OP_PAD_TRIGGER, 1, 255)
+    stick = plays[2]                                  # 32 ms：每 8 ms 一步，共 4 步（8 条记录），最后到 (1, 0)
+    assert len(stick) == 8 and stick[-2].op == hidtl.OP_PAD_STICK_X
+    assert hidtl.stick_value(stick[-2].b, stick[-2].c) == 32767 and hidtl.stick_value(stick[-1].b, stick[-1].c) == 0
+    assert [r.dt for r in stick[0::2]] == [0, 8, 8, 8]
+    assert plays[3][0].op == hidtl.OP_PAD_DOWN and plays[4][0].op == hidtl.OP_PAD_UP
+    assert plays[5][0].op == hidtl.OP_RELEASE_ALL
+    done = s.evs("done")[-1]
+    assert done["sent_keys"] == 6
+    assert not any(x[1] in ("tap", "down", "up") for x in s.hid_log)
+
+
+def test_lua_kind_must_match_usb_mode():
+    s = Sim(fs={"连招.json": GAMEPAD}, usb="hid")      # 键盘鼠标模式里只有一个手柄宏：不当成当前宏
+    assert not s.evs("selected")
+    s.msg({"cmd": "run", "name": "连招"})
+    s.advance(100)
+    err = s.evs("error")[-1]
+    assert "手柄宏" in err["message"] and not s.hid_log
+    s2 = Sim(fs={"保存.json": KB}, usb="xinput")
+    s2.msg({"cmd": "run", "name": "保存"})
+    s2.advance(100)
+    assert "键盘宏" in s2.evs("error")[-1]["message"] and not s2.hid_log
+
+
+def test_lua_double_click_cycles_only_same_kind():
+    fs = {"a 保存.json": KB, "b 连招.json": GAMEPAD, "c 撤销.json": {"steps": [{"tap": "Z", "mods": ["ctrl"]}]},
+          "d 跳.json": {"kind": "gamepad", "steps": [{"btn": "a"}]}}
+    s = Sim(fs=fs, usb="xinput")
+    s.advance(0)
+    assert s.kv["cur"]["name"] == "b 连招"           # 上次没有当前宏：同种的第一个
+    s.press("double")
+    s.advance(0)
+    assert s.kv["cur"]["name"] == "d 跳"
+    s.press("double")
+    s.advance(0)
+    assert s.kv["cur"]["name"] == "b 连招"           # 绕回来，跳过两个键盘宏
+    k = Sim(fs=fs, usb="hid")
+    k.advance(0)
+    k.press("double")
+    k.advance(0)
+    assert k.kv["cur"]["name"] == "c 撤销"
+
+
+def test_lua_stop_centres_pad():
+    s = Sim(fs={"跳.json": {"kind": "gamepad", "mode": "loop", "steps": [{"btn_down": "a"}, {"wait": 500}]}}, usb="xinput")
+    s.msg({"cmd": "run"})
+    s.advance(100)
+    s.msg({"cmd": "stop"})
+    s.advance(50)
+    assert _plays(s)[-1][0].op == hidtl.OP_RELEASE_ALL
+    assert not any(x[1] == "up" for x in s.hid_log)
+

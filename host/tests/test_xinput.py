@@ -210,3 +210,55 @@ def test_switch_back_to_hid(xclient, fake, key):
     time.sleep(0.6)
     st = ops.hid_state(Client(fake.url, key, timeout=5))
     assert st["usb"] == "hid" and st["pad"] is None
+
+
+# ---- 手柄动作 JSON（hidtl.from_pad_actions，stick pad-send / MCP stick_pad_send 用；12-09） ----
+
+def test_from_pad_actions_records():
+    recs = hidtl.from_pad_actions([{"btn": "A", "ms": 80}, {"trigger": "rt", "value": 1},
+                                   {"stick": "left", "x": 1, "y": 0, "ms": 32}, {"neutral": True}])
+    ops_ = [r.op for r in recs]
+    assert ops_[0] == hidtl.OP_PAD_DOWN and recs[0].dt == 0 and recs[0].a == hidtl.PAD_BUTTONS["a"]
+    up = ops_.index(hidtl.OP_PAD_UP)
+    assert sum(r.dt for r in recs[1:up + 1]) == 80            # 松开在按下之后 80 ms
+    trig = recs[ops_.index(hidtl.OP_PAD_TRIGGER)]
+    assert (trig.a, trig.b & 0xFF) == (1, 255)
+    sx = [r for r in recs if r.op == hidtl.OP_PAD_STICK_X]
+    assert len(sx) == 4 and [r.dt for r in sx[1:]] == [8, 8, 8]   # 32 ms 滑过去：每 8 ms 一步
+    assert hidtl.stick_value(sx[-1].b, sx[-1].c) == 32767
+    assert recs[-1].op == hidtl.OP_RELEASE_ALL
+    assert all(hidtl.check(r) is None for r in recs)        # 每条都过固件同款的记录校验
+
+
+def test_from_pad_actions_glide_starts_where_stick_was():
+    recs = hidtl.from_pad_actions([{"stick": "left", "x": 1, "y": 0}, {"stick": "left", "x": -1, "y": 0, "ms": 16}])
+    xs = [hidtl.stick_value(r.b, r.c) for r in recs if r.op == hidtl.OP_PAD_STICK_X]
+    assert xs == [32767, 0, -32768]                           # 从 1 滑到 −1：中点 0
+
+
+@pytest.mark.parametrize("bad, hint", [
+    ([{"btn": "z"}], "第 1 个动作"), ([{"trigger": "rt", "value": 2}], "第 1 个动作"),
+    ([{"stick": "left", "x": 0}], "第 1 个动作"), ([{"btn": "a", "ms": 6000}], "5000"),
+    ([{"tap": "A"}], "第 1 个动作"), ("a", "列表"),
+])
+def test_from_pad_actions_rejects(bad, hint):
+    with pytest.raises(ValueError, match=hint):
+        hidtl.from_pad_actions(bad)
+
+
+def test_pad_send_drives_fake(xclient):
+    ops.hid_arm(xclient)
+    r = pad.send(xclient, [{"btn_down": "x"}, {"trigger": "lt", "value": 0.5}, {"stick": "right", "x": 0, "y": 1}])
+    assert r["actions"] == 3
+    st = pad.state(xclient)
+    assert st["buttons"] == ["x"] and st["lt"] == 128 and st["ry"] == 32767
+    with pytest.raises(StickError) as e:
+        pad.send(xclient, [{"btn": "nope"}])
+    assert e.value.code == "bad_action"
+
+
+def test_pad_send_needs_xinput(client):
+    ops.hid_arm(client)
+    with pytest.raises(StickError) as e:
+        pad.send(client, [{"btn": "a"}])
+    assert e.value.code == "wrong_usb_mode"

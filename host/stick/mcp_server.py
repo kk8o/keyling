@@ -681,6 +681,21 @@ def stick_pad(action: Annotated[Literal["press", "down", "up", "trigger", "stick
 
 
 @mcp.tool(annotations=DANGER)
+def stick_pad_send(actions: Annotated[list[dict[str, Any]], Field(
+                       description='手柄动作列表，每个一种写法：{"btn":"a","ms"?:60} 按一下（ms 按住多久）；{"btn_down":"a"} / '
+                                   '{"btn_up":"a"}；{"trigger":"lt|rt","value":0–1}；{"stick":"left|right","x":-1–1,"y":-1–1,'
+                                   '"ms"?:0–5000}（向右、向上为正；带 ms 在这段时间里平滑推过去）；{"neutral":true} 全部回中；'
+                                   '{"wait":毫秒}。键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left dpad_right')],
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """危险：发手柄动作（设备 USB 模式 xinput；别的模式 error=wrong_usb_mode）。主机转成时间线下发并等执行完，
+    会真的让插着的电脑收到手柄输入（前台游戏会响应），只在用户要求时用。要先 stick_hid_arm，用完 stick_hid_lock（回中、上锁）。
+    写错 error=bad_action（message 写第几个动作、哪里不对），一个都不发。"""
+    from . import pad
+
+    return _do(lambda: pad.send(_client(device, url, key), actions))
+
+
+@mcp.tool(annotations=DANGER)
 def stick_pad_check(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """手柄回环自检（只在 Windows、设备插在本机、USB 模式 xinput 时）：自己解锁，逐个按 14 个手柄键、压两个扳机、推两个摇杆，
     用 XInputGetState 读回核对（guide 键 XInput 不报，跳过），最后回中、上锁。前台程序会收到这些手柄输入。
@@ -1101,13 +1116,15 @@ Sd = Annotated[bool, Field(description="TF 卡上的（/sd/stick/data/macro/）�
 
 
 @mcp.tool(annotations=RO)
-def stick_macro_ls(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """列宏：fs（设备）与 sd（TF 卡，null = 读不了，原因在 sd_error）两组，每个带 mode、steps（展开前步骤数）、
-    expanded（展开 repeat 后一轮的步数）、rev、author、current；current 是当前宏 {where,name}；
-    player 是宏播放器（应用 macro）状态：installed、running、monitor（监视页上的名字、模式、第几步）。"""
+def stick_macro_ls(all_kinds: Annotated[bool, Field(description="键盘宏、手柄宏都列；默认只列和设备 USB 模式同种的")] = False,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """列宏：fs（设备）与 sd（TF 卡，null = 读不了，原因在 sd_error）两组，每个带 kind（keyboard 键盘宏 / gamepad 手柄宏）、
+    mode、steps（展开前步骤数）、expanded（展开 repeat 后一轮的步数）、rev、author、current；current 是当前宏 {where,name}；
+    player 是宏播放器（应用 macro）状态：installed、running、monitor（监视页上的名字、模式、第几步）。
+    默认只列和设备 USB 模式同种的宏（usb hid → 键盘宏，xinput → 手柄宏）：结果的 kind 是这次列的种类、hidden 是藏起来的个数。"""
     from . import webops
 
-    return _do(lambda: webops.macro_ls(_client(device, url, key)))
+    return _do(lambda: webops.macro_ls(_client(device, url, key), all_kinds=all_kinds))
 
 
 @mcp.tool(annotations=RO)

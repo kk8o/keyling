@@ -119,6 +119,51 @@
   "brightness_up",
   "brightness_down"
  ],
+ "pad_buttons": [
+  "dpad_up",
+  "dpad_down",
+  "dpad_left",
+  "dpad_right",
+  "start",
+  "back",
+  "ls",
+  "rs",
+  "lb",
+  "rb",
+  "guide",
+  "a",
+  "b",
+  "x",
+  "y"
+ ],
+ "kinds": {
+  "keyboard": [
+   "tap",
+   "down",
+   "up",
+   "text",
+   "media",
+   "moveto",
+   "move",
+   "click",
+   "press",
+   "release",
+   "wheel",
+   "hwheel"
+  ],
+  "gamepad": [
+   "btn",
+   "btn_down",
+   "btn_up",
+   "trigger",
+   "stick",
+   "neutral"
+  ],
+  "common": [
+   "wait",
+   "repeat"
+  ]
+ },
  "limits": {
   "steps": 500,
   "file": 16384,
@@ -131,6 +176,7 @@
   "wait": 600000,
   "move": 2000,
   "wheel": 127,
-  "click_n": 10
+  "click_n": 10,
+  "pad_ms": 5000
  }
 }

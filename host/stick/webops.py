@@ -320,8 +320,16 @@ def _player_state(c: Client) -> dict:
     return res
 
 
-def macro_ls(c: Client, detail: bool = True) -> dict:
-    """设备与 TF 卡两组宏（detail 时逐个取 JSON 看 mode / steps / author / rev）、当前宏、播放器状态。"""
+def macro_ls(c: Client, detail: bool = True, all_kinds: bool = False) -> dict:
+    """设备与 TF 卡两组宏（detail 时逐个取 JSON 看 kind / mode / steps / author / rev）、当前宏、播放器状态。
+    默认只列和设备 USB 模式同种的宏（hid → 键盘宏，xinput → 手柄宏；12-09），all_kinds 两种都列；
+    结果带 usb、kind（这次列的种类，all_kinds 时为 None）与 hidden（藏起来的另一种有几个）。读不了的宏照列。"""
+    try:
+        usb = (c.info().get("hid") or {}).get("usb") or "hid"
+    except StickError:
+        usb = "hid"
+    want = None if all_kinds or not detail else ("gamepad" if usb == "xinput" else "keyboard")
+    hidden = 0
     cur = macro_current(c)
     groups: dict = {}
     sd_error = None
@@ -345,8 +353,13 @@ def macro_ls(c: Client, detail: bool = True) -> dict:
                         it["error"] = errs[0]
                 except (ValueError, TypeError, AttributeError):
                     it["error"] = "不是合法的宏 JSON"
+        if want:
+            keep = [it for it in items if it.get("error") or it.get("kind", "keyboard") == want]
+            hidden += len(items) - len(keep)
+            items = keep
         groups[where] = items
-    res = {"ok": True, "fs": groups["fs"], "sd": groups["sd"], "current": cur, "player": _player_state(c)}
+    res = {"ok": True, "fs": groups["fs"], "sd": groups["sd"], "current": cur, "player": _player_state(c),
+           "usb": usb, "kind": want, "hidden": hidden}
     if sd_error:
         res["sd_error"] = sd_error
     return res

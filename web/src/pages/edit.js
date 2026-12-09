@@ -40,7 +40,7 @@ body.bk-dragging{user-select:none;-webkit-user-select:none}
 .bk-canvas>.bk-stack{min-height:60px}
 .bk-hint{font-size:12px;color:var(--t3);padding:6px 4px}
 .bk-b{display:flex;flex-direction:column;align-items:stretch;max-width:100%}
-.bk-kb{--bc:#3478d4}.bk-ms{--bc:#1f8a5b}.bk-tm{--bc:#a96a10}.bk-fl{--bc:#7a63e0}.bk-hat{--bc:#2a8fc4}
+.bk-pd{--bc:#c8503c}.bk-kb{--bc:#3478d4}.bk-ms{--bc:#1f8a5b}.bk-tm{--bc:#a96a10}.bk-fl{--bc:#7a63e0}.bk-hat{--bc:#2a8fc4}
 .bk-row,.bk-foot{position:relative;z-index:0;--nx:14px;--tx:14px}
 .bk-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;min-height:40px;min-width:96px;padding:9px 12px 8px 10px;color:#fff;font-size:14px;font-weight:600;line-height:1.3;user-select:none;-webkit-user-select:none;cursor:grab}
 .bk-row::before,.bk-foot::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--bc);border-radius:6px;
@@ -114,6 +114,15 @@ body.bk-dragging,body.bk-dragging *{cursor:grabbing!important}
 .bk-kbd .k.on{background:var(--accent);color:var(--ink)}
 .bk-kbd .k.md{color:var(--t2)}
 .bk-pad{position:relative;width:300px;max-width:100%;aspect-ratio:16/9;margin:4px 0 10px;border-radius:8px;background:#0b1018 linear-gradient(90deg,transparent 49.8%,rgba(255,255,255,.08) 50%,transparent 50.2%),linear-gradient(transparent 49.6%,rgba(255,255,255,.08) 50%,transparent 50.4%);border:1px solid var(--line);cursor:crosshair;touch-action:none}
+.bk-sep{width:1px;height:18px;background:var(--line);margin:0 4px}.bk-chip .icon{width:14px;height:14px;margin-right:3px}
+.bk-rng{width:110px;accent-color:#fff}
+.bk-stk{display:flex;flex-wrap:wrap;gap:14px;max-width:520px}.bk-stkside{display:flex;flex-direction:column;gap:8px;width:220px;font-size:13px}
+.bk-dial{width:240px;height:240px;max-width:100%;touch-action:none;cursor:crosshair;border-radius:12px;background:#0b1018;outline:none}.bk-dial:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.bk-dial .sq{fill:none;stroke:rgba(255,255,255,.06);stroke-dasharray:3 4}.bk-dial .rim{fill:#111722;stroke:var(--line);stroke-width:1.5}
+.bk-dial .g{stroke:rgba(255,255,255,.09);fill:none}.bk-dial .d{stroke-dasharray:2 4}.bk-dial .dz{fill:rgba(255,190,80,.08);stroke:rgba(255,190,80,.5);stroke-dasharray:3 3}
+.bk-dial .path{stroke:var(--t3);stroke-width:2}.bk-dial .glide{stroke:var(--accent);stroke-dasharray:6 5}.bk-dial .from{fill:none;stroke:var(--t3);stroke-width:2}
+.bk-dial .knob{fill:var(--accent);stroke:#fff;stroke-width:2;filter:drop-shadow(0 0 6px var(--accent))}
+.bk-stkside label input{width:auto;margin:0}.bk-dirs{display:grid;grid-template-columns:repeat(3,38px);gap:4px}.bk-dirs .btn{padding:4px;justify-content:center}
 .bk-pad i{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
 .bk-pop .bk-num{background:var(--surf2);color:var(--t1);border:1px solid var(--line)}
 .bk-menu{position:fixed;right:auto;top:auto;z-index:47}
@@ -145,14 +154,25 @@ const CAT = {
   ms: [() => L('鼠标', 'Mouse'), ['moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel']],
   tm: [() => L('时间', 'Timing'), ['wait', 'waitr']],
   fl: [() => L('流程', 'Flow'), ['repeat']],
+  pd: [() => L('手柄', 'Gamepad'), ['btn', 'btn_down', 'btn_up', 'trigger', 'stick', 'neutral']],
 };
+// 积木箱按宏的种类分（12-09）：键盘宏有键盘、鼠标，手柄宏只有手柄；时间、流程两边都有
+const catsOf = kind => kind === 'gamepad' ? ['pd', 'tm', 'fl'].map(k => [k, CAT[k]]) : Object.entries(CAT).filter(([k]) => k !== 'pd');
 const CATOF = {};
 for (const [c, [, ks]] of Object.entries(CAT)) for (const k of ks) CATOF[k] = c;
 const WORD = {
   tap: ['点按', 'Tap'], down: ['按住', 'Key down'], up: ['松开', 'Key up'], text: ['打字', 'Type'], media: ['多媒体', 'Media'],
   moveto: ['移到', 'Move to'], move: ['移动', 'Move'], click: ['点击', 'Click'], press: ['按住鼠标', 'Mouse down'], release: ['松开鼠标', 'Mouse up'],
   wheel: ['滚轮', 'Scroll'], hwheel: ['横向滚轮', 'H-scroll'], wait: ['等待', 'Wait'], waitr: ['随机等待', 'Random wait'], repeat: ['重复', 'Repeat'],
+  btn: ['按一下手柄', 'Press'], btn_down: ['按住手柄', 'Hold'], btn_up: ['松开手柄', 'Let go'], trigger: ['扳机', 'Trigger'], stick: ['摇杆', 'Stick'], neutral: ['手柄回中', 'Reset pad'],
 };
+const PADL = () => ({ a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', ls: 'LS', rs: 'RS',
+  start: 'Start', back: 'Back', guide: 'Guide', dpad_up: L('十字↑', 'D-pad↑'), dpad_down: L('十字↓', 'D-pad↓'), dpad_left: L('十字←', 'D-pad←'), dpad_right: L('十字→', 'D-pad→') });
+const SIDE = () => ({ left: L('左', 'Left'), right: L('右', 'Right') });
+const f2 = v => (Math.round((v || 0) * 100) / 100).toFixed(2);
+/** 摇杆小圆盘（积木上的缩略图，也用在弹层的方向键上） */
+const Dial = ({ x, y, sz = 15 }) => html`<svg viewBox="-12 -12 24 24" width=${sz} height=${sz} style="flex:none"><circle r="11" fill="none" stroke="currentColor" opacity=".45" />
+  <circle cx=${(x || 0) * 11} cy=${-(y || 0) * 11} r="3.6" fill="currentColor" /></svg>`;
 const word = k => L(...(WORD[k] || ['?', '?']));
 const BTN = () => ({ left: L('左键', 'Left'), right: L('右键', 'Right'), middle: L('中键', 'Middle'), back: L('后退键', 'Back'), forward: L('前进键', 'Forward') });
 const MEDIA = () => ({ volume_up: L('音量加', 'Volume up'), volume_down: L('音量减', 'Volume down'), mute: L('静音', 'Mute'), play_pause: L('播放 / 暂停', 'Play / Pause'),
@@ -197,7 +217,7 @@ function nodeOf(step) {
   if ('repeat' in s) n.kids = (Array.isArray(steps) ? steps : []).map(nodeOf);
   return n;
 }
-const META = ['name', 'mode', 'author', 'rev', 'note'];
+const META = ['name', 'kind', 'mode', 'author', 'rev', 'note'];
 function stateOf(doc) {
   const meta = {};
   for (const k of META) if (k in doc) meta[k] = doc[k];
@@ -263,7 +283,7 @@ const U = ({ t }) => html`<span class="bk-u">${t}</span>`;
 /** 数字：输入时实时写（错了先标红），失焦或回车时按范围收拢 */
 function Num({ v, min, max, dec, on, ro }) {
   const [txt, setTxt] = useState(null);
-  const nm = n => { n = dec ? Math.round(n * 10) / 10 : Math.round(n); return Math.min(max, Math.max(min, n)); };
+  const nm = n => { n = dec ? Math.round(n * 10 ** dec) / 10 ** dec : Math.round(n); return Math.min(max, Math.max(min, n)); };
   const show = txt ?? String(v ?? '');
   if (ro) return html`<span class="bk-fld bk-num">${show}</span>`;
   return html`<input class="bk-fld bk-num" inputmode=${min < 0 ? 'text' : 'decimal'} value=${show} size=${Math.max(2, show.length)}
@@ -308,6 +328,16 @@ function Sentence({ n, c, ro }) {
     case 'wait': return html`${w}${T('wait', s.wait > 5000)}<${Num} v=${s.wait} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${ck('wait')} /><${U} t=${L('毫秒', 'ms')} />`;
     case 'waitr': return html`${w}${T('wait', 1)}<${Num} v=${s.wait[0]} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${(v, co) => set({ wait: [v, s.wait[1]] }, co && 'w' + n.id)} />
       <${U} t=${L('到', 'to')} /><${Num} v=${s.wait[1]} min=${0} max=${V.WAIT_MAX} ro=${ro} on=${(v, co) => set({ wait: [s.wait[0], v] }, co && 'w' + n.id)} /><${U} t=${L('毫秒', 'ms')} />`;
+    case 'btn': return html`${w}${T('btn')}<${Sel} v=${s.btn} opts=${PADL()} on=${ck('btn')} ro=${ro} /><${U} t=${L('按住', 'for')} />${T('ms', 1)}
+      <${Num} v=${s.ms ?? 60} min=${0} max=${V.PAD_MS_MAX} ro=${ro} on=${(v, co) => set({ ms: v === 60 ? undefined : v }, co && 'ms' + n.id)} /><${U} t=${L('毫秒', 'ms')} />`;
+    case 'btn_down': case 'btn_up': return html`${w}${T(k)}<${Sel} v=${s[k]} opts=${PADL()} on=${ck(k)} ro=${ro} />`;
+    case 'trigger': return html`${w}${T('trigger')}<${Sel} v=${s.trigger} opts=${{ lt: L('左 LT', 'Left LT'), rt: L('右 RT', 'Right RT') }} on=${ck('trigger')} ro=${ro} />
+      <${U} t=${L('压到', 'to')} />${!ro && html`<input type="range" class="bk-rng" min="0" max="100" value=${Math.round((s.value ?? 0) * 100)} onInput=${e => set({ value: +e.target.value / 100 }, 'tv' + n.id)} />`}
+      ${T('value')}<${Num} v=${Math.round((s.value ?? 0) * 100)} min=${0} max=${100} ro=${ro} on=${(v, co) => set({ value: v / 100 }, co && 'tv' + n.id)} /><${U} t="%" />`;
+    case 'stick': return html`${w}${T('stick')}<${Sel} v=${s.stick} opts=${SIDE()} on=${ck('stick')} ro=${ro} /><${U} t=${L('推到', 'to')} />
+      <button class="bk-fld bk-pt" disabled=${ro} title=${L('在圆盘上取点', 'Pick on the stick dial')} onClick=${e => c.pop('stick', n.id, e.currentTarget)}><${Dial} x=${s.x} y=${s.y} />${f2(s.x)}, ${f2(s.y)}</button>
+      <${U} t=${L('用', 'over')} />${T('ms', 1)}<${Num} v=${s.ms ?? 0} min=${0} max=${V.PAD_MS_MAX} ro=${ro} on=${(v, co) => set({ ms: v || undefined }, co && 'ms' + n.id)} /><${U} t=${L('毫秒', 'ms')} />`;
+    case 'neutral': return html`${w}${T('neutral', 1)}<${U} t=${L('松开全部手柄键、扳机归零、摇杆回中', 'release all buttons, zero triggers, center sticks')} />`;
     case 'repeat': return html`${w}${T('repeat', 1)}<${Num} v=${s.repeat} min=${1} max=${1000} ro=${ro} on=${ck('repeat')} /><${U} t=${L('次', 'times')} />
       ${n.fold && html`<${U} t=${L(`（已折叠 ${ids(n).length - 1} 块）`, `(${ids(n).length - 1} blocks folded)`)} />`}${!n.fold && T('steps', 1)}`;
   }
@@ -436,6 +466,65 @@ function PointPop({ n, c, onClose }) {
       <span class="grow" /><button class="btn sm ghost" onClick=${() => c.set(n.id, { moveto: [50, 50] })}>${L('居中', 'Center')}</button></div><//>`;
 }
 
+/** 某块积木之前这个摇杆停在哪：按文档顺序往前找同侧的 stick，回中算 (0, 0)；重复不展开（只是起点提示） */
+function stickFrom(nodes, id, side) {
+  let p = [0, 0], hit = false;
+  const walk = ns => { for (const n of ns) { if (hit) return; if (n.id === id) { hit = true; return; }
+    const k = V.kindOf(n.s);
+    if (k === 'neutral') p = [0, 0]; else if (k === 'stick' && n.s.stick === side) p = [n.s.x, n.s.y];
+    if (n.kids) walk(n.kids); } };
+  walk(nodes);
+  return p;
+}
+// XInput 头文件给的常见死区（XINPUT_GAMEPAD_LEFT/RIGHT_THUMB_DEADZONE）：圈里的值游戏多半当作没推
+const DEAD = { left: 7849 / 32767, right: 8689 / 32767 };
+const DIRS = [[-1, 1], [0, 1], [1, 1], [-1, 0], [0, 0], [1, 0], [-1, -1], [0, -1], [1, -1]];
+
+/** 摇杆取点：拖圆盘上的点（上为 +y）；吸附 8 方向 / 0.25 格；默认限制在圆内（真摇杆推不到角上）；方向键微调 */
+function StickPop({ n, c, onClose }) {
+  const s = n.s, side = s.stick === 'right' ? 'right' : 'left';
+  const [snap, setSnap] = useState('free');
+  const [circ, setCirc] = useState(true);
+  const from = stickFrom(c.nodes, n.id, side);
+  const q = v => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
+  const put = (x, y, co = 'st' + n.id) => {
+    if (snap === 'dir' && Math.hypot(x, y) > 0.2) { const a = Math.round(Math.atan2(y, x) / (Math.PI / 4)) * Math.PI / 4, m = Math.min(1, Math.hypot(x, y)); x = Math.cos(a) * m; y = Math.sin(a) * m; }
+    if (snap === 'grid') { x = Math.round(x * 4) / 4; y = Math.round(y * 4) / 4; }
+    const m = Math.hypot(x, y);
+    if (circ && m > 1) { x /= m; y /= m; }
+    c.set(n.id, { x: q(x), y: q(y) }, co);
+  };
+  const pick = e => { const r = e.currentTarget.getBoundingClientRect(); put(((e.clientX - r.left) / r.width) * 2.4 - 1.2, 1.2 - ((e.clientY - r.top) / r.height) * 2.4); };
+  const key = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!d) return;
+    e.preventDefault(); const st = e.shiftKey ? 0.25 : 0.05; put(s.x + d[0] * st, s.y + d[1] * st); };
+  const R = 100, X = v => v * R, Y = v => -v * R, dz = DEAD[side] * R;
+  const mag = Math.hypot(s.x, s.y), deg = mag ? Math.round((Math.atan2(s.y, s.x) * 180 / Math.PI + 360) % 360) : 0;
+  const raw = v => v >= 0 ? Math.round(v * 32767) : Math.round(v * 32768);
+  const chip = (v, cur, set, t) => html`<button class=${'bk-chip' + (cur === v ? ' on' : '')} onClick=${() => set(v)}>${t}</button>`;
+  return html`<${Pop} r=${c.popR} onClose=${onClose}>
+    <div class="t"><span class="grow">${L(`${side === 'left' ? '左' : '右'}摇杆 · 推到哪（右为 +x，上为 +y）`, `${side === 'left' ? 'Left' : 'Right'} stick · where to push (right +x, up +y)`)}</span><button class="btn sm ghost icon-only" onClick=${onClose}>✕</button></div>
+    <div class="bk-stk">
+      <svg class="bk-dial" viewBox="-120 -120 240 240" tabindex="0" onKeyDown=${key}
+        onPointerDown=${e => { e.currentTarget.setPointerCapture(e.pointerId); pick(e); }} onPointerMove=${e => e.buttons && pick(e)}>
+        <rect x="-100" y="-100" width="200" height="200" class="sq" /><circle r=${R} class="rim" /><circle r=${R / 2} class="g" />
+        <line x1="-100" x2="100" class="g" /><line y1="-100" y2="100" class="g" /><line x1="-71" y1="-71" x2="71" y2="71" class="g d" /><line x1="-71" y1="71" x2="71" y2="-71" class="g d" />
+        <circle r=${dz} class="dz"><title>${L('死区：游戏多半当作没推', 'Dead zone: most games ignore this')}</title></circle>
+        ${(from[0] !== s.x || from[1] !== s.y) && html`<line x1=${X(from[0])} y1=${Y(from[1])} x2=${X(s.x)} y2=${Y(s.y)} class=${'path' + (s.ms ? ' glide' : '')} /><circle cx=${X(from[0])} cy=${Y(from[1])} r="6" class="from"><title>${L('上一步停在这里', 'Where the previous step left it')}</title></circle>`}
+        <circle cx=${X(s.x)} cy=${Y(s.y)} r="11" class="knob" /></svg>
+      <div class="bk-stkside">
+        <div class="bk-dirs">${DIRS.map(([x, y]) => { const k = x && y ? 0.71 : 1, tx = x * k, ty = y * k;
+          return html`<button class=${'btn sm ghost' + (q(tx) === s.x && q(ty) === s.y ? ' bk-on' : '')} title=${x || y ? `${f2(tx)}, ${f2(ty)}` : L('回中', 'Center')} onClick=${() => c.set(n.id, { x: q(tx), y: q(ty) })}><${Dial} x=${tx} y=${ty} sz=${18} /></button>`; })}</div>
+        <div class="row" style="gap:6px">X <${Num} v=${s.x} min=${-1} max=${1} dec=${2} on=${(v, co) => c.set(n.id, { x: v }, co && 'st' + n.id)} />
+          Y <${Num} v=${s.y} min=${-1} max=${1} dec=${2} on=${(v, co) => c.set(n.id, { y: v }, co && 'st' + n.id)} /></div>
+        <div class="faint">${L(`力度 ${Math.round(Math.min(1, mag) * 100)}% · 方向 ${deg}°`, `Push ${Math.round(Math.min(1, mag) * 100)}% · angle ${deg}°`)}${mag && mag < DEAD[side] ? html` · <span class="warn">${L('在死区里', 'in dead zone')}</span>` : ''}<br />
+          ${L('发给电脑', 'Sent as')} ${raw(s.x)}, ${raw(s.y)}</div>
+        <div class="row" style="gap:4px">${chip('free', snap, setSnap, L('自由', 'Free'))}${chip('dir', snap, setSnap, L('8 方向', '8-way'))}${chip('grid', snap, setSnap, L('0.25 格', '0.25 grid'))}</div>
+        <label class="row" style="gap:6px"><input type="checkbox" checked=${circ} onChange=${e => setCirc(e.target.checked)} />${L('限制在圆内', 'Keep inside circle')}</label>
+        <div class="faint">${L('拖动圆盘取点；点圆盘后方向键微调 0.05（Shift 0.25）。虚线是从上一步滑过去的路线，积木上「用 … 毫秒」为 0 时一下到位。',
+          'Drag on the dial. After clicking it, arrow keys nudge by 0.05 (Shift: 0.25). The dashed line is the glide from the previous step; with 0 ms on the block it jumps there at once.')}</div>
+      </div></div><//>`;
+}
+
 /** 积木菜单：右键在光标处；长按放在积木下面（放不下放上面），不盖住积木 */
 function BlockMenu({ menu, items, onClose }) {
   const ref = useRef();
@@ -458,7 +547,7 @@ function Modal({ onClose, children, cls = '' }) {
   return html`<div class="scrim" onClick=${e => e.target === e.currentTarget && onClose()}><div class=${'card sheet ' + cls}>${children}</div></div>`;
 }
 
-/** 贴入宏 JSON，载入后替换积木、模式与备注（宏名不变） */
+/** 贴入宏 JSON，载入后替换积木、种类、模式与备注（宏名不变） */
 function Import({ onLoad, onClose }) {
   const [txt, setTxt] = useState('');
   let out = null, err = null;
@@ -537,12 +626,15 @@ export default function Edit({ pair }) {
   }
   useEffect(() => {
     if (!st.paired) return;
-    if (!src.name) return open({ name: '', mode: 'once', author: 'blocks', rev: 0, steps: [] }, true);
+    if (!src.name) {   // 新建：种类跟设备的 USB 模式（等 /v1/info 到了再开，免得先开成键盘宏）
+      if (!st.info) return;
+      return open({ name: '', ...(V.kindForUsb(st.info.hid?.usb) === 'gamepad' ? { kind: 'gamepad' } : {}), mode: 'once', author: 'blocks', rev: 0, steps: [] }, true);
+    }
     M.readMacro(src.where, src.name).then(d => {
       if (!d || typeof d !== 'object' || !Array.isArray(d.steps)) throw new Error(L('文件不是宏 JSON', 'The file is not macro JSON'));
       open(d, true);
     }).catch(e => { toast(errText(e), 'err'); location.hash = '#/macros'; });
-  }, [st.paired, dkey]);
+  }, [st.paired, dkey, !src.name && !!st.info]);
   useEffect(() => {   // 同一页里换了地址（另一个宏、新建、改名后的新地址）：照新地址重新打开
     const f = () => { const h = parseHash(); if (location.hash.startsWith('#/edit/') && `${h.where}/${h.name || ''}` !== dkey) { setH(null); setBase(null); setRestore(null); setSrc(h); } };
     addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
@@ -788,7 +880,7 @@ export default function Edit({ pair }) {
         const now = await M.readMacro(where, src.name).catch(() => null);
         if (now && (now.rev || 0) !== baseRev) { setDlg({ theirs: now.rev || 0, cur: now }); return; }
       }
-      const out = { name, mode: d.mode === 'loop' ? 'loop' : 'once', author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
+      const out = { name, ...(d.kind === 'gamepad' ? { kind: 'gamepad' } : {}), mode: d.mode === 'loop' ? 'loop' : 'once', author: 'blocks', rev: (asName ? 0 : baseRev) + 1 };
       if (d.note) out.note = d.note;
       out.steps = d.steps;
       await M.writeMacro(where, name, out);
@@ -812,7 +904,7 @@ export default function Edit({ pair }) {
   };
 
   const c = {
-    sel, errs, names, dv, focus, popR: pop?.r,
+    sel, errs, names, dv, focus, popR: pop?.r, nodes: cur.nodes,
     focused: () => setFocus(null),
     set: setStep, down,
     menu: (e, id) => { e.preventDefault(); setSel(id); P.current = null; setMenu({ id, x: e.clientX, y: e.clientY }); },
@@ -830,6 +922,10 @@ export default function Edit({ pair }) {
   const tbBlock = k => html`<div onPointerDown=${e => tbDown(e, k)}><${Block} n=${{ id: 'tb-' + k, s: V.make(k), kids: k === 'repeat' ? [] : undefined }} c=${c} depth=${0} ro=${1} /></div>`;
   const secs = Math.round(V.estimateMs(doc.steps) / 100) / 10;
   const mode = cur.meta.mode === 'loop' ? 'loop' : 'once';
+  const mk = V.macroKind(cur.meta);
+  // 换种类：有另一种的专属积木就换不过去（等待、重复两边都有）；换了积木箱跟着换
+  const has = (ns, pad) => ns.some(n => { const k = V.kindOf(n.s); return (k && !['wait', 'waitr', 'repeat'].includes(k) && V.PAD_KINDS.includes(k) === pad) || (n.kids && has(n.kids, pad)); });
+  const kindLock = m => has(cur.nodes, m !== 'gamepad');
 
   return html`<div class="bk" ref=${root}>
     <div class="bk-head">
@@ -840,7 +936,7 @@ export default function Edit({ pair }) {
       <button class="btn sm ghost icon-only" title=${L('重做（Ctrl+Shift+Z）', 'Redo (Ctrl+Shift+Z)')} disabled=${!H.future.length} onClick=${redo}><svg class="icon" style="transform:scaleX(-1)"><use href="#i-back" /></svg></button>
       <button class=${'btn sm ghost' + (names ? ' bk-on' : '')} onClick=${() => setNames(!names)}>${L('显示字段名', 'Field names')}</button>
       <button class=${'btn sm ghost' + (json ? ' bk-on' : '')} onClick=${() => setJson(!json)}>JSON</button>
-      <button class=${'btn sm ' + (rec ? 'danger' : 'ghost')} title=${L('在这个页面里按键，加在选中的积木后面', 'Press keys on this page to add them after the selected block')} onClick=${() => setRec(!rec)}><${Icon} n="rec" />${rec ? L('停止录制', 'Stop recording') : L('录制', 'Record')}</button>
+      ${mk !== 'gamepad' && html`<button class=${'btn sm ' + (rec ? 'danger' : 'ghost')} title=${L('在这个页面里按键，加在选中的积木后面', 'Press keys on this page to add them after the selected block')} onClick=${() => setRec(!rec)}><${Icon} n="rec" />${rec ? L('停止录制', 'Stop recording') : L('录制', 'Record')}</button>`}
       <${More} items=${[
         { icon: 'play', text: L('试运行', 'Test run'), onClick: trial, disabled: !src.name && L('先保存', 'Save first') },
         { icon: 'export', text: L('导出 JSON', 'Export JSON'), onClick: () => download(`${cur.meta.name || L('宏', 'macro')}.json`, JSON.stringify(doc, null, 2)) },
@@ -854,15 +950,18 @@ export default function Edit({ pair }) {
       <button class="btn sm ghost" onClick=${() => { setRestore(null); ls(DRAFT_LS, null); }}>${L('丢弃', 'Discard')}</button></div>`}
     ${rec && html`<div class="note"><span class="bk-rec"><${Icon} n="rec" /></span><span class="grow">${L('正在录：在这个页面里按键。字母、数字与符号并进打字，其它键成点按，停顿超过 0.3 秒插等待。浏览器自己占用的组合键（如 Ctrl+W）录不到。',
       'Recording: press keys on this page. Letters, digits and symbols go into Type, other keys become Tap, pauses over 0.3 s add a Wait. Shortcuts the browser keeps, such as Ctrl+W, can’t be recorded.')}</span></div>`}
-    <div class=${'bk-cats' + (dv?.del ? ' del' : '')} ref=${cats}>${Object.entries(CAT).map(([k, [t]]) => html`<button class=${'bk-' + k} onClick=${() => setSheet(k)}><i />${t()}</button>`)}</div>
+    <div class=${'bk-cats' + (dv?.del ? ' del' : '')} ref=${cats}>${catsOf(mk).map(([k, [t]]) => html`<button class=${'bk-' + k} onClick=${() => setSheet(k)}><i />${t()}</button>`)}</div>
     <div class=${'bk-grid' + (json ? '' : ' nojson')}>
       <aside class=${'bk-tb' + (dv?.del ? ' del' : '')} ref=${tb} data-del=${L('松开删除', 'Release to delete')}>
-        ${Object.entries(CAT).map(([k, [t, ks]]) => html`<h3 class=${'bk-' + k}><i />${t()}</h3>${ks.map(tbBlock)}`)}</aside>
+        ${catsOf(mk).map(([k, [t, ks]]) => html`<h3 class=${'bk-' + k}><i />${t()}</h3>${ks.map(tbBlock)}`)}</aside>
       <div class="bk-wsw">
         <div class="bk-ws" ref=${ws} onScroll=${() => { if (!dv) { setPop(null); setMenu(null); } }} onPointerDown=${e => { if (e.target === e.currentTarget || e.target.matches('.bk-canvas,.bk-stack')) setSel(null); }}>
           <div class="bk-canvas">
             <div class="bk-b bk-hat"><div class="bk-row"><span class="bk-w">${L('开始', 'Start')}</span><${Tag} c=${c} n="mode" />
-              ${[['once', L('单次', 'Once')], ['loop', L('循环', 'Loop')]].map(([m, t]) => html`<button class=${'bk-chip' + (mode === m ? ' on' : '')} onClick=${() => commit(cc => { cc.meta.mode = m; })}>${t}</button>`)}</div></div>
+              ${[['once', L('单次', 'Once')], ['loop', L('循环', 'Loop')]].map(([m, t]) => html`<button class=${'bk-chip' + (mode === m ? ' on' : '')} onClick=${() => commit(cc => { cc.meta.mode = m; })}>${t}</button>`)}
+              <span class="bk-sep" /><${Tag} c=${c} n="kind" x=${1} />${[['keyboard', L('键盘宏', 'Keyboard'), 'kbd'], ['gamepad', L('手柄宏', 'Gamepad'), 'pad']].map(([m, t, ic]) => html`<button class=${'bk-chip' + (mk === m ? ' on' : '')}
+                disabled=${mk !== m && kindLock(m)} title=${mk !== m && kindLock(m) ? (m === 'gamepad' ? L('先删掉键盘、鼠标积木才能换成手柄宏', 'Remove the keyboard and mouse blocks to make this a gamepad macro') : L('先删掉手柄积木才能换成键盘宏', 'Remove the gamepad blocks to make this a keyboard macro')) : ''}
+                onClick=${() => commit(cc => { if (m === 'gamepad') cc.meta.kind = m; else delete cc.meta.kind; })}><${Icon} n=${ic} />${t}</button>`)}</div></div>
             <${Stack} nodes=${dv ? dv.rest : cur.nodes} list="root" c=${c} depth=${0} />
           </div>
         </div>
@@ -885,9 +984,9 @@ export default function Edit({ pair }) {
         mNode.kids && ['repeat', mNode.fold ? L('展开', 'Expand') : L('折叠', 'Collapse'), () => commit(cc => { const f = at(cc, menu.id); f.node.fold = !f.node.fold; })],
         ['up', L('上移', 'Move up'), () => shift(menu.id, -1)], ['down', L('下移', 'Move down'), () => shift(menu.id, 1)],
         'hr', ['trash', L('删除', 'Delete'), () => remove(menu.id), 1]]} />`}
-    ${pNode && (pop.type === 'key' ? html`<${KeyPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />` : html`<${PointPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />`)}
+    ${pNode && (pop.type === 'key' ? html`<${KeyPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />` : pop.type === 'stick' ? html`<${StickPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />` : html`<${PointPop} n=${pNode} c=${c} onClose=${() => setPop(null)} />`)}
     ${sheet === 'import' && html`<${Import} onClose=${() => setSheet(null)} onLoad=${d => {
-      commit(cc => { const s = stateOf(d); cc.meta.mode = s.meta.mode; if (s.meta.note) cc.meta.note = s.meta.note; else delete cc.meta.note; cc.nodes = s.nodes; });
+      commit(cc => { const s = stateOf(d); cc.meta.mode = s.meta.mode || 'once'; for (const k of ['kind', 'note']) if (s.meta[k]) cc.meta[k] = s.meta[k]; else delete cc.meta[k]; cc.nodes = s.nodes; });
       setSel(null); setSheet(null); toast(L('已载入，可撤销', 'Loaded. Undo is available')); }} />`}
     ${CAT[sheet] && html`<${Modal} onClose=${() => setSheet(null)}><div class="row"><h2 class="grow" style="margin:0">${CAT[sheet][0]()}</h2>
         <button class="btn sm ghost icon-only" onClick=${() => setSheet(null)}>✕</button></div>

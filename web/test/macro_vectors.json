@@ -83,13 +83,35 @@
   {"name": "作者不对", "ok": false, "doc": {"author": "x", "steps": [{"tap": "A"}]}},
   {"name": "rev 负数", "ok": false, "doc": {"rev": -1, "steps": [{"tap": "A"}]}},
   {"name": "带版本字段 v", "ok": false, "doc": {"v": 2, "steps": [{"tap": "A"}]}},
-  {"name": "旧写法 v 与 key", "ok": false, "doc": {"v": 1, "steps": [{"key": "F5"}]}},
+  {"name": "旧写法 v 与 key", "ok": false, "doc": {"v": 1, "steps": [{"key": "F5"}]}}
+,
   {"name": "mode 为 null", "ok": false, "doc": {"mode": null, "steps": [{"tap": "A"}]}},
   {"name": "mods 是空对象", "ok": false, "doc": {"steps": [{"tap": "A", "mods": {}}]}},
   {"name": "开尔文符号不当 K（键名）", "ok": false, "doc": {"steps": [{"tap": "K"}]}},
   {"name": "开尔文符号不当 k（鼠标键）", "ok": false, "doc": {"steps": [{"click": "bacK"}]}},
   {"name": "开尔文符号不当 k（宏名 kv）", "ok": true, "doc": {"name": "Kv", "steps": [{"tap": "A"}]}},
   {"name": "说明太长", "ok": false, "doc": {"note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "steps": [{"tap": "A"}]}},
-  {"name": "rev 是字符串", "ok": false, "doc": {"rev": "3", "steps": [{"tap": "A"}]}}
+  {"name": "rev 是字符串", "ok": false, "doc": {"rev": "3", "steps": [{"tap": "A"}]}},
+  {"name": "手柄宏：各种步骤", "ok": true, "doc": {"name": "连招", "kind": "gamepad", "mode": "once", "steps": [{"btn": "a"}, {"btn": "x", "ms": 120, "label": "出拳"}, {"btn_down": "lb"}, {"wait": 100}, {"btn_up": "lb"}, {"trigger": "rt", "value": 1}, {"trigger": "lt", "value": 0.25}, {"stick": "left", "x": 0.5, "y": -1, "ms": 200}, {"stick": "right", "x": -1, "y": 1}, {"wait": [50, 90]}, {"repeat": 2, "steps": [{"btn": "dpad_up"}, {"wait": 30}]}, {"neutral": true}]}},
+  {"name": "手柄宏：名字不分大小写", "ok": true, "doc": {"kind": "gamepad", "steps": [{"btn": "A"}, {"btn_down": "DPAD_LEFT"}, {"btn_up": "Dpad_Left"}, {"stick": "Right", "x": 0, "y": 0}, {"trigger": "RT", "value": 0.5}]}},
+  {"name": "手柄宏：ms 为 0 与上限", "ok": true, "doc": {"kind": "gamepad", "steps": [{"btn": "b", "ms": 0}, {"stick": "left", "x": 1, "y": 0, "ms": 5000}]}},
+  {"name": "显式键盘宏", "ok": true, "doc": {"kind": "keyboard", "steps": [{"tap": "A"}]}},
+  {"name": "kind 写错", "ok": false, "doc": {"kind": "mouse", "steps": [{"tap": "A"}]}},
+  {"name": "手柄宏里有键盘步骤", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn": "a"}, {"tap": "A"}]}},
+  {"name": "手柄宏 repeat 里有鼠标步骤", "ok": false, "doc": {"kind": "gamepad", "steps": [{"repeat": 2, "steps": [{"click": "left"}]}]}},
+  {"name": "键盘宏里有手柄步骤", "ok": false, "doc": {"steps": [{"tap": "A"}, {"btn": "a"}]}},
+  {"name": "手柄键认不出", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn": "home"}]}},
+  {"name": "手柄键按住太久", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn": "a", "ms": 5001}]}},
+  {"name": "手柄键 ms 不是整数", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn": "a", "ms": 1.5}]}},
+  {"name": "btn 多余字段", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn": "a", "value": 1}]}},
+  {"name": "扳机没写 value", "ok": false, "doc": {"kind": "gamepad", "steps": [{"trigger": "lt"}]}},
+  {"name": "扳机 value 超范围", "ok": false, "doc": {"kind": "gamepad", "steps": [{"trigger": "rt", "value": 1.5}]}},
+  {"name": "扳机边认不出", "ok": false, "doc": {"kind": "gamepad", "steps": [{"trigger": "l2", "value": 1}]}},
+  {"name": "摇杆少 y", "ok": false, "doc": {"kind": "gamepad", "steps": [{"stick": "left", "x": 0}]}},
+  {"name": "摇杆超范围", "ok": false, "doc": {"kind": "gamepad", "steps": [{"stick": "left", "x": 1.2, "y": 0}]}},
+  {"name": "摇杆边认不出", "ok": false, "doc": {"kind": "gamepad", "steps": [{"stick": "up", "x": 0, "y": 0}]}},
+  {"name": "摇杆 ms 超上限", "ok": false, "doc": {"kind": "gamepad", "steps": [{"stick": "left", "x": 0, "y": 0, "ms": 6000}]}},
+  {"name": "回中写成 false", "ok": false, "doc": {"kind": "gamepad", "steps": [{"neutral": false}]}},
+  {"name": "btn_down 带 ms", "ok": false, "doc": {"kind": "gamepad", "steps": [{"btn_down": "a", "ms": 10}]}}
  ]
 }

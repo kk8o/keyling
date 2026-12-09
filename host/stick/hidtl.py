@@ -526,3 +526,146 @@ def from_actions(actions, keyset: str = "87") -> list[Rec]:
         else:
             pause(v)
     return out
+
+
+# ---- 手柄动作（JSON，USB 模式 xinput；12-09 站长定） ----
+# 设备接口不加 JSON 写法（POST /v1/hid 已冻结），手柄动作在主机（与设备上的宏播放器）这里转成时间线 pad_* 记录。
+# 每个动作一个对象，只认一种写法：
+#   {"btn":"a"}（可带 "ms" 按住多久，默认 PAD_TAP_MS）按一下；{"btn_down":"a"} / {"btn_up":"a"} 按住 / 松开
+#   {"trigger":"lt","value":0.0–1.0} 扳机压到某个值（0 松开）
+#   {"stick":"left","x":-1.0–1.0,"y":-1.0–1.0}（可带 "ms"：在这段时间里从当前位置平滑推过去）向右、向上为正
+#   {"neutral":true} 全部回中（release_all）；{"wait":毫秒} 停顿
+PAD_ACTION_KEYS = ("btn", "btn_down", "btn_up", "trigger", "stick", "neutral", "wait")
+PAD_TAP_MS = 60            # btn 不写 ms 时按住多久
+PAD_HOLD_MAX = 5000        # btn / stick 的 ms 上限
+PAD_GLIDE_STEP_MS = 8      # stick 带 ms 时每隔几毫秒推一步
+TRIGGER_SIDES = {"lt": 0, "rt": 1}
+
+
+def _unit(v, lo: float, name: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= 1:
+        raise ValueError(f"{name} 要是 {lo:g}–1 的数")
+    return float(v)
+
+
+def stick_raw(v: float) -> int:
+    """−1.0–1.0 → XInput 摇杆值（1.0 → 32767，−1.0 → −32768）。"""
+    return int(round(v * 32767)) if v >= 0 else int(round(v * 32768))
+
+
+def _pad_action(a) -> tuple[str, dict]:
+    """一个手柄动作 → (写法, 参数)；写错抛 ValueError（原因不带序号）。"""
+    if not isinstance(a, dict):
+        raise ValueError("要是对象")
+    kinds = [k for k in PAD_ACTION_KEYS if k in a]
+    if len(kinds) != 1:
+        raise ValueError(f"只写一种：{' / '.join(PAD_ACTION_KEYS)}" if not kinds else f"同时写了 {'、'.join(kinds)}")
+    k = kinds[0]
+    allowed = {"btn": {"btn", "ms"}, "btn_down": {"btn_down"}, "btn_up": {"btn_up"}, "trigger": {"trigger", "value"},
+               "stick": {"stick", "x", "y", "ms"}, "neutral": {"neutral"}, "wait": {"wait"}}[k]
+    extra = set(a) - allowed
+    if extra:
+        raise ValueError(f"{k} 不认 {'、'.join(sorted(extra))}")
+    ms = a.get("ms")
+    if ms is not None and (isinstance(ms, bool) or not isinstance(ms, int) or not 0 <= ms <= PAD_HOLD_MAX):
+        raise ValueError(f"ms 要是 0–{PAD_HOLD_MAX} 的整数")
+    if k in ("btn", "btn_down", "btn_up"):
+        name = a[k]
+        if not isinstance(name, str) or name.lower() not in PAD_BUTTONS:
+            raise ValueError(f"手柄键 {name!r} 认不出（可用 {' '.join(PAD_BUTTONS)}）")
+        return k, {"bit": PAD_BUTTONS[name.lower()], "ms": PAD_TAP_MS if ms is None else ms}
+    if k == "trigger":
+        side = a["trigger"]
+        if not isinstance(side, str) or side.lower() not in TRIGGER_SIDES:
+            raise ValueError("trigger 只能是 lt / rt")
+        if "value" not in a:
+            raise ValueError("trigger 要写 value（0–1）")
+        return k, {"side": TRIGGER_SIDES[side.lower()], "value": int(round(_unit(a["value"], 0, "value") * TRIGGER_MAX))}
+    if k == "stick":
+        side = a["stick"]
+        if not isinstance(side, str) or side.lower() not in PAD_SIDES:
+            raise ValueError("stick 只能是 left / right")
+        if "x" not in a or "y" not in a:
+            raise ValueError("stick 要写 x 与 y（−1–1）")
+        return k, {"side": PAD_SIDES[side.lower()], "x": _unit(a["x"], -1, "x"), "y": _unit(a["y"], -1, "y"),
+                   "ms": ms or 0}
+    if k == "neutral":
+        if a["neutral"] is not True:
+            raise ValueError("neutral 写 true")
+        return k, {}
+    w = a["wait"]
+    if isinstance(w, bool) or not isinstance(w, int) or not 0 <= w <= WAIT_MAX:
+        raise ValueError(f"wait 要是 0–{WAIT_MAX} 的整数")
+    return k, {"ms": w}
+
+
+def pad_action_error(a) -> Optional[str]:
+    """一个手柄动作写得对返回 None，否则返回原因。"""
+    try:
+        _pad_action(a)
+        return None
+    except ValueError as e:
+        return str(e)
+
+
+def from_pad_actions(actions) -> list[Rec]:
+    """手柄动作列表 → 时间线记录（只在 USB 模式 xinput 能执行）。帧间隔 JSON_FRAME_MS（8 ms），第一帧 dt 0；
+    btn = PAD_DOWN、按住 ms、PAD_UP；stick 带 ms 时从当前位置每 PAD_GLIDE_STEP_MS 推一步、线性插值到目标；
+    neutral = RELEASE_ALL（摇杆位置记为回中）；wait = NOP。写法不对抛 ValueError（「第 N 个动作：原因」）。"""
+    if not isinstance(actions, list):
+        raise ValueError("动作要是列表")
+    if len(actions) > ACTIONS_MAX:
+        raise ValueError(f"一次最多 {ACTIONS_MAX} 个动作")
+    out: list[Rec] = []
+    since: Optional[int] = None
+    pos = {0: [0.0, 0.0], 1: [0.0, 0.0]}   # 两个摇杆当前位置（−1–1），stick 带 ms 时从这里插值
+
+    def emit(recs: list[Rec], gap: int = JSON_FRAME_MS) -> None:
+        nonlocal since
+        first = recs[0]
+        dt = 0 if since is None else max(0, gap - since)
+        out.append(Rec(dt, first.op, first.a, first.b, first.c))
+        out.extend(recs[1:])
+        since = 0
+
+    def pause(ms: int) -> None:
+        nonlocal since
+        while ms > 0:
+            n = min(ms, DT_MAX)
+            out.append(Rec(n, OP_NOP))
+            ms -= n
+            if since is not None:
+                since += n
+
+    def stick_to(side: int, x: float, y: float, gap: int = JSON_FRAME_MS) -> None:
+        emit(pad_stick(side, stick_raw(x), stick_raw(y)), gap)
+        pos[side] = [x, y]
+
+    for i, a in enumerate(actions):
+        try:
+            k, p = _pad_action(a)
+        except ValueError as e:
+            raise ValueError(f"第 {i + 1} 个动作：{e}") from None
+        if k == "btn":
+            emit([Rec(0, OP_PAD_DOWN, p["bit"])])
+            pause(p["ms"])                           # 松开在按下之后 max(ms, 8) 毫秒
+            emit([Rec(0, OP_PAD_UP, p["bit"])])
+        elif k == "btn_down":
+            emit([Rec(0, OP_PAD_DOWN, p["bit"])])
+        elif k == "btn_up":
+            emit([Rec(0, OP_PAD_UP, p["bit"])])
+        elif k == "trigger":
+            emit([Rec(0, OP_PAD_TRIGGER, p["side"], p["value"])])
+        elif k == "stick":
+            s, (x0, y0) = p["side"], pos[p["side"]]
+            n = p["ms"] // PAD_GLIDE_STEP_MS
+            for j in range(1, n):   # 中间各步（最后一步就是目标）
+                f = j / n
+                stick_to(s, x0 + (p["x"] - x0) * f, y0 + (p["y"] - y0) * f, PAD_GLIDE_STEP_MS)
+            stick_to(s, p["x"], p["y"], PAD_GLIDE_STEP_MS if n > 1 else JSON_FRAME_MS)
+        elif k == "neutral":
+            emit([Rec(0, OP_RELEASE_ALL)])
+            pos[0], pos[1] = [0.0, 0.0], [0.0, 0.0]
+        else:
+            pause(p["ms"])
+    return out

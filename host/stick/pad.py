@@ -86,6 +86,19 @@ def play(c: Client, recs: list, tag: str = "pad") -> dict:
     return ops.hid_play(c, recs, wait=True, tag=tag)
 
 
+def send(c: Client, actions, tag: str = "pad") -> dict:
+    """手柄动作（JSON，hidtl.from_pad_actions 的写法）→ 时间线，下发并等执行完。要先解锁（不会自动解锁）。"""
+    try:
+        recs = hidtl.from_pad_actions(actions)
+    except ValueError as e:
+        raise StickError("bad_action", str(e)) from None
+    if not recs:
+        raise StickError("bad_action", "动作列表是空的")
+    r = play(c, recs, tag=tag)
+    r["actions"] = len(actions)
+    return r
+
+
 def state(c: Client) -> dict:
     """设备上的手柄状态（GET /v1/hid 的 pad）：按着的键、扳机、摇杆，以及电脑发来的震动与玩家灯。"""
     st = c.hid()

@@ -23,6 +23,12 @@ code,.mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size
 .nav a.on{color:var(--t1);background:var(--surf2);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
 .top .right{margin-left:auto;display:flex;align-items:center;gap:10px}
 .top .lang{white-space:nowrap}.top .lang svg{width:16px;height:16px}
+/* 顶栏 USB 模式：键盘 / 手柄两个图标，亮的是现在的模式，点另一个切换（main.js UsbToggle） */
+.usbsw{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--surf);border:1px solid var(--line)}
+.usbm{display:inline-flex;align-items:center;justify-content:center;width:30px;height:26px;border:0;border-radius:7px;background:none;color:var(--t3);cursor:pointer;padding:0}
+.usbm svg{width:18px;height:18px}.usbm:hover{color:var(--t1)}
+.usbm.on{color:var(--ink);background:linear-gradient(180deg,#9fe3ff,var(--accent));cursor:default}
+.usbm:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 main{max-width:960px;margin:0 auto;padding:22px 20px 96px}
 @media (max-width:720px){
   .top{padding:0 16px;backdrop-filter:none;background:rgba(10,14,21,.96)} /* 有 backdrop-filter 时 fixed 子元素会钉在顶栏里 */

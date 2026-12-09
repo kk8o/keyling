@@ -62,6 +62,9 @@
 | 急停 | emergency stop |
 | USB 模式（hid / serial / xinput） | USB mode |
 | 手柄 / 手柄模式（USB 模式 xinput） | gamepad / gamepad mode。对外写「XInput（与 Xbox 360 手柄兼容）」/ "XInput (Xbox 360 controller compatible)"，不拿 Xbox 当产品名 |
+| 键盘宏 / 手柄宏（宏 JSON 顶层 kind） | keyboard macro / gamepad macro |
+| 按一下手柄 / 按住手柄 / 松开手柄 / 扳机 / 摇杆 / 手柄回中（手柄积木） | Press / Hold / Let go / Trigger / Stick / Reset pad |
+| 推到 / 用 … 毫秒（摇杆积木，滑过去） / 死区 / 力度 / 限制在圆内 | to / over … ms / dead zone / push / keep inside circle |
 | 扳机 / 摇杆 / 十字键 | trigger / stick / D-pad |
 | 动作 | action |
 | 时间线 | timeline |

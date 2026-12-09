@@ -17,7 +17,18 @@ export const TEXT_MAX = defs.Text.maxLength;
 const KEYSET = new Set(KEYS);
 
 /** 步骤种类，顺序 = 类型键优先级；wait 是数组时种类记作 waitr（随机等待） */
-export const KINDS = ['tap', 'down', 'up', 'text', 'media', 'moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel', 'wait', 'repeat'];
+export const KINDS = ['tap', 'down', 'up', 'text', 'media', 'moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel', 'wait', 'repeat',
+  'btn', 'btn_down', 'btn_up', 'trigger', 'stick', 'neutral'];
+/** 宏的种类（12-09）：键盘宏 / 手柄宏；手柄步骤只在手柄宏、键盘鼠标步骤只在键盘宏，wait、repeat 两边都有 */
+export const MACRO_KINDS = ['keyboard', 'gamepad'];
+export const PAD_KINDS = ['btn', 'btn_down', 'btn_up', 'trigger', 'stick', 'neutral'];
+export const COMMON_KINDS = ['wait', 'repeat'];
+export const PAD_BUTTONS = defs.PadButton.enum;
+export const PAD_MS_MAX = defs.PadMs.maximum;
+/** 宏的种类：顶层 kind，不写或写错按 keyboard */
+export const macroKind = doc => (doc && MACRO_KINDS.includes(doc.kind) ? doc.kind : 'keyboard');
+/** USB 模式（/v1/info 的 hid.usb）下该显示、能运行哪种宏：xinput → gamepad，其余 → keyboard */
+export const kindForUsb = usb => (usb === 'xinput' ? 'gamepad' : 'keyboard');
 export function kindOf(s) {
   if (!s || typeof s !== 'object') return null;
   const k = KINDS.find(x => x in s);
@@ -29,6 +40,8 @@ export function make(kind) {
     tap: { tap: 'ENTER' }, down: { down: 'LSHIFT' }, up: { up: 'LSHIFT' }, text: { text: 'hello' }, media: { media: 'volume_up' },
     moveto: { moveto: [50, 50] }, move: { move: [100, 0] }, click: { click: 'left' }, press: { press: 'left' }, release: { release: 'left' },
     wheel: { wheel: -3 }, hwheel: { hwheel: 3 }, wait: { wait: 500 }, waitr: { wait: [300, 800] }, repeat: { repeat: 3, steps: [] },
+    btn: { btn: 'a' }, btn_down: { btn_down: 'a' }, btn_up: { btn_up: 'a' }, trigger: { trigger: 'rt', value: 1 },
+    stick: { stick: 'left', x: 1, y: 0 }, neutral: { neutral: true },
   }[kind];
 }
 
@@ -60,12 +73,18 @@ export function ruleErrors(doc) {
   const out = [];
   const push = (path, zh, en) => out.push({ kind: 'rule', path, zh, en });
   let n = 0;
+  const mk = macroKind(doc);
   const walk = (steps, path, depth) => {
     if (!Array.isArray(steps)) return;
     steps.forEach((s, i) => {
       n++;
       const p = [...path, i];
       if (!s || typeof s !== 'object') return;
+      const k = KINDS.filter(x => x in s);
+      if (k.length === 1 && !COMMON_KINDS.includes(k[0])) {   // 宏的种类与步骤合不合（两种以上写法另由结构报）
+        if (mk === 'gamepad' && !PAD_KINDS.includes(k[0])) push([...p, k[0]], `手柄宏里不能有键盘鼠标步骤 ${k[0]}`, `A gamepad macro can't have the keyboard/mouse step ${k[0]}`);
+        if (mk === 'keyboard' && PAD_KINDS.includes(k[0])) push([...p, k[0]], `键盘宏里不能有手柄步骤 ${k[0]}（手柄宏顶层写 "kind":"gamepad"）`, `A keyboard macro can't have the gamepad step ${k[0]} (set "kind":"gamepad" for a gamepad macro)`);
+      }
       if (Array.isArray(s.wait) && s.wait.length === 2 && s.wait[0] > s.wait[1]) push([...p, 'wait'], '等待区间要先小后大', 'Wait range must be min ≤ max');
       for (const k of ['wheel', 'hwheel']) if (s[k] === 0) push([...p, k], '滚轮格数不能为 0', 'Wheel steps cannot be 0');
       if (Array.isArray(s.mods) && new Set(s.mods.map(m => asciiLower(String(m)))).size !== s.mods.length) push([...p, 'mods'], '修饰键重复了', 'Duplicate modifier');
@@ -111,7 +130,7 @@ export function nameError(name) {
 // ---- 统计 ----
 export const countSteps = steps => (steps || []).reduce((n, s) => n + 1 + (s && s.repeat ? countSteps(s.steps) : 0), 0);
 export const expandCount = steps => (steps || []).reduce((n, s) => n + (s && 'repeat' in s ? (s.repeat || 0) * expandCount(s.steps) : 1), 0);
-/** 粗估一轮多久（毫秒）：等待取中值、打字按每字 30 ms、其它每步 20 ms */
+/** 粗估一轮多久（毫秒）：等待取中值、打字按每字 30 ms、手柄按住 / 推过去按 ms、其它每步 20 ms */
 export function estimateMs(steps) {
   let t = 0;
   for (const s of steps || []) {
@@ -119,6 +138,8 @@ export function estimateMs(steps) {
     if ('repeat' in s) t += (s.repeat || 0) * estimateMs(s.steps);
     else if ('wait' in s) t += Array.isArray(s.wait) ? ((+s.wait[0] || 0) + (+s.wait[1] || 0)) / 2 : +s.wait || 0;
     else if ('text' in s) t += 30 * String(s.text || '').length;
+    else if ('btn' in s) t += Math.max(8, s.ms ?? 60) + 8;
+    else if ('stick' in s) t += Math.max(8, +s.ms || 0);
     else t += 20 * (s.n || 1);
   }
   return t;

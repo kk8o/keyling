@@ -422,12 +422,16 @@ def h_macro_ls(r: dict) -> str:
             if it.get("error"):
                 lines.append(f"{mark}{it['name']}  有错：{it['error']}")
                 continue
-            info = (f"{'LOOP' if it.get('mode') == 'loop' else '单次'}  {it.get('steps')} 步"
+            info = (("手柄  " if it.get("kind") == "gamepad" else "键盘  " if r.get("kind") is None else "")
+                    + f"{'LOOP' if it.get('mode') == 'loop' else '单次'}  {it.get('steps')} 步"
                     + (f"（展开 {it['expanded']}）" if it.get("expanded") not in (None, it.get("steps")) else "")
                     + f"  rev {it.get('rev') if it.get('rev') is not None else '-'}"
                     + (f"  {it['author']}" if it.get("author") else ""))
             lines.append(f"{mark}{_pad(it['name'], 24)}  {info}")
 
+    if r.get("kind"):
+        lines.append(f"USB 模式 {r.get('usb')}：只列{'手柄宏' if r['kind'] == 'gamepad' else '键盘宏'}"
+                     + (f"（另有 {r['hidden']} 个{'键盘宏' if r['kind'] == 'gamepad' else '手柄宏'}，--all 全列）" if r.get("hidden") else ""))
     group("设备", r.get("fs"))
     group("TF 卡", r.get("sd"))
     pl = r.get("player") or {}
@@ -446,7 +450,7 @@ def h_macro_ls(r: dict) -> str:
 def cmd_macro_ls(a, out):
     from . import webops
 
-    return out.emit(webops.macro_ls(make_connect(a)()), h_macro_ls)
+    return out.emit(webops.macro_ls(make_connect(a)(), all_kinds=getattr(a, "all", False)), h_macro_ls)
 
 
 def cmd_macro_get(a, out):
@@ -859,6 +863,16 @@ def cmd_pad(a, out):
         return out.emit(pad.state(c), h_pad_state)
     recs = pad.build(a.action, a.args, a.hold)
     return out.emit(pad.play(c, recs), lambda r: f"手柄 {a.action}：{h_play(r)}")
+
+
+def cmd_pad_send(a, out):
+    from . import pad
+
+    try:
+        acts = json.loads(_read_arg(a.actions))
+    except json.JSONDecodeError as e:
+        return out.emit({"ok": False, "error": "bad_json", "message": f"动作不是 JSON：{e}"})
+    return out.emit(pad.send(make_connect(a)(), acts), lambda r: f"手柄 {r.get('actions')} 个动作：{h_play(r)}")
 
 
 def h_pad_check(r: dict) -> str:
@@ -1361,6 +1375,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("args", nargs="*", help="键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left "
                                            "dpad_right；扳机 0.0–1.0 或 0–255；摇杆 −1.0–1.0 或 −32768–32767（向右、向上为正）")
     s.add_argument("--hold", type=int, metavar="毫秒", help="按住 / 压住 / 推住多久再松开回中（press 默认 100）")
+    s = add("pad-send", cmd_pad_send, "发手柄动作（JSON，USB 模式 xinput；要先 hid-arm）：btn / btn_down / btn_up / trigger / "
+            "stick / neutral / wait，主机转成时间线下发并等执行完")
+    s.add_argument("actions", help='动作 JSON，如 \'[{"btn":"a"},{"stick":"left","x":1,"y":0,"ms":300},{"neutral":true}]\'；'
+                                   "@文件 或 - 读标准输入")
     add("pad-check", cmd_pad_check, "Windows：USB 模式 xinput 时逐个按手柄键、压扳机、推摇杆，用 XInput 回读核对（自己解锁、收尾上锁）")
     s = add("pad-rate", cmd_pad_rate, "Windows：手柄轮询率 / 更新率（同 XInputTest 的测法：紧读 XInputGetState，量新报告的间隔、抖动、卡顿）")
     s.add_argument("--mode", choices=["usb", "timeline", "passive"], default="usb",
@@ -1493,7 +1511,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.set_defaults(fn=cmd_www_status)
     s = add("macro", None, "宏（宏 JSON，web/spec/macro.schema.json；设备上的宏播放器 apps/macro 播；docs/web.md 第 7 节）")
     mc = s.add_subparsers(dest="macro_cmd", required=True, metavar="操作")
-    f = mc.add_parser("ls", help="列设备与 TF 卡上的宏、当前宏、播放器状态")
+    f = mc.add_parser("ls", help="列设备与 TF 卡上的宏、当前宏、播放器状态（默认只列和 USB 模式同种的：键盘宏 / 手柄宏）")
+    f.add_argument("--all", action="store_true", help="键盘宏、手柄宏都列")
     f.set_defaults(fn=cmd_macro_ls)
     f = mc.add_parser("get", help="取宏 JSON（打印，或 -o 存文件）")
     f.add_argument("name", help="宏名（文件名去掉 .json）")

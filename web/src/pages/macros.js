@@ -34,7 +34,7 @@ function Item({ m, cur, busy, act, on, cardOk, narrow }) {
   const other = m.where === 'sd' ? L('移回设备', 'Move to device') : L('移到 TF 卡', 'Move to microSD');
   const broken = m.bad && L('文件坏了，先修好', 'File is damaged. Fix it first.');
   return html`<div class=${'item' + (isCur ? ' cur' : '')}>
-    <div class="grow"><div class="row"><b class="ell">${m.name}</b>${m.bad ? html`<span class="tag err">${L('读不了', 'Unreadable')}</span>` : html`<${Mode} m=${m.mode} />`}
+    <div class="grow"><div class="row"><b class="ell">${m.name}</b>${m.bad ? html`<span class="tag err">${L('读不了', 'Unreadable')}</span>` : html`<${Mode} m=${m.mode} />`}${m.kind === 'gamepad' && html`<span class="tag"><${Icon} n="pad" />${L('手柄', 'Gamepad')}</span>`}
         ${isCur && bootPill(on)}</div>
       <div class="meta">${m.bad ? L('文件坏了或不是宏 JSON', 'File is damaged or not macro JSON')
         : `${L(`${m.steps.toLocaleString()} 步`, `${m.steps.toLocaleString()} ${m.steps === 1 ? 'step' : 'steps'}`)} · ${AUTHOR[m.author] || '—'}${m.rev ? L(` · 第 ${m.rev} 版`, ` · rev ${m.rev}`) : ''}`}
@@ -60,6 +60,7 @@ export default function Macros({ pair }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [dlg, setDlg] = useState(null);
+  const [showAll, setShowAll] = useState(false);
   const narrow = useNarrow();
   const file = useRef();
   const load = () => M.listAll().then(d => { setData(d); setErr(null); }, e => setErr(e));
@@ -69,6 +70,10 @@ export default function Macros({ pair }) {
     <span class="grow">${L('配对后才能看和改设备上的宏。', 'Pair to view and edit the macros on the device.')}</span><button class="btn sm" onClick=${pair}>${L('配对', 'Pair')}</button></div>`;
 
   const busy = running(s.mon) && s.mon.owner === 'app' ? s.mon.status.name : null;
+  // 只列和 USB 模式同种的宏（12-09）：键盘鼠标模式列键盘宏，手柄模式列手柄宏；读不了的照列。另一种的个数写在下面，点开能看
+  const want = s.info?.hid?.usb === 'xinput' ? 'gamepad' : 'keyboard';
+  const ofKind = l => showAll ? l : l.filter(m => m.bad || m.kind === want);
+  const hidden = data ? [...data.fs, ...(data.sd || [])].filter(m => !m.bad && m.kind !== want).length : 0;
   const names = data ? [...data.fs, ...(data.sd || [])].map(m => m.name) : [];
   const guard = p => p.then(() => load()).catch(e => toast(errText(e), 'err'));
 
@@ -119,21 +124,26 @@ export default function Macros({ pair }) {
   }
 
   const group = (where, list) => list.length ? html`<div class="list">${list.map(m => html`<${Item} m=${m} cur=${data.cur} busy=${busy} act=${act} cardOk=${!!data.sd} narrow=${narrow} on=${!['stopped', 'missing', 'error'].includes(playerState(s.apps))} />`)}</div>`
-    : html`<div class="list"><div class="empty">${where === 'fs' ? L(html`还没有宏。<br />点「新建」用积木写一个，或者让 Agent 写好传上来。`, html`No macros yet.<br />Choose New to build one with blocks, or have an agent write and upload one.`)
+    : html`<div class="list"><div class="empty">${where === 'fs' && hidden && !showAll ? (want === 'gamepad' ? L('还没有手柄宏。点「新建」用积木写一个。', 'No gamepad macros yet. Choose New to build one with blocks.') : L('还没有键盘宏。点「新建」用积木写一个。', 'No keyboard macros yet. Choose New to build one with blocks.'))
+      : where === 'fs' ? L(html`还没有宏。<br />点「新建」用积木写一个，或者让 Agent 写好传上来。`, html`No macros yet.<br />Choose New to build one with blocks, or have an agent write and upload one.`)
       : L('卡上没有宏。长录制、备份可以放这里。', 'No macros on the card. Use it for long recordings and backups.')}</div></div>`;
 
   return html`<div class="row"><h1>${L('宏', 'Macros')}</h1><span class="grow"></span>
       <input type="file" accept=".json,application/json" ref=${file} style="display:none" onChange=${importFile} />
       <button class="btn sm ghost" onClick=${() => file.current.click()}><${Icon} n="import" />${L('导入', 'Import')}</button>
       <a class="btn sm" href="#/edit/new"><${Icon} n="plus" />${L('新建', 'New')}</a></div>
+    ${data && (hidden || showAll) ? html`<div class="note" style="margin-top:16px"><${Icon} n=${want === 'gamepad' ? 'pad' : 'kbd'} />
+      <span class="grow">${want === 'gamepad' ? L('手柄模式：只显示、只能运行手柄宏。', 'Gamepad mode: only gamepad macros are shown and can run.') : L('键盘鼠标模式：只显示、只能运行键盘宏。', 'Keyboard and mouse mode: only keyboard macros are shown and can run.')}
+        ${hidden ? L(` 另有 ${hidden} 个${want === 'gamepad' ? '键盘宏' : '手柄宏'}。`, ` ${hidden} ${want === 'gamepad' ? 'keyboard' : 'gamepad'} ${hidden === 1 ? 'macro' : 'macros'} hidden.`) : ''}</span>
+      ${hidden ? html`<button class="btn sm ghost" onClick=${() => setShowAll(!showAll)}>${showAll ? L('只看这一种', 'Show this kind only') : L('都显示', 'Show all')}</button>` : ''}</div>` : ''}
     <div style="margin-top:16px"><${Live} /></div>
     <${PlayerNote} style="margin-top:12px" />
     ${err ? html`<div class="note" style="margin-top:16px"><span class="grow">${errText(err)}</span><button class="btn sm ghost" onClick=${load}>${L('重试', 'Try again')}</button></div>`
     : !data ? html`<div class="empty">${L('读取中…', 'Loading…')}</div>`
-    : html`<div class="sec"><${Icon} n="macro" />${L('设备', 'Device')} <span class="n">${data.fs.length}</span><span class="right faint hide-sm">${L('单击 BOOT 运行当前宏 · 双击换下一个', 'Click BOOT to run the current macro · Double-click for the next')}</span></div>
-      ${group('fs', data.fs)}
-      <div class="sec"><${Icon} n="sd" />${L('TF 卡', 'microSD card')} <span class="n">${data.sd ? data.sd.length : ''}</span></div>
-      ${data.sd ? group('sd', data.sd) : html`<div class="list"><div class="empty">${L('没插 TF 卡。设备上的宏不受影响。', 'No microSD card. Macros on the device are unaffected.')}</div></div>`}
+    : html`<div class="sec"><${Icon} n="macro" />${L('设备', 'Device')} <span class="n">${ofKind(data.fs).length}</span><span class="right faint hide-sm">${L('单击 BOOT 运行当前宏 · 双击换下一个', 'Click BOOT to run the current macro · Double-click for the next')}</span></div>
+      ${group('fs', ofKind(data.fs))}
+      <div class="sec"><${Icon} n="sd" />${L('TF 卡', 'microSD card')} <span class="n">${data.sd ? ofKind(data.sd).length : ''}</span></div>
+      ${data.sd ? group('sd', ofKind(data.sd)) : html`<div class="list"><div class="empty">${L('没插 TF 卡。设备上的宏不受影响。', 'No microSD card. Macros on the device are unaffected.')}</div></div>`}
       <div class="faint" style="font-size:12px;margin-top:14px">${L('当前宏必须在设备上，卡被拔掉 BOOT 照样能用', 'The current macro must be on the device, so BOOT still works with the card removed.')}</div>`}
     ${dlg?.kind === 'rm' && html`<${Confirm} title=${L(`删除「${dlg.m.name}」？`, `Delete “${dlg.m.name}”?`)} text=${L('删除后不能恢复。可以先导出 JSON 备份。', "This can't be undone. Export JSON first to keep a backup.")} ok=${L('删除', 'Delete')}
       onOk=${() => guard(M.removeMacro(dlg.m.where, dlg.m.name).then(() => toast(L('已删除', 'Deleted'))))} onClose=${() => setDlg(null)} />`}

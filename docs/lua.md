@@ -296,6 +296,7 @@ app.emit({count = count, at = sys.time()})
 | `hid.media(name)` | 多媒体键单击 |
 | `hid.ready() -> bool` | 电脑已枚举且应用来源开着 |
 | `hid.paused() -> bool` | 应用来源被急停暂停着（等人按 BOOT 恢复，或重启应用）；暂停时 `hid.*` 抛 `locked`、`hid.ready()` 为 `false`。没有 hid 权限时恒为 `false`。0.1.0 内核没有，兼容写 `local paused = hid.paused or function() return false end` |
+| `hid.usb() -> string` | 这次开机的 USB 模式：`"hid"` 键盘鼠标、`"xinput"` 手柄、`"serial"` 串口（12-09）。不要 hid 权限。xinput 里 `hid.tap` 等键盘鼠标函数抛 `wrong_usb_mode`，手柄只经 `hid.play` 的手柄记录（op 11–15，见 docs/interfaces.md 第 8 节「时间线」）；hid 里手柄记录同样抛 `wrong_usb_mode`。0.1.2 及以前没有，兼容写 `local usb = hid.usb or function() return "hid" end` |
 | `hid.wait(ms)` | 在队列里停 `ms` 毫秒（0–5000）再发后面的动作；本身立即返回 |
 | `hid.play(s) -> n` | 把时间线 `s`（二进制字符串，见下）整批入队，返回条数 |
 | `hid.busy() -> bool` | 队列里还有没发完的项（含主机经网络发的）或正在输出；没有 hid 权限时恒为 `false` |

@@ -259,6 +259,13 @@ static int h_paused(lua_State *L)
     return 1;
 }
 
+// 这次开机的 USB 模式："hid"（键盘鼠标）/ "xinput"（手柄）/ "serial"。不要 hid 权限：只是读（12-09，宏播放器按它只轮换同模式的宏）
+static int h_usb(lua_State *L)
+{
+    lua_pushstring(L, hid_usb_mode_name(hid_usb_mode_now()));
+    return 1;
+}
+
 static int h_ready(lua_State *L)
 {
     bool ok = false;
@@ -282,6 +289,7 @@ void lrt_open_hid(lua_State *L)
         {"wheel", h_wheel}, {"media", h_media}, {"ready", h_ready}, {"wait", h_wait},
         {"play", h_play},   {"busy", h_busy},   {"play_file", h_play_file},
         {"play_status", h_play_status},         {"play_stop", h_play_stop},           {"paused", h_paused},
+        {"usb", h_usb},
         {NULL, NULL},
     };
     luaL_newlib(L, fns);

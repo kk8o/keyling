@@ -13,6 +13,12 @@
 
 local REC = "<I2BBbb"                    -- 时间线记录：dt, op, a, b, c（docs/lua.md 5.9）
 local OP_WHEEL, OP_ABS_X, OP_MOVETO, ABS_MAX = 6, 9, 10, 32767
+local OP_RELEASE_ALL = 7
+-- 手柄（USB 模式 xinput，docs/interfaces.md 第 8 节「XInput 模式」）：手柄宏的步骤都转成这些时间线记录
+local OP_PAD_DOWN, OP_PAD_UP, OP_PAD_TRIGGER, OP_PAD_STICK_X, OP_PAD_STICK = 11, 12, 13, 14, 15
+local PAD_TAP_MS, PAD_MS_MAX, GLIDE_MS = 60, 5000, 8   -- btn 默认按住、btn / stick 的 ms 上限、stick 平滑推的步长
+local usb = hid.usb or function() return "hid" end      -- 这次开机的 USB 模式（内核 0.1.2 之后才有）
+local function want_kind() return usb() == "xinput" and "gamepad" or "keyboard" end
 local POLL_MS = 10                       -- 等 HID 队列空的查询间隔
 local TYPE_CHUNK = 16                    -- 打字每批入队的字符数（hid.text 一次最多 256）
 local FILE_MAX = 16 * 1024
@@ -43,13 +49,19 @@ for i = 1, 12 do KEYS87["F" .. i] = true end
 local MODS = set("ctrl shift alt gui rctrl rshift ralt rgui")
 local BUTTONS = set("left right middle back forward")
 local MEDIA = set("volume_up volume_down mute play_pause next prev stop brightness_up brightness_down")
-local TOP = set("name mode author rev note steps")   -- 顶层只认这些字段（v 另外给改法）
+local TOP = set("name kind mode author rev note steps")   -- 顶层只认这些字段（v 另外给改法）
 local AUTHORS = set("blocks agent hand")
+-- 手柄键 → XInput 按键字的位（同 host/stick/hidtl.py 的 PAD_BUTTONS；不分大小写）
+local PAD_BITS = {dpad_up = 0, dpad_down = 1, dpad_left = 2, dpad_right = 3, start = 4, back = 5, ls = 6, rs = 7,
+                  lb = 8, rb = 9, guide = 10, a = 12, b = 13, x = 14, y = 15}
+local PAD_KINDS = set("btn btn_down btn_up trigger stick neutral")
+local COMMON_KINDS = set("wait repeat")
 
 -- 每种步骤除了自己的字段还能带什么（别的字段一律不认，同结构 additionalProperties: false）
 local KINDS = {"tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
-               "wait", "repeat"}
-local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n label"), ["repeat"] = set("steps label")}
+               "wait", "repeat", "btn", "btn_down", "btn_up", "trigger", "stick", "neutral"}
+local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n label"), ["repeat"] = set("steps label"),
+               btn = set("ms label"), trigger = set("value label"), stick = set("x y ms label")}
 local LABEL_ONLY = set("label")
 for _, k in ipairs(KINDS) do EXTRA[k] = EXTRA[k] or LABEL_ONLY end
 
@@ -144,6 +156,27 @@ local function check_leaf(k, s)
     if not int_in(v, -127, 127) or v == 0 then return nil, k .. " 要是 ±127 以内、不为 0 的整数" end
   elseif k == "wait" then
     return check_wait(v)
+  elseif k == "btn" or k == "btn_down" or k == "btn_up" then
+    local b = type(v) == "string" and v:lower()
+    if not (b and PAD_BITS[b]) then return nil, k .. " 要写手柄键（a b x y lb rb ls rs start back guide dpad_*）" end
+    s[k] = b
+    if k == "btn" and s.ms ~= nil and not int_in(s.ms, 0, PAD_MS_MAX) then return nil, "btn 的 ms 要是 0–5000 的整数" end
+  elseif k == "trigger" then
+    local t = type(v) == "string" and v:lower()
+    if t ~= "lt" and t ~= "rt" then return nil, "trigger 只认 lt / rt" end
+    s.trigger = t
+    if type(s.value) ~= "number" or s.value < 0 or s.value > 1 then return nil, "扳机的 value 要是 0–1 的数" end
+  elseif k == "stick" then
+    local d = type(v) == "string" and v:lower()
+    if d ~= "left" and d ~= "right" then return nil, "stick 只认 left / right" end
+    s.stick = d
+    for _, ax in ipairs({"x", "y"}) do
+      local n = s[ax]
+      if type(n) ~= "number" or n < -1 or n > 1 then return nil, "摇杆的 " .. ax .. " 要是 −1–1 的数" end
+    end
+    if s.ms ~= nil and not int_in(s.ms, 0, PAD_MS_MAX) then return nil, "stick 的 ms 要是 0–5000 的整数" end
+  elseif k == "neutral" then
+    if v ~= true then return nil, "neutral 写 true" end
   end
   return true
 end
@@ -175,6 +208,10 @@ local function check(steps, depth, path, st, yield)
     if lb ~= nil and (type(lb) ~= "string" or #lb > LABEL_MAX) then
       return nil, p .. "：label 要是字符串，最多 " .. LABEL_MAX .. " 字节"
     end
+    if not COMMON_KINDS[k] then   -- 宏的种类与步骤合不合（同主机、网页）
+      if st.kind == "gamepad" and not PAD_KINDS[k] then return nil, p .. "：手柄宏里不能有键盘鼠标步骤 " .. k end
+      if st.kind ~= "gamepad" and PAD_KINDS[k] then return nil, p .. "：键盘宏里不能有手柄步骤 " .. k .. "（手柄宏顶层写 \"kind\":\"gamepad\"）" end
+    end
     if k == "repeat" then
       local r = s["repeat"]
       if not int_in(r, 1, 1000) then return nil, p .. "：repeat 要是 1–1000 的整数" end
@@ -189,6 +226,8 @@ local function check(steps, depth, path, st, yield)
       local v = s[k]
       if k == "wait" then ms = ms + (type(v) == "table" and (v[1] + v[2]) // 2 or v)
       elseif k == "text" then ms = ms + 30 * #v
+      elseif k == "btn" then ms = ms + math.max(8, s.ms or PAD_TAP_MS) + 8
+      elseif k == "stick" then ms = ms + math.max(8, s.ms or 0)
       else ms = ms + 20 * (s.n or 1) end
     end
   end
@@ -299,8 +338,11 @@ local function prepare(doc, name)
   if type(doc) ~= "table" then return nil, name .. " 不是 JSON 对象" end
   if doc.v ~= nil then return nil, name .. "：删掉顶层的 v（宏 JSON 不带版本字段）" end
   for k in pairs(doc) do
-    if not TOP[k] then return nil, name .. "：多余字段 " .. tostring(k) .. "（只认 name mode author rev note steps）" end
+    if not TOP[k] then return nil, name .. "：多余字段 " .. tostring(k) .. "（只认 name kind mode author rev note steps）" end
   end
+  local mkind = doc.kind
+  if mkind == nil then mkind = "keyboard" end
+  if mkind ~= "keyboard" and mkind ~= "gamepad" then return nil, name .. "：kind 只认 keyboard / gamepad" end
   if doc.name ~= nil then
     local why = name_error(doc.name)
     if why then return nil, name .. "：name：" .. why end
@@ -317,10 +359,10 @@ local function prepare(doc, name)
   if doc.note ~= nil and not (type(doc.note) == "string" and #doc.note <= NOTE_MAX) then
     return nil, name .. "：note 要是字符串，最长 " .. NOTE_MAX .. " 字节"
   end
-  local st = {objs = 0}
+  local st = {objs = 0, kind = mkind}
   local total, est = check(doc.steps, 0, "steps", st, slicer())
   if not total then return nil, name .. "：" .. est end
-  return {doc = doc, mode = mode, total = total, est = est, objs = st.objs}
+  return {doc = doc, kind = mkind, mode = mode, total = total, est = est, objs = st.objs}
 end
 
 local function decode(s, name)
@@ -465,6 +507,19 @@ local function combo(key, mods)
   return table.concat(t, "+")
 end
 
+-- ---- 手柄步骤 → 时间线记录（只在 USB 模式 xinput 能执行） ----
+local function sb(v) return v > 127 and v - 256 or v end      -- 0–255 → string.pack 的 b（有符号）
+local function rec(dt, op, a, b, c) return string.pack(REC, dt, op, a or 0, sb(b or 0), sb(c or 0)) end
+local function axis(v)                                          -- −1–1 → −32768–32767（同 hidtl.stick_raw）
+  return v >= 0 and math.floor(v * 32767 + 0.5) or math.floor(v * 32768 + 0.5)
+end
+local function stick_recs(dt, side, x, y)                       -- PAD_STICK_X + PAD_STICK：一帧把摇杆推到 (x, y)
+  local ux, uy = axis(x) & 0xFFFF, axis(y) & 0xFFFF
+  return rec(dt, OP_PAD_STICK_X, side, ux & 0xFF, ux >> 8) .. rec(0, OP_PAD_STICK, side, uy & 0xFF, uy >> 8)
+end
+local PAD_CAP = {a = "A", b = "B", x = "X", y = "Y", lb = "LB", rb = "RB", ls = "LS", rs = "RS", start = "Start",
+                 back = "Back", guide = "Guide", dpad_up = "十字↑", dpad_down = "十字↓", dpad_left = "十字←", dpad_right = "十字→"}
+
 -- 执行一步（载入时已检查、规范化过）：经 r.hid 入队 HID 动作，返回 (之后要等的毫秒, 说明)
 local function exec(r, s)
   local H = r.hid
@@ -511,6 +566,36 @@ local function exec(r, s)
   elseif k == "hwheel" then               -- Lua 没有 hid.hwheel：发一条时间线 WHEEL（c = 横向，向右为正）
     H.play(string.pack(REC, 0, OP_WHEEL, 0, 0, v))
     return 0, "横向滚轮 " .. v
+  elseif k == "btn" then                  -- 按下、按住 ms（设备另守 4 ms 帧下限）、松开：一批两条
+    local bit = PAD_BITS[v]
+    H.play(rec(0, OP_PAD_DOWN, bit) .. rec(s.ms or PAD_TAP_MS, OP_PAD_UP, bit))
+    return 0, "手柄 " .. PAD_CAP[v]
+  elseif k == "btn_down" then
+    H.play(rec(0, OP_PAD_DOWN, PAD_BITS[v]))
+    return 0, "按住手柄 " .. PAD_CAP[v]
+  elseif k == "btn_up" then
+    H.play(rec(0, OP_PAD_UP, PAD_BITS[v]))
+    return 0, "松开手柄 " .. PAD_CAP[v]
+  elseif k == "trigger" then
+    H.play(rec(0, OP_PAD_TRIGGER, v == "rt" and 1 or 0, math.floor(s.value * 255 + 0.5)))
+    return 0, (v == "rt" and "右扳机 " or "左扳机 ") .. math.floor(s.value * 100 + 0.5) .. "%"
+  elseif k == "stick" then                -- 带 ms：从当前位置每 8 ms 推一步，线性插值到目标（同 hidtl.from_pad_actions）
+    local side = v == "right" and 1 or 0
+    local p = r.pos[v]
+    local n = (s.ms or 0) // GLIDE_MS
+    local parts = {}
+    for j = 1, n - 1 do
+      local f = j / n
+      parts[#parts + 1] = stick_recs(#parts == 0 and 0 or GLIDE_MS, side, p[1] + (s.x - p[1]) * f, p[2] + (s.y - p[2]) * f)
+    end
+    parts[#parts + 1] = stick_recs(#parts == 0 and 0 or GLIDE_MS, side, s.x, s.y)
+    H.play(table.concat(parts))
+    r.pos[v] = {s.x, s.y}
+    return 0, string.format("%s %.2f, %.2f", v == "right" and "右摇杆" or "左摇杆", s.x, s.y)
+  elseif k == "neutral" then
+    H.play(rec(0, OP_RELEASE_ALL))
+    r.pos = {left = {0, 0}, right = {0, 0}}
+    return 0, "手柄回中"
   end
   local msg = "不认识的步骤"   -- 不写成整行 error("…")：假设备把那种行当成顶层出错
   error(msg, 0)
@@ -555,6 +640,11 @@ local function where_text(r)
 end
 
 local function release_all(r)
+  if want_kind() == "gamepad" then         -- 手柄模式：松开全部手柄键、扳机归零、摇杆回中（键盘函数会抛 wrong_usb_mode）
+    pcall(hid.play, rec(0, OP_RELEASE_ALL))
+    if r then r.pos = {left = {0, 0}, right = {0, 0}} end
+    return
+  end
   pcall(hid.up, "all")
   if r then
     for b in pairs(r.held) do pcall(hid.release, b) end
@@ -663,6 +753,13 @@ local function start(m, trial, by, rounds)
          resume_idle = true}
     return
   end
+  if m.kind ~= want_kind() then           -- 键盘宏只在键盘鼠标模式跑，手柄宏只在手柄模式跑
+    local msg = m.kind == "gamepad" and "这是手柄宏，现在是键盘鼠标模式：设备网页「设置 → USB 模式」切到手柄"
+                or "这是键盘宏，现在是手柄模式：双击换一个手柄宏，或切回键盘鼠标模式"
+    app.emit{ev = "error", name = m.name, message = msg}
+    show{m = m, state = "error", title = "不能运行", line1 = m.name, line2 = msg}
+    return
+  end
   if not hid.ready() then
     local msg = "HID 没就绪：电脑没认到，插好或唤醒电脑"
     app.emit{ev = "error", name = m.name, message = msg}
@@ -671,7 +768,7 @@ local function start(m, trial, by, rounds)
   end
   run = {m = m, trial = trial, mode = (trial and not rounds) and "once" or m.mode, rounds = rounds,
          stack = {{steps = m.doc.steps, i = 0, left = 1}}, i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump,
-         held = {}, sent = 0, pending = 0}
+         held = {}, sent = 0, pending = 0, pos = {left = {0, 0}, right = {0, 0}}}
   run.hid = counted(run)
   app.emit{ev = "started", name = m.name, where = m.where, mode = run.mode, total = m.total,
            trial = trial or nil, by = by, rounds = rounds}
@@ -686,7 +783,9 @@ end
 -- 回事件 {ev:"plan", ok:true, name, where?, mode, objects（步骤对象数）, total（展开后一轮步数）,
 -- est_ms（一轮估计用时）, trace:["i [label] 说明 → hid 调用 ; 等 ms", ...], json?, json_bytes?, json_cut?, trace_cut?}
 -- 或 {ev:"plan", ok:false, name?, message}。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
-local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO"}
+local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO", [OP_RELEASE_ALL] = "RELEASE_ALL",
+                 [OP_PAD_DOWN] = "PAD_DOWN", [OP_PAD_UP] = "PAD_UP", [OP_PAD_TRIGGER] = "PAD_TRIGGER",
+                 [OP_PAD_STICK_X] = "PAD_STICK_X", [OP_PAD_STICK] = "PAD_STICK"}
 
 -- 假的 hid：把调用记成字符串（连续的 text 合成一条，写调用次数与字符数）
 local function recorder(calls)
@@ -709,6 +808,11 @@ local function recorder(calls)
         for i = 1, #s, 6 do
           local dt, op, x, y, z = string.unpack(REC, s, i)
           if op == OP_WHEEL then parts[#parts + 1] = string.format("WHEEL %d,%d", y, z)
+          elseif op == OP_PAD_TRIGGER then parts[#parts + 1] = string.format("PAD_TRIGGER %d,%d", x, y & 0xFF)
+          elseif op == OP_PAD_STICK_X or op == OP_PAD_STICK then   -- a 摇杆，b 低 8 位、c 高 8 位（有符号）
+            parts[#parts + 1] = string.format("%s %d,%d", OP_NAME[op], x, (y & 0xFF) | (z << 8))
+          elseif op == OP_PAD_DOWN or op == OP_PAD_UP or op == OP_RELEASE_ALL then
+            parts[#parts + 1] = OP_NAME[op] .. (op == OP_RELEASE_ALL and "" or (" " .. x))
           else parts[#parts + 1] = (OP_NAME[op] or op) .. " " .. (x | ((y & 0xFF) << 8)) end
           if dt > 0 then parts[#parts] = parts[#parts] .. " +" .. dt end
         end
@@ -726,7 +830,8 @@ end
 local function trace(m, limit)
   local out = {}
   local calls = {}
-  local r = {m = m, stack = {{steps = m.doc.steps, i = 0, left = 1}}, held = {}, hid = recorder(calls), i = 0}
+  local r = {m = m, stack = {{steps = m.doc.steps, i = 0, left = 1}}, held = {}, hid = recorder(calls), i = 0,
+             pos = {left = {0, 0}, right = {0, 0}}}
   local yield = slicer()
   for i = 1, limit do
     local s = next_leaf(r)
@@ -767,7 +872,7 @@ local function plan_body(d)
   m.name, m.where = name, from_file and where or nil
   coroutine.yield()
   local limit = math.type(d.trace) == "integer" and math.max(0, math.min(200, d.trace)) or 20
-  local ev = {ev = "plan", ok = true, name = name, where = m.where,
+  local ev = {ev = "plan", ok = true, name = name, where = m.where, kind = m.kind,
               mode = m.mode, objects = m.objs, total = m.total, est_ms = m.est, trace = trace(m, limit)}
   coroutine.yield()
   if d.json then
@@ -811,16 +916,25 @@ local function select_macro(where, name, by)
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = by}
+    app.emit{ev = "selected", name = m.name, where = m.where, kind = m.kind, mode = m.mode, total = m.total, by = by}
     show_idle()
     timer.after(0, function() save_current(m) end)   -- 写 Flash 另占一次回调
   end)
 end
 
 local pending = nil   -- 正在载入、还没换上的宏（连续双击时从它往后数）
-local function select_next()
+local function kind_word(k) return k == "gamepad" and "手柄宏" or "键盘宏" end
+-- 换下一个宏：只停在和 USB 模式同种的宏上（键盘鼠标模式只轮键盘宏，手柄模式只轮手柄宏；12-09），
+-- 别的种类载入后直接跳过；绕满一圈都没有就留着原来的，屏幕说没有。skip 是这一轮已跳过几个
+local function select_next(skip)
+  skip = skip or 0
   local list = list_all()
   if #list == 0 then cur = nil; show_idle(); return end
+  if skip >= #list then
+    pending = nil
+    show_idle((usb() == "xinput" and "手柄模式" or "键盘鼠标模式") .. "下还没有" .. kind_word(want_kind()) .. "：在网页上新建")
+    return
+  end
   local at = pending or cur
   local idx = 0
   for i, e in ipairs(list) do
@@ -830,6 +944,10 @@ local function select_next()
   pending = e
   show_idle("正在载入 " .. e.name .. "…")
   load_async(e.where, e.name, function(m, err)
+    if m and m.kind ~= want_kind() then   -- 种类不对：跳过，接着往后找
+      select_next(skip + 1)
+      return
+    end
     pending = nil
     if not m then                        -- 坏的也显示出来，再双击就跳过它
       cur = {where = e.where, name = e.name, err = err}
@@ -838,7 +956,7 @@ local function select_next()
       return
     end
     cur = m
-    app.emit{ev = "selected", name = m.name, where = m.where, mode = m.mode, total = m.total, by = "boot",
+    app.emit{ev = "selected", name = m.name, where = m.where, kind = m.kind, mode = m.mode, total = m.total, by = "boot",
              index = idx % #list + 1, count = #list}
     show_idle((idx % #list + 1) .. "/" .. #list .. " · " .. m.total .. " 步 · " .. src(m.where))
     timer.after(0, function() save_current(m) end)
@@ -945,6 +1063,11 @@ do
     local fresh = not (type(c) == "table" and c.name == name)
     load_async(where, name, function(m, err)
       cur = m or {where = where, name = name, err = err}
+      if m and m.kind ~= want_kind() then   -- 上次的宏和这次开机的 USB 模式不同种：换到同种的第一个
+        m.text = nil
+        select_next()
+        return
+      end
       show_idle()
       if m and fresh then timer.after(0, function() save_current(m) end)
       elseif m then m.text = nil end

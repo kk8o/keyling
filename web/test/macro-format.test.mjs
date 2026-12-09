@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validate } from '../src/core/schema.js';
-import { oldStyle, check, ruleErrors, kindOf, make, KINDS, extFields, expandCount, estimateMs, nameError } from '../src/core/macro-format.js';
+import { oldStyle, check, ruleErrors, kindOf, make, KINDS, extFields, expandCount, estimateMs, nameError, PAD_KINDS } from '../src/core/macro-format.js';
 
 const read = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
 const D = read('../spec/macro.schema.json');
@@ -43,11 +43,11 @@ test('结构里每个示例都通过', () => {
 test('不带扩展字段的步骤就是合法的 HidAction（openapi.json）', () => {
   let n = 0;
   for (const ex of D.examples) for (const s of flat(ex.steps)) {
-    if (extFields(s).length) continue;
+    if (extFields(s).length || PAD_KINDS.includes(kindOf(s))) continue;   // 手柄步骤不是 HidAction（转成时间线 pad_* 记录）
     assert.deepEqual(validate(SPEC, HID, s), [], JSON.stringify(s));
     n++;
   }
-  for (const k of KINDS.filter(k => !['repeat', 'moveto'].includes(k))) {
+  for (const k of KINDS.filter(k => !['repeat', 'moveto', ...PAD_KINDS].includes(k))) {
     assert.deepEqual(validate(SPEC, HID, make(k)), [], `默认值 ${k}`);
     n++;
   }

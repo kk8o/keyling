@@ -60,6 +60,38 @@ function Pair({ onClose }) {
     <button class="btn ghost" style="width:100%;margin-top:16px" onClick=${onClose}>${st.phase === 'wait' || st.phase === 'start' ? L('取消', 'Cancel') : L('关闭', 'Close')}</button><//>`;
 }
 
+// 顶栏右边的 USB 模式：键盘 / 手柄两个图标，亮的是现在的模式；点另一个确认后 POST /v1/usb 切换（设备重启约 5 秒）。
+// 没配对时先配对；正在发键时设备回 409 busy（errText 说清楚）。设置页「USB 模式」卡片是同一件事
+function UsbToggle({ pair }) {
+  const s = useStore();
+  const [ask, setAsk] = useState(null);
+  const cur = s.info?.hid?.usb;
+  if (!cur || s.info?.mode === 'rescue') return null;
+  const pick = mode => {
+    if (mode === cur) return;
+    if (!s.paired) { toast(L('先配对，才能切换 USB 模式', 'Pair first to switch the USB mode')); pair(); return; }
+    setAsk(mode);
+  };
+  const go = () => {
+    const mode = ask;
+    setAsk(null);
+    api.postJSON('/v1/usb', { mode }).then(() => toast(L('正在切换并重启，约 5 秒后回来', 'Switching and restarting. Back in about 5 seconds.')),
+      e => toast(errText(e), 'err'));
+  };
+  const btn = (mode, ic, t) => html`<button class=${'usbm' + (mode === cur ? ' on' : '')} title=${t} aria-pressed=${mode === cur}
+      onClick=${() => pick(mode)}><${Icon} n=${ic} /></button>`;
+  return html`<span class="usbsw" role="group" aria-label=${L('USB 模式', 'USB mode')}>
+      ${btn('hid', 'kbd', cur === 'hid' ? L('现在是键盘鼠标模式', 'Keyboard and mouse mode (current)') : L('切到键盘鼠标模式', 'Switch to keyboard and mouse mode'))}
+      ${btn('xinput', 'pad', cur === 'xinput' ? L('现在是手柄模式（XInput）', 'Gamepad mode, XInput (current)') : L('切到手柄模式（XInput）', 'Switch to gamepad mode (XInput)'))}</span>
+    ${ask && html`<${Sheet} onClose=${() => setAsk(null)}><h2>${ask === 'xinput' ? L('切到手柄模式？', 'Switch to gamepad mode?') : L('切回键盘鼠标？', 'Switch back to keyboard and mouse?')}</h2>
+      <p class="dim" style="font-size:14px">${ask === 'xinput'
+        ? L('设备重启约 5 秒后，电脑只认到一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标；只显示、只能跑手柄宏。断电也保持，随时点这里切回。',
+          'The device restarts (about 5 s) and the computer then sees only an XInput gamepad (Xbox 360 controller compatible): no keyboard or mouse, and only gamepad macros are shown and run. It stays this way after power-off; click here to switch back.')
+        : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失；只显示、只能跑键盘宏。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away, and only keyboard macros are shown and run.')}</p>
+      <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn ghost" onClick=${() => setAsk(null)}>${L('取消', 'Cancel')}</button>
+        <button class="btn" onClick=${go}>${L('切换并重启', 'Switch and restart')}</button></div><//>`}`;
+}
+
 function App() {
   const s = useStore();
   const [page, setPage] = useState(route());
@@ -89,7 +121,7 @@ function App() {
       <${Icon} n="globe" /><span>${s.lang === 'en' ? '中文' : 'English'}</span></button>`;
   return html`<div class="top"><a class="brand" href="#/home" style="color:var(--t1)"><div class="logo"></div>${s.info?.id || L('键灵', 'Keyling')}</a>
       <nav class="nav">${nav}</nav>
-      <div class="right">${langBtn}${!s.online ? html`<span class="dot off"></span><span class="faint" style="font-size:13px">${L('离线', 'Offline')}</span>`
+      <div class="right">${s.online && html`<${UsbToggle} pair=${() => setPairing(true)} />`}${langBtn}${!s.online ? html`<span class="dot off"></span><span class="faint" style="font-size:13px">${L('离线', 'Offline')}</span>`
         : s.paired ? html`<span class="dot"></span><span class="dim" style="font-size:13px">${L('已配对', 'Paired')}</span>`
         : html`<button class="btn sm" onClick=${() => setPairing(true)}><${Icon} n="key" />${L('配对', 'Pair')}</button>`}</div></div>
     <main>${Comp ? html`<${Comp} pair=${() => setPairing(true)} />` : html`<div class="empty">${L('加载中…', 'Loading…')}</div>`}</main>

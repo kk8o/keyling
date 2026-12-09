@@ -56,7 +56,7 @@ export async function listAll(withSd = true) {
 async function summary(where, name, size) {
   try {
     const d = await readMacro(where, name);
-    return { where, name, size, mode: d.mode, steps: countSteps(d.steps), author: d.author, rev: d.rev || 0, note: d.note || '' };
+    return { where, name, size, kind: d.kind === 'gamepad' ? 'gamepad' : 'keyboard', mode: d.mode, steps: countSteps(d.steps), author: d.author, rev: d.rev || 0, note: d.note || '' };
   } catch (e) {
     return { where, name, size, bad: true };
   }
