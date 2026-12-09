@@ -272,6 +272,28 @@ class Canvas:
         elif name == "bolt":
             self.lines([(X(13), Y(2.5)), (X(5.5), Y(13.5)), (X(11.5), Y(13.5)), (X(10.5), Y(21.5)),
                         (X(18.5), Y(10.5)), (X(12.5), Y(10.5)), (X(13), Y(2.5))], sw, color)
+        elif name == "gamepad":   # 手柄（USB 模式 xinput，12-09 样张 out/ui/xinput/）：机身 = 圆角横条 ∪ 两个握把，描边取外轮廓
+            q = 4                                         # 4 倍画好再缩，描边 = 机身 − 腐蚀后的机身
+            n = max(1, round(size * q))
+            body = Image.new("L", (n, n), 0)
+            d = ImageDraw.Draw(body)
+            u = n / 24
+            d.rounded_rectangle([2 * u, 6.5 * u, 22 * u, 15 * u], radius=4.2 * u, fill=255)
+            for gx in (6.6, 17.4):
+                d.ellipse([(gx - 4.4) * u, 10.4 * u, (gx + 4.4) * u, 19.2 * u], fill=255)
+            w = max(1, round(sw * q / 2))
+            a = ImageChops.subtract(body, body.filter(ImageFilter.MinFilter(2 * w + 1)))
+            d = ImageDraw.Draw(a)
+            lw = max(1, round(sw * q * 0.95))
+            d.line([5.6 * u, 10.8 * u, 9.6 * u, 10.8 * u], fill=255, width=lw)   # 十字键
+            d.line([7.6 * u, 8.8 * u, 7.6 * u, 12.8 * u], fill=255, width=lw)
+            r = 1.15 * u
+            for bx, by in ((15.4, 10.0), (17.6, 12.0)):                          # 两个按键
+                d.ellipse([bx * u - r, by * u - r, bx * u + r, by * u + r], fill=255)
+            a = a.resize((size, size), Image.LANCZOS)
+            col = Image.new("RGBA", (size, size), ((color >> 16) & 255, (color >> 8) & 255, color & 255, 0))
+            col.putalpha(a)
+            self.im.alpha_composite(col, (round(cx - size / 2), round(cy - size / 2)))
 
 
 # ---------------- 部件 ----------------

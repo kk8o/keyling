@@ -47,6 +47,7 @@ typedef enum {
     HID_A_PAD_TRIGGER,  // 扳机：code 0 左 / 1 右，ms = 0–255
     HID_A_PAD_STICK_X,  // 记下摇杆 code（0 左 / 1 右）的 X = dx（不发帧，等下一条 PAD_STICK）
     HID_A_PAD_STICK,    // 摇杆 code 的 Y = dy（X 取上一条同摇杆的 PAD_STICK_X，没有就不变），发一帧
+    HID_A_PAD_PROBE,    // 轮询探针（只由 hid_pad_probe 入队）：ms 毫秒内电脑每取走一份报告就换一个左摇杆 X，结束回中
 } hid_action_type_t;
 
 // 手柄键位（XInput 按键字的位，docs/interfaces.md 第 8 节「XInput 模式」）；11 不用
@@ -161,6 +162,11 @@ esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, c
 // 同 hid_submit_timeline_tag，这批的项执行完另记进 hid_exec_mark_count（卡上播放用：同来源别处发的不算进它的 done）
 esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                    size_t *bad);
+// 手柄轮询探针（POST /v1/hid/pad_probe，只在 USB 模式 xinput）：网络来源入队一项，执行时 ms 毫秒（100–10000）内
+// 电脑每取走一份报告就换一个左摇杆 X 值（每份都不同），主机用 XInput 回读就能量出 USB 轮询率；结束手柄回中。
+// 结果（发了几份、用了多久）在 hid_state_json 的 pad.probe。拒绝：参数 ESP_ERR_INVALID_ARG；不是 xinput ESP_ERR_NOT_SUPPORTED；
+// 其余同 hid_submit
+esp_err_t hid_pad_probe(uint16_t ms, uint32_t *seq);
 // 队列里还有没发完的项，或正在输出
 bool hid_busy(void);
 // 清掉 src 来源队列里的项、中止它正在执行的项、松开全部；不上锁、不关应用来源、不算急停

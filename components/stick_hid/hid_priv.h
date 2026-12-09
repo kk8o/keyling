@@ -48,6 +48,9 @@ void xinput_feedback(uint8_t *rumble_l, uint8_t *rumble_r, uint8_t *led);
 // ---- stick_hid.c ----
 void hid_core_usb_up(void);            // 枚举好或从挂起恢复：电脑端还记着按住的就补按再松开（TinyUSB 任务里调）
 void hid_core_usb_lost(void);          // 拔出或挂起：丢掉队列、复位本地按键状态（TinyUSB 任务里调）
+void hid_core_pad_in_done(void);       // xinput：IN 端点一份报告发完（电脑取走了），叫醒输出任务（TinyUSB 任务里调）
+#define HID_PROBE_MS_MIN 100
+#define HID_PROBE_MS_MAX 10000
 size_t hid_count_items(const hid_action_t *actions, size_t n);
 void hid_schedule_restart(uint32_t delay_ms);
 

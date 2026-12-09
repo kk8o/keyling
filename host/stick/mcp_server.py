@@ -690,6 +690,24 @@ def stick_pad_check(device: Device = None, url: Url = None, key: Key = None) -> 
     return _do(lambda: pad.pad_check(_client(device, url, key)))
 
 
+@mcp.tool(annotations=DANGER)
+def stick_pad_rate(mode: Annotated[Literal["usb", "timeline", "passive"], Field(
+                       description="usb：设备探针量 USB 轮询率（名义 1000 Hz）；timeline：时间线每 interval_ms 推一次摇杆，"
+                                   "量经时间线控制时的更新率（名义 250 Hz）；passive：只读不驱动（人摇手柄，或量别的 XInput 手柄）")] = "usb",
+                   seconds: Annotated[float, Field(description="测几秒（1–9.5）")] = 5.0,
+                   interval_ms: Annotated[int, Field(description="timeline 模式的推送间隔毫秒（4–1000）")] = 4,
+                   slot: Annotated[Optional[int], Field(description="XInput 槽 0–3；省略时 usb / timeline 按一下 a 自己认")] = None,
+                   device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """手柄轮询率 / 更新率（只在 Windows；同 XInputTest 的测法）：紧读 XInputGetState，包号变了算一份新报告，
+    报 hz、间隔 avg / min / p50 / p95 / p99 / max（毫秒）、jitter_ms（标准差）、outliers（比中位数长 3 倍的卡顿）、
+    poll_hz（每秒读了几次）。usb / timeline 要设备在 xinput 模式、插在本机：会解锁、让电脑收到摇杆输入（前台游戏会响应），
+    测完回中上锁；usb 另带设备端 device.sent / ms。passive 只读、不碰设备。"""
+    from . import pad
+
+    return _do(lambda: pad.pad_rate(None if mode == "passive" else _client(device, url, key), mode=mode,
+                                    seconds=seconds, interval_ms=interval_ms, slot=slot))
+
+
 # ==== 应用 ====
 @mcp.tool(annotations=RO)
 def stick_apps(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:

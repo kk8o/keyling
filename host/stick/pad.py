@@ -170,6 +170,152 @@ def _wait_state(xi: XInput, slot: int, want: dict, timeout: float) -> Optional[d
     return got
 
 
+def find_slot(c: Client, xi: "XInput", timeout: float = CHECK_TIMEOUT_S) -> int:
+    """按一下 a 认出设备在哪个 XInput 槽（电脑上还接着别的手柄也认得出），松开后返回槽号。要先解锁。"""
+    ops.hid_play(c, [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)], wait=True, tag="padslot")
+    time.sleep(CHECK_SETTLE_S)
+    before = xi.slots()
+    ops.hid_play(c, [hidtl.pad_down("a")], wait=True, tag="padslot")
+    end, slot = time.time() + timeout, None
+    while slot is None and time.time() < end:
+        hits = [i for i, st in xi.slots().items()
+                if st["buttons"] == 0x1000 and before.get(i, {}).get("buttons") != 0x1000]
+        if len(hits) == 1:
+            slot = hits[0]
+        else:
+            time.sleep(0.02)
+    ops.hid_play(c, [hidtl.pad_up("a")], wait=True, tag="padslot")
+    if slot is None:
+        raise StickError("no_xinput_pad", "XInput 里没找到这个手柄：确认设备插在这台电脑上、设备管理器里认成了 Xbox 360 手柄",
+                         data={"slots": xi.slots()})
+    return slot
+
+
+# ---- 轮询率（参考 XInputTest 的测法，自写：GPL 代码不进本仓库） ----
+# 紧循环读 XInputGetState，包号（dwPacketNumber）变了就是一份新报告，记下它第一次被读到的时刻；
+# 相邻两份的间隔 → 更新率（Hz = 1000 / 平均间隔）、最小 / 最大 / 分位、抖动（标准差）与「卡顿」（离群的长间隔）。
+# 手柄只有状态变了才出新报告，所以要有东西一直在改它：
+#   usb      设备轮询探针（POST /v1/hid/pad_probe）：电脑每取走一份就换一个值 → 量的是 USB 轮询率（端点 1 毫秒，名义 1000 Hz）
+#   timeline 时间线每 interval 毫秒推一次摇杆（下限 4 毫秒）→ 量的是经时间线控制时游戏看到的更新率（名义 250 Hz）
+#   passive  不驱动，只听（人自己摇手柄；也能量别的 XInput 手柄，给 slot）
+RATE_MODES = ("usb", "timeline", "passive")
+RATE_MIN_MS = 0.5        # 比这短的间隔不算（同 XInputTest 1.2：读到同一帧里的两次更新）
+OUTLIER_K = 3.0          # 比中位数长这么多倍的间隔算一次「卡顿」
+
+
+def poll_reports(xi: "XInput", slot: int, seconds: float) -> tuple[list[int], int]:
+    """读 seconds 秒：返回每份新报告第一次读到的时刻（纳秒，perf_counter_ns）与读了多少次。"""
+    s = _State()
+    ref = ctypes.byref(s)
+    get = xi._get
+    end = time.perf_counter_ns() + int(seconds * 1e9)
+    last, stamps, polls = None, [], 0
+    while True:
+        now = time.perf_counter_ns()
+        if now >= end:
+            break
+        if get(slot, ref) == 0:
+            pn = s.dwPacketNumber
+            if pn != last:
+                if last is not None:
+                    stamps.append(now)
+                last = pn
+        polls += 1
+    return stamps, polls
+
+
+def rate_stats(stamps: list[int], polls: int, seconds: float) -> dict:
+    """新报告时刻 → 更新率统计（毫秒、Hz）。样本不够时 hz 为 None。"""
+    iv = [(b - a) / 1e6 for a, b in zip(stamps, stamps[1:])]
+    short = sum(1 for x in iv if x < RATE_MIN_MS)
+    iv = [x for x in iv if x >= RATE_MIN_MS]
+    out = {"reports": len(stamps), "intervals": len(iv), "filtered_short": short,
+           "poll_hz": round(polls / seconds) if seconds else 0}
+    if len(iv) < 2:
+        return {**out, "hz": None}
+    srt = sorted(iv)
+    pick = lambda q: srt[min(len(srt) - 1, int(q * len(srt)))]   # noqa: E731
+    mean = sum(iv) / len(iv)
+    med = pick(0.5)
+    jitter = (sum((x - mean) ** 2 for x in iv) / len(iv)) ** 0.5
+    outl = [x for x in iv if x > OUTLIER_K * med]
+    r3 = lambda x: round(x, 3)   # noqa: E731
+    return {**out, "hz": round(1000 / mean, 1), "avg_ms": r3(mean), "min_ms": r3(srt[0]), "max_ms": r3(srt[-1]),
+            "p50_ms": r3(med), "p95_ms": r3(pick(0.95)), "p99_ms": r3(pick(0.99)), "jitter_ms": r3(jitter),
+            "outliers": len(outl), "worst_outlier_ms": r3(max(outl)) if outl else None}
+
+
+def _sweep(seconds: float, interval_ms: int) -> list:
+    """时间线：每 interval_ms 毫秒把左摇杆 X 换一个值（PAD_STICK_X + PAD_STICK 一帧），共 seconds 秒。"""
+    n = max(2, int(seconds * 1000 / interval_ms))
+    recs = []
+    for i in range(n):
+        v = (i * 997) % 60000 - 30000
+        recs += hidtl.pad_stick("left", v, 0, dt=interval_ms if i else 0)
+    return recs
+
+
+def pad_rate(c: Client, mode: str = "usb", seconds: float = 5.0, interval_ms: int = hidtl.FRAME_MIN_MS,
+             slot: Optional[int] = None) -> dict:
+    """手柄轮询率 / 更新率（Windows）。usb、timeline 要设备在 xinput 模式且插在本机：自己解锁、测完回中上锁；
+    passive 只读，不碰设备，slot 不给就读第一个接着的手柄。"""
+    import threading
+
+    if mode not in RATE_MODES:
+        raise StickError("bad_args", f"mode 只认 {' / '.join(RATE_MODES)}")
+    if not 1 <= seconds <= 9.5:
+        raise StickError("bad_args", "seconds 要在 1–9.5 秒（探针一次最长 10 秒）")
+    if interval_ms < hidtl.FRAME_MIN_MS or interval_ms > 1000:
+        raise StickError("bad_args", f"interval_ms 要在 {hidtl.FRAME_MIN_MS}–1000（设备时间线帧间隔下限 {hidtl.FRAME_MIN_MS} 毫秒）")
+    xi = XInput()
+    res: dict = {"ok": True, "mode": mode, "seconds": seconds}
+    if mode == "passive":
+        if slot is None:
+            slots = list(xi.slots())
+            if not slots:
+                raise StickError("no_xinput_pad", "没有接着的 XInput 手柄")
+            slot = slots[0]
+        stamps, polls = poll_reports(xi, slot, seconds)
+        res.update(slot=slot, **rate_stats(stamps, polls, seconds))
+        if res["hz"] is None:   # 手柄状态没变就没有新报告：旁听要有人一直摇着
+            res.update(ok=False, error="no_reports", message="旁听期间手柄状态几乎没变：passive 只听，要有人一直摇摇杆")
+        return res
+
+    _require_xinput(c)
+    c.hid_arm(int(seconds) + 20)
+    try:
+        slot = find_slot(c, xi) if slot is None else slot
+        box: dict = {}
+        th = threading.Thread(target=lambda: box.update(zip(("stamps", "polls"), poll_reports(xi, slot, seconds))))
+        th.start()
+        time.sleep(0.05)
+        if mode == "usb":
+            c.pad_probe(int(seconds * 1000) + 100)
+        else:
+            ops.hid_play(c, _sweep(seconds, interval_ms), wait=True, tag="padrate")
+        th.join()
+        if mode == "usb":
+            time.sleep(0.2)
+            probe = (c.hid().get("pad") or {}).get("probe") or {}
+            if probe.get("ms"):
+                res["device"] = {"sent": probe.get("sent"), "ms": probe.get("ms"),
+                                 "hz": round(probe["sent"] * 1000 / probe["ms"], 1)}
+        else:
+            res["interval_ms"] = interval_ms
+            res["expected_hz"] = round(1000 / interval_ms, 1)
+    finally:
+        try:
+            ops.hid_play(c, [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)], wait=True, tag="padrate")
+        except StickError:
+            pass
+        res["locked"] = ops._quiet_lock(c) is not None
+    stats = rate_stats(box.get("stamps", []), box.get("polls", 0), seconds)
+    res.update(slot=slot, **stats)
+    if stats["hz"] is None:
+        res.update(ok=False, error="no_reports", message="几乎没读到新报告：确认设备插在本机、在 xinput 模式")
+    return res
+
+
 def pad_check(c: Client, arm_seconds: int = 30) -> dict:
     """Windows：自己解锁 arm_seconds 秒，逐个按手柄键、压扳机、推摇杆，用 XInput 回读核对，最后回中、上锁。
     先按 a 找出是哪个 XInput 槽（0–3；电脑上还接着别的手柄也认得出）。"""

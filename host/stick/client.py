@@ -401,6 +401,10 @@ class Client:
     def usb(self, mode: str) -> dict:
         return self.post_json("/v1/usb", {"mode": mode})
 
+    def pad_probe(self, ms: int) -> dict:
+        """手柄轮询探针（只在 USB 模式 xinput，要先解锁）：ms 毫秒内电脑每取走一份报告就换一个值。"""
+        return self.post_json("/v1/hid/pad_probe", {"ms": ms})
+
     # ---- 应用（第 9 节） ----
     def apps(self) -> dict:
         return self.get_json("/v1/apps")

@@ -60,6 +60,9 @@
 | 租约 | lease |
 | 共用租约 / 借用 / 归还 / 持有者 | shared lease / borrow / give back / holder |
 | 急停 | emergency stop |
+| USB 模式（hid / serial / xinput） | USB mode |
+| 手柄 / 手柄模式（USB 模式 xinput） | gamepad / gamepad mode。对外写「XInput（与 Xbox 360 手柄兼容）」/ "XInput (Xbox 360 controller compatible)"，不拿 Xbox 当产品名 |
+| 扳机 / 摇杆 / 十字键 | trigger / stick / D-pad |
 | 动作 | action |
 | 时间线 | timeline |
 | 绝对指针 | absolute pointer |
@@ -254,6 +257,8 @@
 | 要配对 / 先配对 / 只在内核 | Pairing required / Pair first / Kernel only |
 | 当前宏 / BOOT 未生效 / 宏播放器 / 开机自动启动 | Current macro / BOOT inactive / Macro player / Start on boot |
 | 屏幕 / 界面风格 / 柔光（默认）/ 极简 / 仪器 | Screen / Style / Soft glow (default) / Minimal / Instrument |
+| USB 模式 / 电脑认到的是 / 键盘鼠标 / 手柄（XInput）/ 串口（调试）/ 切换并重启 | USB mode / The computer sees / Keyboard and mouse / Gamepad (XInput) / Serial (debug) / Switch and restart |
+| 手柄（设备屏幕：主页标识、监视页「手柄模式」） | Gamepad / Gamepad mode |
 | 亮度 / 空闲后调暗 / 空闲后关屏 / 从不 | Brightness / Dim when idle / Turn off when idle / Never |
 | 常亮 / 省电 / 出厂设置（屏幕快捷按钮） | Always on / Power saving / Defaults |
 | 接入 Agent / 常用 / 网页工具 | Connect an agent / Shortcuts / Web app |

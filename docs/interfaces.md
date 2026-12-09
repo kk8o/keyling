@@ -263,6 +263,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
   | id | kind / view / prio | 图标 | 中文 / 英文 | detail | 谁置、谁清 |
   |---|---|---|---|---|---|
   | `HID_APP_PAUSED` | STATE / BAR / 6 | KEYBOARD | 应用按键已暂停 / App keys paused | 应用编号 | 急停（BOOT 或主机 disarm）暂停了开着的应用来源时 stick_lua 跟着 stick_hid 的暂停标记置上；人按 BOOT 恢复（第 2 节「BOOT 键」）、应用停止、出错或重启时清掉。出现在 `GET /v1/status` 的 `active` 与状态栏 |
+  | `USB_XINPUT`（12-09） | STATE / BAR / 1 | GAMEPAD | XInput 模式 / XInput mode | — | USB 模式 xinput 时 stick_hid 开机置上，整次开机不清。系统页状态栏画手柄图标；主页的「手柄」标识读它（ui_model 的 `hid.gamepad`）。标题只用已有的字（不给 24、32 号子集添字） |
 - 事件的 detail 是机器代码（急停原因 `boot` `host` `lease` `idle` `usb`、崩溃原因 `panic` `int_wdt` `task_wdt` `wdt`、更新失败码、分区名 `kernel_a` `kernel_b` `rescue`），接口与日志原样用；提示条与「接收更新」页经 `ui_detail_text`（stick_ui.c 一张表，中英两列）按界面语言显示，如「HID 已急停：主机」/ "Emergency stop · Host"、「更新已写入：内核 B」；表里没有的代码原样显示。组件加新代码时顺手补这张表（两列都写）并重跑字体子集。
 
 ## 6. 串口控制台（USB 串口 / JTAG）
@@ -301,7 +302,9 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 站长 12-09 定：手柄要被 Windows 当 Xbox 手柄认（XInput），不和键盘鼠标同时存在，走一次 USB 模式切换（方案 A：用 Xbox 360 有线手柄的 VID/PID）。
 
-- 切换：`stick usb xinput`（MCP / 接口 `POST /v1/usb {"mode":"xinput"}`），回复后约 0.5 秒重启；切回 `stick usb hid`。都经 Wi-Fi，模式里没有键盘鼠标也不影响切换。恢复固件不受影响（始终 USB 串口）。
+- 切换（站长 12-09 定）：入口只有设备网页「设置 → USB 模式」、`stick usb xinput|hid`、MCP `stick_usb`，都调 `POST /v1/usb`，回复后约 0.5 秒重启；设备上不加实体切换（BOOT 手势已排满，切模式会改变电脑看到的设备，不该一按就切）。都经 Wi-Fi，模式里没有键盘鼠标也不影响切换；Wi-Fi 换了照样按住 BOOT 5 秒配网。存 NVS，断电、OTA、进恢复再回来都保持，直到有人切回。恢复固件不受影响（始终 USB 串口）。
+- 切换时 HID 正在用（网络来源已解锁，或队列里还有没发完的动作，`hid_busy`）回 409 `busy`、什么也不改：免得一个程序在发，另一个把模式切走。先上锁（`stick hid-lock`）或等发完。
+- 宏播放器在 xinput 下运行宏报 `wrong_usb_mode`，屏幕提示「手柄模式下宏不可用」与切回的办法。
 - 描述符：VID `0x045E` PID `0x028E`、bcdDevice `0x0114`、设备类 0xFF/0xFF/0xFF；一个厂商类接口 0xFF / 子类 0x5D / 协议 0x01，接口后跟 17 字节厂商描述符（类型 0x21）与两个中断端点：IN `0x81`（32 字节，1 毫秒）、OUT `0x01`（32 字节，8 毫秒）。字符串：厂商 `Keyling`、产品 `Keyling XInput`、序列号 = 设备编号。Windows 用自带的 Xbox 360 手柄驱动，设备管理器里显示 Xbox 360 Controller for Windows（名字来自驱动）。对外文档写「XInput（与 Xbox 360 手柄兼容）」，不拿 Xbox 当产品名。
 - 类驱动：`components/stick_hid/hid_xinput.c`，TinyUSB 自定义类驱动（`usbd_app_driver_get_cb`）；hid 模式的描述符里没有它认的接口，不影响 HID。控制请求一律 STALL。
 - 输入报告 20 字节：`00 14`、按键字（u16 小端，位见下）、LT、RT（0–255）、LX、LY、RX、RY（i16 小端，向右、向上为正）、6 字节 0。
@@ -312,7 +315,14 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 - 电脑端卡键：手柄重新枚举后电脑当新手柄、从回中开始，不需要 RTC 里的补按记录（xinput 模式开机时作废它）。
 - 查状态：`GET /v1/hid` 多一项 `pad`（xinput 里是对象：`buttons` 名字列表、`lt` `rt` `lx` `ly` `rx` `ry`、`rumble`、`led`；其余模式 `null`）。
 - 主机：`stick pad press|down|up <键>`、`stick pad trigger <lt|rt> <值>`、`stick pad stick <left|right> <x> <y>`（值可写 −1.0–1.0 或原始值，`--hold 毫秒` 按住后回中）、`stick pad neutral`、`stick pad state`；`stick pad-check`（Windows：XInputGetState 回读，逐个核对 14 个键、两个扳机、两个摇杆与回中；`guide` XInput 不报，跳过）。
-- 还没做（二期）：监视页画手柄、宏格式的手柄步骤、MCP 工具、设备网页的切换入口。
+- 轮询率（12-09，站长要求同 XInputTest 那样能报告）：`stick pad-rate`（MCP `stick_pad_rate`，Windows）。测法照 chrizonix/XInputTest（GPL-3.0，只借方法不拷代码）：紧读 `XInputGetState`（约 24 万次/秒），包号变了算一份新报告，报更新率 Hz、间隔平均 / 最小 / 中位 / p95 / p99 / 最大、抖动（标准差）、卡顿（比中位数长 3 倍的间隔），短于 0.5 毫秒的间隔不计。手柄只有状态变了才出新报告，所以三种模式：
+  - `usb`（默认）：设备轮询探针 `POST /v1/hid/pad_probe {"ms":..}`（只在 xinput、要先解锁，网络来源入队一项）：每当 IN 端点空出来（电脑取走了上一份）就发一份左摇杆 X 不同的报告，结束回中；不忙等，IN 发完由 hid_xinput.c 叫醒输出任务。设备端发了几份在 `GET /v1/hid` 的 `pad.probe`。量的是 USB 轮询率。
+  - `timeline`：时间线每 `--interval` 毫秒（下限 4）推一次摇杆，量经时间线控制时游戏看到的更新率。
+  - `passive`：只读不驱动（人摇手柄；也能量别的 XInput 手柄，`--slot`）。
+  - 实测（12-09，本机 Win10）：USB 996 Hz（中位 1.0 ms，抖动 0.09 ms，5 秒 3 次卡顿最长 4 ms；设备端 997 Hz）；时间线 8 ms → 125.0 Hz；时间线 4 ms → **201 Hz（不是 250）**，中位 5 ms。原因不在手柄：输出任务的帧间隔下限按上一帧的**实际**发出时刻算，节拍唤醒晚 0–1 ms，贴着下限时每帧都晚约 1 ms；键盘鼠标时间线贴着 4 ms 同样如此（体检的 timing 项没贴着下限，看不出）。待单独修（时间线帧下限改按理想时刻、实际间隔留容差），不在这次改。
+- 设备管理器（xinput 时）：两条都是正常的——`Xbox 360 Controller for Windows`（XnaComposite，`USB\VID_045E&PID_028E\<设备编号>`）与 Windows 自带驱动给 DirectInput 建的 HID 子设备（`USB\VID_045E&PID_028E&IG_00\…`）。切回 hid 后两条都消失、不留残。
+- 屏幕（12-09 站长选样张 `out/ui/xinput/` 方案 B，真机截屏 `device_sheet.png`）：主页 B 右上角一枚「手柄」胶囊（与网络胶囊同款淡底细边，冰蓝手柄图标）；A 右上在线点左边灰色图标 +「手柄」；C 标签行「TIME」后面主色等宽「PAD」。监视页：B 圆章画手柄图标、最近按键一行写「手柄模式」；A 名字行右边写「手柄模式」；C 底行「> PAD」。系统页状态栏有手柄图标（状态 `USB_XINPUT`）。手柄图标 `UI_IC_GAMEPAD`（tools/gen_icons.py，画法在 tools/ui_mockup.py 的 icon("gamepad")）；「手柄」两字只进 20 号子集。
+- 还没做（二期）：监视页画出手柄的实时状态（按键、扳机、摇杆）、宏格式的手柄步骤、官网文档。
 
 ### 定位与闸门
 
@@ -344,7 +354,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 ### 接口
 
-<!-- 由 web/spec/openapi.json 生成，勿手改（ops /v1/hid /v1/hid/arm /v1/hid/disarm /v1/hid/lock /v1/hid/timeline /v1/usb） -->
+<!-- 由 web/spec/openapi.json 生成，勿手改（ops /v1/hid /v1/hid/arm /v1/hid/disarm /v1/hid/lock /v1/hid/timeline /v1/hid/pad_probe /v1/usb） -->
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
 | GET /v1/hid | HMAC | 只在内核 | HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）。随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq。done_seq 把丢弃的也算处理完：要断定执行完，再看 last_drop（seq_from ≤ seq ≤ seq_to 说明这批有项被丢，why 写原因）或 dropped 比发之前大了没有。 |
@@ -353,7 +363,8 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | POST /v1/hid/disarm | HMAC | 只在内核 | 急停并上锁。急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用）。stopped 记 host，丢掉的项记进 GET /v1/hid 的 last_drop（why disarm）。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停。 |
 | POST /v1/hid/lock | HMAC | 只在内核 | 正常收尾上锁（不急停）。主机用完 HID 后的正常收尾，同租约到期：清掉队列里网络来源的项、松开所有键与鼠标键、上锁。不急停：stopped 不变、不发 HID_STOPPED、屏幕不弹停止面板，也不碰应用来源（宏播放器照常响应 BOOT）。没解锁时也回成功。要立即停下用 POST /v1/hid/disarm。主机：stick.ops.hid_lock（软件层 SDK 执行完自动调）。 |
 | POST /v1/hid/timeline?tag=.. | HMAC | 只在内核 | 时间线（6 字节记录，按理想时刻准时执行）。唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。USB 模式 xinput 里只收手柄记录（pad_*）与 nop、release_all（手柄回中），hid 里不收手柄记录（409 wrong_usb_mode）。风险：会按键。错误：400 `bad_action`、400 `bad_args`、413 `too_large`、403 `hid_locked`、409 `wrong_usb_mode`、503 `not_mounted`、429 `queue_full`。 |
-| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial / xinput，回复后重启（serial 没有键盘鼠标，xinput 只有手柄）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用；xinput：整个设备当一个 XInput 手柄（VID 045E PID 028E，与 Xbox 360 有线手柄兼容，Windows 自带驱动），没有键盘鼠标，手柄只经时间线的 pad_* 记录发。恢复固件总是串口。下次开机 restart_cause 为 usb。风险：会重启。错误：400 `bad_mode`、500 `nvs`。 |
+| POST /v1/hid/pad_probe | HMAC | 只在内核 | 手柄轮询探针：电脑每取走一份报告就换一个值，量 USB 轮询率（只在 xinput）。只在 USB 模式 xinput，要先解锁。入队一项，执行时 ms 毫秒内每当 IN 端点空出来（电脑取走了上一份）就发一份左摇杆 X 不同的手柄报告，结束手柄回中。主机同时紧读 XInputGetState、按包号变化记新报告的间隔，就是 USB 轮询率（端点 1 毫秒，名义 1000 Hz）。设备端发了几份、用了多久在 GET /v1/hid 的 pad.probe。急停、租约到期照常中止。主机：stick pad-rate（默认 usb 模式）。风险：会按键。错误：400 `bad_args`、409 `wrong_usb_mode`、403 `hid_locked`、503 `not_mounted`、429 `queue_full`。 |
+| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial / xinput，回复后重启（serial 没有键盘鼠标，xinput 只有手柄）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用；xinput：整个设备当一个 XInput 手柄（VID 045E PID 028E，与 Xbox 360 有线手柄兼容，Windows 自带驱动），没有键盘鼠标，手柄只经时间线的 pad_* 记录发。恢复固件总是串口。下次开机 restart_cause 为 usb。HID 正在用（已解锁或还有没发完的动作）时不切，回 409 busy。风险：会重启。错误：400 `bad_mode`、409 `busy`、500 `nvs`。 |
 <!-- 生成结束 -->
 
 `/v1/info` 加 `"hid":{"usb":"hid","mounted":true,"armed":false}`。

@@ -139,6 +139,9 @@ typedef struct {
     int16_t lx, ly, rx, ry;
 } pad_state_t;
 static pad_state_t s_snap_pad;              // 输出任务留的快照（电脑看到的手柄状态）
+static struct {                             // 最近一次轮询探针（hid_pad_probe）：发了几份、用了多少毫秒
+    uint32_t seq, sent, ms;
+} s_probe;
 // 监视页用的输入记录（输出任务执行完一项后在锁内记；ui_hid_snap_t 的字段，见 stick_ui.h）
 static struct {
     uint8_t recent_code[UI_MON_RECENT], recent_mods[UI_MON_RECENT], nrecent;
@@ -353,6 +356,7 @@ static bool action_valid(const hid_action_t *a)
     case HID_A_PAD_TRIGGER:
     case HID_A_PAD_STICK_X:
     case HID_A_PAD_STICK:
+    case HID_A_PAD_PROBE:
         return false;
     }
     return false;
@@ -578,6 +582,31 @@ static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, co
         it.mark = mark;
         push_locked(&it);
     }
+    UNLOCK();
+    if (seq) *seq = id;
+    wake();
+    return ESP_OK;
+}
+
+esp_err_t hid_pad_probe(uint16_t ms, uint32_t *seq)
+{
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    if (ms < HID_PROBE_MS_MIN || ms > HID_PROBE_MS_MAX) return ESP_ERR_INVALID_ARG;
+    if (s_mode != HID_USB_XINPUT) return ESP_ERR_NOT_SUPPORTED;
+    LOCK();
+    esp_err_t err = ESP_OK;
+    if (!armed_locked()) err = ESP_ERR_INVALID_STATE;
+    else if (!hid_mounted()) err = ESP_ERR_NOT_FINISHED;
+    else if (s_count >= HID_QUEUE_MAX) err = ESP_ERR_NO_MEM;
+    if (err != ESP_OK) {
+        UNLOCK();
+        return err;
+    }
+    const uint32_t id = ++s_last_seq;
+    s_net_last_us = now_us();
+    batch_record_locked(id, 1, "pad_probe");
+    const hid_item_t it = {.type = HID_A_PAD_PROBE, .ms = ms, .seq = id, .src = HID_SRC_NET};
+    push_locked(&it);
     UNLOCK();
     if (seq) *seq = id;
     wake();
@@ -832,6 +861,8 @@ void hid_core_usb_up(void)
     s_recover = true;
     wake();
 }
+
+void hid_core_pad_in_done(void) { wake(); }
 
 void hid_core_usb_lost(void)
 {
@@ -1180,6 +1211,33 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
         *y = it->dy;
         return send_pad(gen, gap);
     }
+    case HID_A_PAD_PROBE: {   // 轮询探针：电脑每取走一份报告（IN 端点空出来）就换一个左摇杆 X，量 USB 轮询率
+        // 不忙等：端点没空就等 hid_xinput.c 在 IN 发完时叫醒（最多一个节拍），不占死 core 1 上的低优先级任务
+        const int64_t t0 = now_us(), end = t0 + (int64_t)it->ms * 1000;
+        uint8_t r[HID_PAD_REPORT] = {0x00, HID_PAD_REPORT};
+        uint32_t sent = 0;
+        while (now_us() < end && !aborted(gen) && hid_mounted()) {
+            if (!hid_usb_ready()) {
+                ulTaskNotifyTake(pdTRUE, 1);
+                continue;
+            }
+            const uint16_t v = (uint16_t)(sent * 997u + 1);   // 每份都不同，XInput 才会给新的包号
+            r[6] = (uint8_t)v;
+            r[7] = (uint8_t)(v >> 8);
+            if (hid_usb_send(HID_RID_PAD, r, sizeof(r))) sent++;
+        }
+        const bool ok = !aborted(gen) && hid_mounted();
+        LOCK();
+        s_probe.seq = it->seq;
+        s_probe.sent = sent;
+        s_probe.ms = (uint32_t)((now_us() - t0) / 1000);
+        UNLOCK();
+        ESP_LOGI(TAG, "轮询探针：%lu 毫秒发了 %lu 份手柄报告%s", (unsigned long)s_probe.ms, (unsigned long)sent,
+                 ok ? "" : "（中途停下）");
+        s_last_frame_us = now_us();
+        pad_neutral();
+        return ok && send_pad(gen, gap);
+    }
     case HID_A_RELEASE_ALL:   // xinput：手柄回中一帧
         if (s_mode == HID_USB_XINPUT) {
             pad_neutral();
@@ -1298,6 +1356,7 @@ static void monitor_fill(ui_hid_snap_t *o)
     o->abs_y = s_mon.abs_y;
     o->abs_seq = s_mon.abs_seq;
     o->abs_ms = s_mon.abs_ms;
+    o->gamepad = s_mode == HID_USB_XINPUT;
     UNLOCK();
 }
 
@@ -1429,6 +1488,7 @@ void hid_state_json(cJSON *o)
     memcpy(keys, s_snap_keys, nkeys);
     const batch_cur_t batch = s_batch;
     const pad_state_t pad = s_snap_pad;
+    const typeof(s_probe) probe = s_probe;
     UNLOCK();
     const uint8_t leds = hid_usb_leds();
 
@@ -1484,6 +1544,14 @@ void hid_state_json(cJSON *o)
         cJSON_AddItemToArray(ru, cJSON_CreateNumber(rl));
         cJSON_AddItemToArray(ru, cJSON_CreateNumber(rr));
         cJSON_AddNumberToObject(p, "led", led);
+        if (probe.seq) {   // 最近一次轮询探针（POST /v1/hid/pad_probe）
+            cJSON *pr = cJSON_AddObjectToObject(p, "probe");
+            cJSON_AddNumberToObject(pr, "seq", probe.seq);
+            cJSON_AddNumberToObject(pr, "sent", probe.sent);
+            cJSON_AddNumberToObject(pr, "ms", probe.ms);
+        } else {
+            cJSON_AddNullToObject(p, "probe");
+        }
     } else {
         cJSON_AddNullToObject(o, "pad");
     }
@@ -1621,6 +1689,7 @@ esp_err_t hid_init(void)
     if (s_mode == HID_USB_HID || s_mode == HID_USB_XINPUT) {
         ESP_LOGW(TAG, "USB 模式 %s：安装 TinyUSB，USB 串口 / JTAG 随之断开", hid_usb_mode_name(s_mode));
         ESP_RETURN_ON_ERROR(hid_usb_install(s_mode == HID_USB_XINPUT), TAG, "TinyUSB");
+        if (s_mode == HID_USB_XINPUT) status_set(STATUS_USB_XINPUT, -1, NULL);   // 屏幕：主页「手柄」标识、状态栏图标
     } else {
         ESP_LOGI(TAG, "USB 模式 serial：不装 TinyUSB，保留 USB 串口");
     }

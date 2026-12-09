@@ -39,6 +39,7 @@ typedef struct {
         uint32_t    seq;
         bool        border;     // 安全描边该亮：HID 输出中
         bool        armed;      // HID 已解锁
+        bool        gamepad;    // USB 模式 xinput（STATUS_USB_XINPUT）：主页右上角「手柄」标识
         bool        stop_new;   // 这一轮来了新的急停事件
         const char *stop_why;   // 最近一次急停的细节代码（指向快照，下一轮前有效）
     } hid;

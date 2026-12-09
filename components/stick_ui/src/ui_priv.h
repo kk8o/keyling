@@ -144,6 +144,7 @@ typedef enum {
     UI_IC_WIFI0, UI_IC_WIFI1, UI_IC_WIFI2, UI_IC_WIFI3,   // 0–3 格；0 格 = 未联网
     UI_IC_LOCK, UI_IC_UNLOCK, UI_IC_KEYBOARD, UI_IC_DOWNLOAD, UI_IC_REFRESH, UI_IC_POWER, UI_IC_TARGET,
     UI_IC_CHECK, UI_IC_ALERT, UI_IC_STOP, UI_IC_GLOBE, UI_IC_MOUSE, UI_IC_BOLT,
+    UI_IC_GAMEPAD,   // 手柄（USB 模式 xinput：主页标识、监视页圆章、系统页状态栏）
     UI_IC__COUNT
 } ui_icon_t;
 extern const lv_image_dsc_t *const ui_icons_18[UI_IC__COUNT];

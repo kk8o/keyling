@@ -427,6 +427,9 @@ local function hid_msg(err)
     return "hid 已上锁（急停暂停了应用按键）：长按 BOOT 约 1 秒恢复，或 stick_start macro 重启播放器"
   end
   if e:find("not_mounted", 1, true) then return "电脑没认到 HID：插好或唤醒电脑" end
+  if e:find("wrong_usb_mode", 1, true) then   -- USB 模式 xinput：只有手柄，宏里的键盘鼠标步骤发不出去
+    return "手柄模式下宏不可用：设备网页「设置 → USB 模式」或 stick usb hid 切回键盘鼠标"
+  end
   return e
 end
 

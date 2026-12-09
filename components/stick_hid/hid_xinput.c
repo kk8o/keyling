@@ -100,6 +100,8 @@ static bool xi_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, ui
     if (ep_addr == s_ep_out) {
         if (result == XFER_RESULT_SUCCESS) on_out(s_buf.epout, xferred_bytes);
         arm_out(rhport);
+    } else if (ep_addr == s_ep_in) {
+        hid_core_pad_in_done();   // 轮询探针等着它：电脑取走一份就发下一份
     }
     return true;
 }

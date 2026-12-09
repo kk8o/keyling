@@ -370,6 +370,7 @@ def _kernel_b(fake) -> None:
 SETUP = {
     ("POST", "/v1/hid"): lambda c, f, b: _arm(c),
     ("POST", "/v1/hid/timeline"): lambda c, f, b: _arm(c),
+    ("POST", "/v1/hid/pad_probe"): lambda c, f, b: (setattr(f.dev, "usb_mode", "xinput"), _arm(c)) and None,   # 只在 xinput
     ("POST", "/v1/hid/play_file"): _setup_play,
     ("POST", "/v1/wifi/forget"): _setup_forget,
     ("GET", "/v1/pair"): _setup_pair_query,

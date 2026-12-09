@@ -9,6 +9,9 @@ import { playerState } from '../core/store.js';
 import { L } from '../core/i18n.js';
 
 const steps = n => L(`${n} 步`, `${n} ${n === 1 ? 'step' : 'steps'}`);
+// USB 模式的显示名（interfaces.md 第 8 节「USB 模式」）；设置页的「USB 模式」卡片用同样的说法
+export const usbName = m => m === 'xinput' ? L('手柄（XInput）', 'Gamepad (XInput)')
+  : m === 'serial' ? L('串口（调试）', 'Serial (debug)') : L('键盘鼠标', 'Keyboard and mouse');
 
 function DeviceCard({ info }) {
   const w = info.wifi || {}, sd = info.sd;
@@ -22,6 +25,8 @@ function DeviceCard({ info }) {
         <span>${w.ssid || '—'}${w.rssi ? ` · ${w.rssi} dBm` : ''}${w.known ? L(` · 记住 ${w.known} 个`, ` · ${w.known} saved`) : ''}</span></div>
       <div class="kv"><span class="row"><${Icon} n="sd" />${L('TF 卡', 'microSD card')}</span>
         <span>${sd && sd.present ? L(`${kb(sd.total)} · 已用 ${kb(sd.used)}`, `${kb(sd.total)} · ${kb(sd.used)} used`) : html`<span class="faint">${L('没插卡', 'No card')}</span>`}</span></div>
+      ${info.hid && html`<div class="kv"><span class="row"><${Icon} n="kbd" />USB</span>
+        <span>${usbName(info.hid.usb)}${info.hid.mounted ? '' : html` · <span class="faint">${L('电脑没认到', 'Not detected')}</span>`}</span></div>`}
     </div></div>`;
 }
 

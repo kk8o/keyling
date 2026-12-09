@@ -1,4 +1,4 @@
-// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、屏幕（亮度、调暗、关屏）、时区、设备与固件（找设备、重启）。
+// 设置页：记住的 Wi-Fi（忘记、添加）、宏播放器开机自启、这个浏览器的配对、USB 模式（键盘鼠标 / 手柄）、屏幕（亮度、调暗、关屏）、时区、设备与固件（找设备、重启）。
 // 网页与设备屏幕的语言在顶栏切换（main.js），这里不重复。
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText, kb, uptime } from '../core/ui.js';
@@ -157,6 +157,32 @@ function Display() {
         `Only the backlight turns off; the device keeps running. Pressing BOOT, a notice or a system page lights it up. Dimmed brightness is ${d.dim_pct}%.`)}</p>`}</div>`;
 }
 
+// USB 模式（POST /v1/usb，interfaces.md 第 8 节「USB 模式」「XInput 模式」）：键盘鼠标 / 手柄，重启生效、断电保持。
+// 串口模式只给命令行调试用，这里不给选；正处在串口模式时照样显示，并可切回。
+function UsbMode({ setDlg }) {
+  const { info } = useStore();
+  const cur = info?.hid?.usb;
+  if (!cur) return null;
+  const go = mode => setDlg({
+    title: mode === 'xinput' ? L('切到手柄模式？', 'Switch to gamepad mode?') : L('切回键盘鼠标？', 'Switch back to keyboard and mouse?'),
+    text: mode === 'xinput'
+      ? L('设备重启约 5 秒后，电脑只认到一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标，宏不能用。断电也保持，随时回这里切回。',
+        'The device restarts (about 5 s) and the computer then sees only an XInput gamepad (Xbox 360 controller compatible): no keyboard or mouse, and macros won’t run. It stays this way after power-off; switch back here any time.')
+      : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away.'),
+    ok: L('切换并重启', 'Switch and restart'), danger: false,
+    onOk: () => api.postJSON('/v1/usb', { mode }).then(() => toast(L('正在重启，约 5 秒后回来', 'Restarting. Back in about 5 seconds.')),
+      e => toast(errText(e), 'err')),
+  });
+  const opt = (mode, label) => html`<button class=${'btn sm' + (mode === cur ? '' : ' ghost')} onClick=${() => mode !== cur && go(mode)}>${label}</button>`;
+  return html`<div class="card"><div class="row"><${Icon} n="kbd" /><h2 class="grow">${L('USB 模式', 'USB mode')}</h2></div>
+    <div class="kv" style="margin-top:8px"><span>${L('电脑认到的是', 'The computer sees')}</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        ${opt('hid', L('键盘鼠标', 'Keyboard and mouse'))}${opt('xinput', L('手柄（XInput）', 'Gamepad (XInput)'))}
+        ${cur === 'serial' && html`<button class="btn sm">${L('串口（调试）', 'Serial (debug)')}</button>`}</div></div>
+    <p class="faint" style="font-size:12px;margin:10px 0 0">${L(html`切换会重启设备，正在发键（已解锁或还在输出）时不让切。命令行同样能切：<code>stick usb hid|xinput</code>。`,
+      html`Switching restarts the device and is refused while keys are being sent (armed or still sending). Same from the command line: <code>stick usb hid|xinput</code>.`)}</p></div>`;
+}
+
 function Device({ setDlg }) {
   const { info } = useStore();
   if (!info) return null;
@@ -188,7 +214,7 @@ export default function Settings({ pair }) {
     <div class="stack">
       ${s.paired && html`<${Wifi} setDlg=${setDlg} /><${Player} />`}
       <${Pairing} />
-      ${s.paired && html`<${Display} /><${TimeZone} /><${Device} setDlg=${setDlg} />`}
+      ${s.paired && html`<${UsbMode} setDlg=${setDlg} /><${Display} /><${TimeZone} /><${Device} setDlg=${setDlg} />`}
     </div>
     ${dlg && html`<${Confirm} ...${dlg} onClose=${() => setDlg(null)} />`}`;
 }

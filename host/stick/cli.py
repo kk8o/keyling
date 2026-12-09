@@ -875,6 +875,33 @@ def cmd_pad_check(a, out):
     return out.emit(pad.pad_check(make_connect(a)()), h_pad_check)
 
 
+RATE_LABEL = {"usb": "USB 轮询率（设备探针）", "timeline": "时间线更新率", "passive": "旁听"}
+
+
+def h_pad_rate(r: dict) -> str:
+    if r.get("hz") is None:
+        return f"失败：{r.get('message') or r.get('error')}"
+    lines = [f"{RATE_LABEL.get(r['mode'], r['mode'])}：{r['hz']} Hz（XInput 槽 {r.get('slot')}，{r['seconds']} 秒，"
+             f"新报告 {r['reports']} 份）",
+             f"  间隔 平均 {r['avg_ms']} ms · 最小 {r['min_ms']} · 中位 {r['p50_ms']} · p95 {r['p95_ms']} · "
+             f"p99 {r['p99_ms']} · 最大 {r['max_ms']}",
+             f"  抖动 {r['jitter_ms']} ms · 卡顿 {r['outliers']} 次" + (f"（最长 {r['worst_outlier_ms']} ms）" if r.get("outliers") else "")
+             + f" · 读取 {r['poll_hz']} 次/秒" + (f" · 短于 0.5 ms 的不计 {r['filtered_short']} 个" if r.get("filtered_short") else "")]
+    if r.get("device"):
+        d = r["device"]
+        lines.append(f"  设备端：{d['ms']} 毫秒发了 {d['sent']} 份（{d['hz']} Hz）")
+    if r.get("expected_hz"):
+        lines.append(f"  时间线每 {r['interval_ms']} 毫秒推一次，名义 {r['expected_hz']} Hz")
+    return "\n".join(lines)
+
+
+def cmd_pad_rate(a, out):
+    from . import pad
+
+    c = None if a.mode == "passive" else make_connect(a)()
+    return out.emit(pad.pad_rate(c, mode=a.mode, seconds=a.seconds, interval_ms=a.interval, slot=a.slot), h_pad_rate)
+
+
 # ---- 应用 ----
 def h_apps(r: dict) -> str:
     lines = []
@@ -1335,6 +1362,12 @@ def build_parser() -> argparse.ArgumentParser:
                                            "dpad_right；扳机 0.0–1.0 或 0–255；摇杆 −1.0–1.0 或 −32768–32767（向右、向上为正）")
     s.add_argument("--hold", type=int, metavar="毫秒", help="按住 / 压住 / 推住多久再松开回中（press 默认 100）")
     add("pad-check", cmd_pad_check, "Windows：USB 模式 xinput 时逐个按手柄键、压扳机、推摇杆，用 XInput 回读核对（自己解锁、收尾上锁）")
+    s = add("pad-rate", cmd_pad_rate, "Windows：手柄轮询率 / 更新率（同 XInputTest 的测法：紧读 XInputGetState，量新报告的间隔、抖动、卡顿）")
+    s.add_argument("--mode", choices=["usb", "timeline", "passive"], default="usb",
+                   help="usb 设备探针量 USB 轮询率（默认）；timeline 时间线推摇杆量更新率；passive 只听（人摇手柄，或别的手柄）")
+    s.add_argument("--seconds", type=float, default=5.0, help="测几秒（1–9.5）")
+    s.add_argument("--interval", type=int, default=4, metavar="毫秒", help="timeline 模式每隔几毫秒推一次（下限 4）")
+    s.add_argument("--slot", type=int, choices=[0, 1, 2, 3], help="XInput 槽；不给时 usb / timeline 按一下 a 自己认，passive 取第一个")
     s = add("lang", cmd_lang, "设备屏幕的语言：zh 中文 / en 英文，立即生效；省略只看")
     s.add_argument("lang", nargs="?", choices=["zh", "en"])
     s = add("display", cmd_display, "屏幕设置：常亮亮度、空闲多久调暗、多久关背光（只关背光，设备照常运行）；什么都不给只看")

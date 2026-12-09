@@ -218,6 +218,7 @@ const ui_model_t *ui_model_update(uint32_t now)
         const ev_t *e = &s_ev_snap[STATUS_HID_STOPPED];
         v.border = s_st_snap[STATUS_HID_ACTIVE].on;
         v.armed = s_st_snap[STATUS_HID_ARMED].on;
+        v.gamepad = s_st_snap[STATUS_USB_XINPUT].on;
         v.stop_new = e->seq != s_stop_seq;
         v.stop_why = e->detail;
         s_stop_seq = e->seq;

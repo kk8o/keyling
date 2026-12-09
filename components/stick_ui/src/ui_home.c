@@ -28,6 +28,7 @@ static lv_obj_t *s_box;          // 主页容器（A、C 改过它的溢出设�
 static lv_obj_t *s_hh, *s_colon, *s_mm, *s_date, *s_ver;
 static lv_obj_t *s_net_ic, *s_ip, *s_dot, *s_net, *s_pill;   // A、C：s_dot 是在线点，s_net 是 C 的「NET」
 static lv_obj_t *s_wday, *s_tz, *s_ticks;                     // C：星期、时区、秒刻度（60 个子对象）
+static lv_obj_t *s_badge;                                      // 手柄标识（USB 模式 xinput；三种风格各一种画法）
 static const lv_font_t *s_clock_font;
 static int32_t s_clock_x;       // 时钟左边（居中时为 -1：按中线 UI_W / 2 摆）
 static int32_t s_clock_base;
@@ -148,6 +149,7 @@ static void state_reset(lv_obj_t *box, char kind)
     s_tz_off = -100000;
     s_ver = s_dot = s_net = s_pill = s_ip = s_net_ic = NULL;
     s_wday = s_tz = s_ticks = NULL;
+    s_badge = NULL;
 }
 
 // A、C 的标签行画在容器上沿之外（y < 24）
@@ -193,6 +195,58 @@ static void home_build(lv_obj_t *box)
 
 static int s_b_toast = -1;   // B：提示条在显示时日期与胶囊藏起来（-1 = 还没设过）
 
+// ---------- 手柄标识（USB 模式 xinput，12-09 站长选样张 out/ui/xinput/ 方案 B） ----------
+// B：右上角一枚胶囊（与网络胶囊同样的白色淡底 + 细亮边），冰蓝手柄图标 +「手柄」；
+// A：不画框，灰色图标 + 字，右端停在在线点左边；C：标签行「TIME」后面一个等宽「PAD」（主色）。
+// 只在 m->hid.gamepad 时显示（STATUS_USB_XINPUT，整次开机不变）
+#define BADGE_TOP   8
+#define BADGE_H     26
+#define BADGE_PAD   10
+#define BADGE_IC    18
+#define BADGE_GAP   5
+#define BADGE_RIGHT 312      // B：胶囊右边
+#define BADGE_A_R   290      // A：字的右端（在线点在 301）
+
+static int s_badge_on = -1;
+
+static void badge_build(lv_obj_t *box, char kind)
+{
+    s_badge_on = -1;
+    if (kind == 'c') {
+        const lv_font_t *m20 = ui_font_mono(UI_FONT_SMALL);
+        s_badge = lbl_font(box, m20, UI_C_ACCENT, 12 + font_w("TIME", m20, 0) + 14, HY(24), "PAD");
+        lv_obj_set_hidden(s_badge, true);
+        return;
+    }
+    const char *txt = L(UI_T20("手柄"), "Gamepad");
+    const int32_t tw = ui_text_w(txt, UI_FONT_SMALL);
+    const int32_t w = (kind == 'b' ? 2 * BADGE_PAD : 0) + BADGE_IC + BADGE_GAP + tw;
+    const int32_t x = kind == 'b' ? BADGE_RIGHT - w : BADGE_A_R - w;
+    s_badge = ui_box(box);
+    lv_obj_set_pos(s_badge, x, HY(BADGE_TOP));
+    lv_obj_set_size(s_badge, w, BADGE_H);
+    if (kind == 'b') {
+        lv_obj_set_style_radius(s_badge, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(s_badge, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(s_badge, 26, 0);
+        lv_obj_set_style_border_color(s_badge, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(s_badge, 50, 0);
+        lv_obj_set_style_border_width(s_badge, 1, 0);
+    }
+    const int32_t ix = kind == 'b' ? BADGE_PAD : 0;
+    lv_obj_t *ic = ui_icon(s_badge, UI_IC_GAMEPAD, BADGE_IC, kind == 'b' ? UI_C_ACCENT : UI_C_T2);
+    lv_obj_set_pos(ic, ix, (BADGE_H - BADGE_IC) / 2);
+    ui_label_at(s_badge, UI_FONT_SMALL, kind == 'b' ? UI_C_T1 : UI_C_T2, txt, ix + BADGE_IC + BADGE_GAP, 19, tw + 1);
+    lv_obj_set_hidden(s_badge, true);
+}
+
+static void badge_update(const ui_model_t *m)
+{
+    if (!s_badge || m->hid.gamepad == s_badge_on) return;
+    s_badge_on = m->hid.gamepad;
+    lv_obj_set_hidden(s_badge, !s_badge_on);
+}
+
 static void home_b_build(lv_obj_t *box)
 {
     state_reset(box, 'b');
@@ -215,6 +269,7 @@ static void home_b_build(lv_obj_t *box)
     lv_obj_set_width(s_ip, 1);   // 宽度由 pill_place 按字定（最宽到屏宽，放不下滚动）
     ui_label_lines(s_ip, 1);
     ui_label_marquee(s_ip);
+    badge_build(box, 'b');
 }
 
 // 胶囊按字宽重排，居中
@@ -242,6 +297,7 @@ static void home_a_build(lv_obj_t *box)
     clock_build(box, ui_font_display(), -1, 16, 108);   // 样张 92 号细体；展示数字只有 72 号、500 字重
     s_date = mq(ui_label_at(box, UI_FONT_SMALL, UI_C_T2, "", 20, HY(146), UI_W - 20 - 16));
     s_dot = dot(box, A_DOT_CX, HY(A_DOT_CY), A_DOT_R, UI_C_T3);   // 在线：一个点
+    badge_build(box, 'a');
 }
 
 // ---------- 内核主页 C（C1） ----------
@@ -290,6 +346,7 @@ static void home_c_build(lv_obj_t *box)
         lv_obj_set_style_bg_color(t, dim, 0);
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
     }
+    badge_build(box, 'c');
 }
 
 // 秒刻度走到 sec（-1 = 全暗）：只重画变了的那几格
@@ -440,11 +497,13 @@ static void home_b_update(const ui_model_t *m, uint32_t now)
         lv_obj_t *const o[] = {s_date, s_pill, s_net_ic, s_ip};
         for (size_t i = 0; i < sizeof(o) / sizeof(o[0]); i++) lv_obj_set_hidden(o[i], t);
     }
+    badge_update(m);
     home_update(m, now);
 }
 
 static void home_a_update(const ui_model_t *m, uint32_t now)
 {
+    badge_update(m);
     colon_update(m);
     if (!second_due(now)) return;
     clock_hm(m, false);
@@ -457,6 +516,7 @@ static void home_c_update(const ui_model_t *m, uint32_t now)
     static const char *const wd[7] = {UI_T20("周日"), UI_T20("周一"), UI_T20("周二"), UI_T20("周三"),
                                       UI_T20("周四"), UI_T20("周五"), UI_T20("周六")};
     static const char *const wd_en[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    badge_update(m);
     colon_update(m);
     // 秒刻度跟着快照里的秒走（每个刷新周期看一次，只重画变了的格）；时区变了才重排
     const bool synced = m->clock.synced;
@@ -482,6 +542,7 @@ static void home_destroy(void)
     s_hh = s_colon = s_mm = s_date = s_ver = NULL;
     s_net_ic = s_ip = s_dot = s_net = s_pill = NULL;
     s_wday = s_tz = s_ticks = NULL;
+    s_badge = NULL;
 }
 
 // 换语言、换主题：rebuild 空，由 stick_ui.c 清掉主页容器再 build（同原来的 ui_lang_apply）

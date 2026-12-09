@@ -885,6 +885,7 @@ static void draw_keys(const ui_hid_snap_t *h, uint32_t now, const char *alt, boo
     set_hidden(s_tail, &s_mc.tail_hidden, room < 24);
     char line[128];
     if (alt && alt[0]) snprintf(line, sizeof(line), "%s", alt);
+    else if (h->gamepad) snprintf(line, sizeof(line), "%s", L(UI_T20("手柄模式"), "Gamepad mode"));   // 键盘回显不适用（12-09）
     else if (!h->nrecent) snprintf(line, sizeof(line), "%s", hint ? L(UI_T20("等待按键"), "No keys yet") : "");
     else ticker(h, line, sizeof(line), room);
     set_txt(s_tail, &s_mc.tail_c, line);
@@ -1098,9 +1099,10 @@ static void draw_main(const mon_view_t *v, const ui_hid_snap_t *h, const ui_mode
             lv_obj_set_style_border_color(s_medal, c, 0);
             s_mc.medal_ic = -1;
         }
-        if (s_mc.medal_ic != (int)mouse) {
-            s_mc.medal_ic = mouse;
-            ui_icon_set(s_medal_ic, mouse ? UI_IC_MOUSE : UI_IC_KEYBOARD, ui_mix(c, lv_color_white(), 120));
+        const ui_icon_t mic = h->gamepad ? UI_IC_GAMEPAD : mouse ? UI_IC_MOUSE : UI_IC_KEYBOARD;   // 手柄模式只画手柄
+        if (s_mc.medal_ic != (int)mic) {
+            s_mc.medal_ic = mic;
+            ui_icon_set(s_medal_ic, mic, ui_mix(c, lv_color_white(), 120));
         }
     }
 
@@ -1315,6 +1317,10 @@ static void echo_text(const ui_hid_snap_t *h, uint32_t now, bool c, bool hint, c
     static const char *const arrows[] = {"Right", "Left", "Down", "Up"};
     out[0] = 0;
     *lit = false;
+    if (h->gamepad) {   // USB 模式 xinput：没有键盘鼠标可回显，只写模式（12-09）
+        snprintf(out, n, "%s", c ? "> PAD" : L(UI_T20("手柄模式"), "Gamepad mode"));
+        return;
+    }
     if (mouse_last(h)) {
         const mouse_act_t a = mouse_act(h, now);
         *lit = a != MA_NONE;

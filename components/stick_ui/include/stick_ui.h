@@ -117,6 +117,7 @@ typedef struct {
     uint32_t rel_ms;
     uint16_t abs_x, abs_y;
     uint32_t abs_seq, abs_ms;
+    bool gamepad;                   // USB 模式 xinput：圆章画手柄，最近按键一行写「手柄模式」（12-09）
 } ui_hid_snap_t;                    // *_ms 是开机毫秒，0 = 没有过
 typedef void (*ui_hid_source_t)(ui_hid_snap_t *out);
 

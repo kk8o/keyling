@@ -35,6 +35,7 @@ ICONS = [
     ("LOCK", "lock", 3), ("UNLOCK", "unlock", 3), ("KEYBOARD", "keyboard", 3), ("DOWNLOAD", "download", 3),
     ("REFRESH", "refresh", 3), ("POWER", "power", 3), ("TARGET", "target", 3), ("CHECK", "check", 3),
     ("ALERT", "alert", 3), ("STOP", "stop", 3), ("GLOBE", "globe", 3), ("MOUSE", "mouse", 3), ("BOLT", "bolt", 3),
+    ("GAMEPAD", "gamepad", 3),
 ]
 
 

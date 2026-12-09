@@ -267,6 +267,7 @@ class FakeDevice:
         self.pad = self._pad_zero()     # 手柄状态（USB 模式 xinput，GET /v1/hid 的 pad）
         self._pad_x: dict[int, int] = {}   # PAD_STICK_X 记下、等下一条 PAD_STICK 用的 X
         self.pad_rumble, self.pad_led = [0, 0], 0   # 电脑发来的震动与玩家灯（测试可直接改）
+        self.pad_probe: Optional[dict] = None       # 最近一次轮询探针 {seq, sent, ms}
         # 卡上的时间线（POST /v1/hid/play_file）：开播时按 512 条一批全部入队（hid_speed 为 0 时立即执行完 → done）；
         # play_hold=True 时只记 state=playing、sent=done=0，不入队（测 status / stop / busy 用）
         self.play_hold = False
@@ -584,7 +585,7 @@ class FakeDevice:
         p = self.pad
         return {"buttons": [names[b] for b in sorted(names) if p["buttons"] & (1 << b)],
                 **{k: p[k] for k in ("lt", "rt", "lx", "ly", "rx", "ry")},
-                "rumble": list(self.pad_rumble), "led": self.pad_led}
+                "rumble": list(self.pad_rumble), "led": self.pad_led, "probe": self.pad_probe}
 
     def hid_state(self) -> dict:
         queue = self.hid_queue()
@@ -1276,7 +1277,7 @@ class _Handler(BaseHTTPRequestHandler):
         kernel_only = {("GET", "/v1/hid"), ("POST", "/v1/hid/arm"), ("POST", "/v1/hid/disarm"), ("POST", "/v1/hid/lock"),
                        ("POST", "/v1/hid"),
                        ("POST", "/v1/hid/timeline"), ("POST", "/v1/hid/play_file"), ("GET", "/v1/hid/play_file"),
-                       ("POST", "/v1/hid/play_file/stop"),
+                       ("POST", "/v1/hid/play_file/stop"), ("POST", "/v1/hid/pad_probe"),
                        ("POST", "/v1/usb"), ("GET", "/v1/apps"), ("POST", "/v1/apps/start"),
                        ("GET", "/v1/display"), ("POST", "/v1/display"),
                        ("POST", "/v1/apps/stop"), ("POST", "/v1/apps/auto"), ("POST", "/v1/apps/delete"),
@@ -1948,10 +1949,27 @@ class _Handler(BaseHTTPRequestHandler):
             return self._ok(seq=dev.hid_seq, queued=len(acts))
         if path.startswith("/v1/hid/play_file"):
             return self._play(route, js)
+        if route == ("POST", "/v1/hid/pad_probe"):   # 同固件 h_pad_probe：假设备没有 USB，只记下「发了」
+            ms = js.get("ms")
+            if not (isinstance(ms, int) and not isinstance(ms, bool) and 100 <= ms <= 10000):
+                return self._err(400, "bad_args", "ms 要写 100–10000 的整数")
+            if dev.usb_mode != "xinput":
+                return self._err(409, "wrong_usb_mode", "USB 模式不是 xinput：没有手柄（切换：stick usb xinput，会重启）")
+            if not dev.armed:
+                return self._err(403, "hid_locked", "网络来源没解锁或租约已到期：先解锁（命令行 stick hid-arm，MCP stick_hid_arm，接口 POST /v1/hid/arm）")
+            if not dev.hid_mounted:
+                return self._err(503, "not_mounted", "电脑没有枚举这个 HID 设备")
+            dev.hid_seq += 1
+            dev.pad_probe = {"seq": dev.hid_seq, "sent": ms, "ms": ms}   # 假设备当成每毫秒一份
+            dev.hid_done = dev.hid_seq
+            return self._ok(seq=dev.hid_seq, ms=ms)
         if route == ("POST", "/v1/usb"):
             m = js.get("mode")
             if m not in hidtl.USB_MODES:
                 return self._err(400, "bad_mode", "mode 只能是 hid、serial 或 xinput")
+            dev.hid_tick()
+            if dev.armed or dev.hid_queue():   # 同固件：HID 正在用时不切
+                return self._err(409, "busy", "HID 正在用（已解锁或还有没发完的动作）：先上锁（stick hid-lock）或等发完再切换")
             dev.usb_nvs = m
             self._ok(usb=m)
             dev.event("REBOOTING")

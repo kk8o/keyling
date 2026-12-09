@@ -474,6 +474,26 @@ static esp_err_t h_lock(httpd_req_t *req)
     return net_reply_json(req, 200, hid_app_paused() ? "{\"ok\":true,\"app_paused\":true}" : "{\"ok\":true,\"app_paused\":false}");
 }
 
+// 手柄轮询探针（只在 USB 模式 xinput；要先解锁）：{"ms":100–10000}，入队就回复；结果在 GET /v1/hid 的 pad.probe
+static esp_err_t h_pad_probe(httpd_req_t *req)
+{
+    char *body;
+    if (net_body_read_all(req, 64, &body, NULL) != ESP_OK) return ESP_OK;
+    cJSON *j = cJSON_Parse(body);
+    free(body);
+    const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "ms");
+    const double v = cJSON_IsNumber(m) ? m->valuedouble : -1;
+    cJSON_Delete(j);
+    if (v < HID_PROBE_MS_MIN || v > HID_PROBE_MS_MAX || v != (double)(int)v)
+        return net_reply_error(req, 400, "bad_args", "ms 要写 100–10000 的整数");
+    uint32_t seq = 0;
+    const esp_err_t err = hid_pad_probe((uint16_t)v, &seq);
+    if (err != ESP_OK) return reply_submit_error(req, err);
+    char out[64];
+    snprintf(out, sizeof(out), "{\"ok\":true,\"seq\":%lu,\"ms\":%d}", (unsigned long)seq, (int)v);
+    return net_reply_json(req, 200, out);
+}
+
 static esp_err_t h_usb(httpd_req_t *req)
 {
     char *body;
@@ -487,6 +507,9 @@ static esp_err_t h_usb(httpd_req_t *req)
     else if (cJSON_IsString(m) && strcmp(m->valuestring, "xinput") == 0) mode = HID_USB_XINPUT;
     cJSON_Delete(j);
     if (mode < 0) return net_reply_error(req, 400, "bad_mode", "mode 只能是 hid、serial 或 xinput");
+    // 有人正在用 HID（网络来源解锁着，或队列里还有没发完的）时不切：免得一个程序在发，另一个把模式切走（站长 12-09）
+    if (hid_armed() || hid_busy())
+        return net_reply_error(req, 409, "busy", "HID 正在用（已解锁或还有没发完的动作）：先上锁（stick hid-lock）或等发完再切换");
 
     // 重启前松开一切（键盘鼠标松开、手柄回中）由关机钩子 hid_shutdown 做
     esp_err_t err = hid_usb_mode_set((hid_usb_mode_t)mode);
@@ -509,6 +532,7 @@ esp_err_t hid_api_register(void)
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/arm", NET_AUTH_HMAC, h_arm);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/disarm", NET_AUTH_HMAC, h_disarm);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/lock", NET_AUTH_HMAC, h_lock);
+    if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/hid/pad_probe", NET_AUTH_HMAC, h_pad_probe);
     if (err == ESP_OK) err = net_route(HTTP_POST, "/v1/usb", NET_AUTH_HMAC, h_usb);
     if (err == ESP_OK) err = net_route(HTTP_GET, "/v1/button", NET_AUTH_HMAC, h_button_get);
     return err;

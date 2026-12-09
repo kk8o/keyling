@@ -4,7 +4,7 @@
 //   view  NONE | BAR | TOAST | PAGE
 //   prio  0–9，同类视图里高的优先
 //   led   NONE | RESCUE | PROVISION | BUSY | FAULT | IDENTIFY | HID
-//   icon  NONE | WIFI | WIFI_OFF | WARN | OK | DOWNLOAD | REFRESH | KEYBOARD | EYE | POWER | HOME | LOCK
+//   icon  NONE | WIFI | WIFI_OFF | WARN | OK | DOWNLOAD | REFRESH | KEYBOARD | EYE | POWER | HOME | LOCK | GAMEPAD
 //   text     屏幕上的短标题（中文；/v1/status 等对外 JSON 里也是它）
 //   text_en  英文界面用的标题：只用 ASCII、Sentence case，英文名照 site/i18n/glossary.md「界面文字」；
 //            只是数据，stick_ui 按界面语言选（stick_status 不管语言）
@@ -24,6 +24,8 @@ STATUS(HID_ACTIVE,      STATE, BAR,   9, HID,       KEYBOARD, "HID 输出中",  
 STATUS(FAULT,           STATE, BAR,   8, FAULT,     WARN,     "故障",             "Fault")
 // 急停暂停了应用来源（stick_lua 跟着 stick_hid 的暂停标记置、清）：detail 应用编号。长按 BOOT 或重启应用恢复
 STATUS(HID_APP_PAUSED,  STATE, BAR,   6, NONE,      KEYBOARD, "应用按键已暂停",   "App keys paused")
+// USB 模式 xinput（stick_hid 开机时置，整次开机不清）：主页右上角「手柄」标识、监视页圆章、系统页状态栏图标（12-09）
+STATUS(USB_XINPUT,      STATE, BAR,   1, NONE,      GAMEPAD,  "XInput 模式",      "XInput mode")
 // 配对请求在等 BOOT（stick_net）：detail「<4 位数字>\t<名字>」，value 有效秒数。
 // 内核画专门的配对页（stick_ui/ui_pair.c）；恢复固件没有配对，也不链接那一页。允许后发 PAIRED 提示条。
 STATUS(PAIRING,         STATE, PAGE,  8, IDENTIFY,  LOCK,     "配对请求",         "Pairing request")
