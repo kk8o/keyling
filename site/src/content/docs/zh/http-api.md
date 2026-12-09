@@ -151,7 +151,7 @@ Content-Type: application/octet-stream
 
 ## 手柄
 
-从切模式到发动作、读状态，每一步发什么请求、带示例字节，见接口参考的[指南：手柄](/docs/api/#guide-gamepad)。
+从切模式到发动作、读状态，每一步发什么请求、带示例字节，见接口参考的[指南：手柄](/docs/api/gamepad#guide)。
 
 `POST /v1/usb`，体 `{"mode": "xinput"}`，把设备切成手柄模式：整个设备是一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标。`{"mode": "hid"}` 切回键盘鼠标，`serial` 是调试用的 USB 串口。
 
@@ -190,7 +190,7 @@ Content-Type: application/octet-stream
 
 ## 宏
 
-每一步的请求与回复示例见接口参考的[指南：宏](/docs/api/#guide-macros)。
+每一步的请求与回复示例见接口参考的[指南：宏](/docs/api/macros#guide)。
 
 宏没有专门的接口。一个宏就是一个 JSON 文件，用文件接口管理；选哪个、跑不跑，用应用消息告诉设备上的宏播放器。所以经 HTTP 能做的与 MCP、命令行、Python 库一样：新建、修改、试走、运行。
 

@@ -492,6 +492,18 @@ export function apiPages(spec, locale, L, { pageUrl, indexUrl, httpApiUrl }) {
   const gs = groups(spec);
   const pages = [];
   const opts = { pageUrl, indexUrl };
+  // 指南的组（定义顶层的 x-guides：手柄、宏——没有自己的端点；来源 host/stick/apiguides.py）排在 group.after 那一组后面，
+  // 各有一页：先是指南（按步骤写清每一步发什么），再把 ops 里的接口照原样列一遍。和设备网页「接口」页的分法相同
+  const guides = spec['x-guides'] || [];
+  const opOf = new Map();
+  for (const g of gs) for (const o of g.ops) opOf.set(`${o.method.toUpperCase()} ${o.path}`, o);
+  const guideOps = (gd) => (gd.ops || []).map((r) => opOf.get(`${r.method} ${r.path}`)).filter(Boolean);
+  const order = [];
+  for (const g of gs) {
+    order.push({ g });
+    for (const gd of guides) if (gd.group.after === g.id) order.push({ gd });
+  }
+  for (const gd of guides) if (!gs.some((g) => g.id === gd.group.after)) order.push({ gd });
 
   // 总览页
   {
@@ -503,7 +515,21 @@ export function apiPages(spec, locale, L, { pageUrl, indexUrl, httpApiUrl }) {
     const h2 = (id, text) => { toc.push({ depth: 2, id, text }); return heading(ctx, 2, id, esc(text), text); };
 
     html += h2('groups', L.sections.groups);
-    for (const g of gs) {
+    for (const { g, gd } of order) {
+      if (gd) {   // 指南的组：第一行是指南，后面是这组列的接口（链到这一组自己的页）
+        const name = tr(ctx, gd.group, 'name');
+        html += heading(ctx, 3, `group-${gd.id}`, `<a href="${esc(pageUrl(gd.id))}">${txt(ctx, name)}</a>`, name.s);
+        html += `<p>${txt(ctx, tr(ctx, gd, 'summary'))}</p>\n`;
+        html += table([L.cols.endpoint, L.cols.desc, L.cols.marks], [
+          [`<a href="${esc(pageUrl(gd.id))}#guide">${esc(L.sections.guides)}</a>`, txt(ctx, tr(ctx, gd, 'title')), ''],
+          ...guideOps(gd).map((o) => [
+            `<a href="${esc(pageUrl(gd.id))}#${o.anchor}"><code>${o.method.toUpperCase()} ${esc(o.path)}</code></a>`,
+            txt(ctx, tr(ctx, o.op, 'summary')),
+            `<span class="api-tags">${tagsHtml(ctx, o.op)}</span>`,
+          ]),
+        ], name.s);
+        continue;
+      }
       const name = tr(ctx, g.tag, 'name') || { s: g.tag.name };
       html += heading(ctx, 3, `group-${g.id}`, `<a href="${esc(pageUrl(g.id))}">${txt(ctx, name)}</a>`, name.s);
       const d = tr(ctx, g.tag);
@@ -514,41 +540,6 @@ export function apiPages(spec, locale, L, { pageUrl, indexUrl, httpApiUrl }) {
           txt(ctx, tr(ctx, o.op, 'summary')),
           `<span class="api-tags">${tagsHtml(ctx, o.op)}</span>`,
         ]), name.s);
-      }
-    }
-
-    // 指南（定义顶层的 x-guides：手柄、宏——没有自己的端点，按步骤写清每一步发什么；来源 host/stick/apiguides.py）
-    const guides = spec['x-guides'] || [];
-    if (guides.length) {
-      html += h2('guides', L.sections.guides);
-      html += `<p>${esc(L.guidesNote)}</p>\n`;
-      const opOf = new Map();
-      for (const g of gs) for (const o of g.ops) opOf.set(`${o.method.toUpperCase()} ${o.path}`, { g, o });
-      const code = { locale: ctx.locale, seq: ctx.seq };
-      for (const gd of guides) {
-        const title = tr(ctx, gd, 'title');
-        html += heading(ctx, 3, `guide-${gd.id}`, txt(ctx, title), plain(title));
-        html += block(ctx, tr(ctx, gd));
-        gd.steps.forEach((st, i) => {
-          const r = st.request;
-          const qs = r.query ? `?${Object.entries(r.query).map(([k, v]) => `${k}=${v}`).join('&')}` : '';
-          const hit = opOf.get(`${r.method} ${r.path}`);
-          const stTitle = tr(ctx, st, 'title');
-          html += heading(ctx, 4, `guide-${gd.id}-${i + 1}`, `${i + 1}. ${txt(ctx, stTitle)}`, plain(stTitle));
-          const line = `<code>${esc(r.method)} ${esc(r.path + qs)}</code>`;
-          html += `<p>${hit ? `<a href="${esc(pageUrl(hit.g.id))}#${hit.o.anchor}">${line}</a>` : line}</p>\n`;
-          html += block(ctx, tr(ctx, st));
-          if (r.body !== undefined) {
-            if (r.media === 'binary') {
-              html += codeBlock(r.body.split(' ').join('\n'), '', 'HEX', code);
-              if (Array.isArray(r.records) && r.records.length) {
-                const cols = ['dt', 'op', 'a', 'b', 'c'];
-                html += table(cols, r.records.map((x) => cols.map((c) => `<code>${esc(lit(x[c]))}</code>`)), `${plain(stTitle)}${ctx.locale === 'en' ? ': ' : '：'}${L.h.records}`);
-              }
-            } else html += codeBlock(prettyJson(r.body), 'json', undefined, code);
-          }
-          if (st.reply !== undefined) html += `<p>${esc(L.h.reply)}</p>\n` + codeBlock(prettyJson(st.reply), 'json', undefined, code);
-        });
       }
     }
 
@@ -583,7 +574,46 @@ export function apiPages(spec, locale, L, { pageUrl, indexUrl, httpApiUrl }) {
   }
 
   // 每组一页
-  for (const g of gs) {
+  for (const { g, gd } of order) {
+    if (gd) {
+      const ctx = makeCtx(spec, locale, L, { ...opts, page: gd.id });
+      const name = tr(ctx, gd.group, 'name');
+      const title = tr(ctx, gd, 'title');
+      const mine = guideOps(gd);
+      const code = { locale: ctx.locale, seq: ctx.seq };
+      const toc = [{ depth: 2, id: 'guide', text: plain(title) }];
+      let html = `<p>${esc(L.guidesNote)}</p>\n`;
+      html += heading(ctx, 2, 'guide', txt(ctx, title), plain(title));
+      html += block(ctx, tr(ctx, gd));
+      gd.steps.forEach((st, i) => {
+        const r = st.request;
+        const qs = r.query ? `?${Object.entries(r.query).map(([k, v]) => `${k}=${v}`).join('&')}` : '';
+        const hit = opOf.get(`${r.method} ${r.path}`);
+        const stTitle = tr(ctx, st, 'title');
+        html += heading(ctx, 3, `guide-${i + 1}`, `${i + 1}. ${txt(ctx, stTitle)}`, plain(stTitle));
+        const line = `<code>${esc(r.method)} ${esc(r.path + qs)}</code>`;
+        const to = !hit ? null : mine.includes(hit) ? `#${hit.anchor}` : `${pageUrl(ctx.index.get(`${hit.method} ${hit.path}`).id)}#${hit.anchor}`;
+        html += `<p>${to ? `<a href="${esc(to)}">${line}</a>` : line}</p>\n`;
+        html += block(ctx, tr(ctx, st));
+        if (r.body !== undefined) {
+          if (r.media === 'binary') {
+            html += codeBlock(r.body.split(' ').join('\n'), '', 'HEX', code);
+            if (Array.isArray(r.records) && r.records.length) {
+              const cols = ['dt', 'op', 'a', 'b', 'c'];
+              html += table(cols, r.records.map((x) => cols.map((c) => `<code>${esc(lit(x[c]))}</code>`)), `${plain(stTitle)}${ctx.locale === 'en' ? ': ' : '：'}${L.h.records}`);
+            }
+          } else html += codeBlock(prettyJson(r.body), 'json', undefined, code);
+        }
+        if (st.reply !== undefined) html += `<p>${esc(L.h.reply)}</p>\n` + codeBlock(prettyJson(st.reply), 'json', undefined, code);
+      });
+      for (const o of mine) {
+        toc.push({ depth: 2, id: o.anchor, text: `${o.method.toUpperCase()} ${o.path}` });
+        html += operationHtml(ctx, o);
+      }
+      html += nameTablesHtml(ctx, toc);
+      pages.push({ id: gd.id, title: name.s, summary: plain(tr(ctx, gd, 'summary')), html, toc, missing: ctx.missing, notes: ctx.notes });
+      continue;
+    }
     const ctx = makeCtx(spec, locale, L, { ...opts, page: g.id });
     const name = tr(ctx, g.tag, 'name') || { s: g.tag.name };
     const toc = [];

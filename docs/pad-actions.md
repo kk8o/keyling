@@ -456,7 +456,7 @@ Agent 让角色一直往前走、视角慢慢转，几秒后改成停下、视�
 
 ### 发版准备（12-09，版本 0.1.3）
 
-- 接口：手柄和宏没有自己的固件端点（站长 12-09 定：成文的应用层接口）。`web/spec/openapi.json` 顶层加 `x-guides` 两篇指南——手柄（切模式、解锁、记录怎么拼、替换、读状态、收尾）与宏（列、取、`plan` 校验、写、`reload`、`select`、`run`、`stop`、删），来源 `host/stick/apiguides.py`，示例字节由 `hidtl` 现算；设备网页接口页与官网接口参考都显示。时间线接口多了 4 个手柄示例。
+- 接口：手柄和宏没有自己的固件端点（站长 12-09 定：成文的应用层接口）。`web/spec/openapi.json` 顶层加 `x-guides` 两篇指南——手柄（切模式、解锁、记录怎么拼、替换、读状态、收尾）与宏（列、取、`plan` 校验、写、`reload`、`select`、`run`、`stop`、删），来源 `host/stick/apiguides.py`，示例字节由 `hidtl` 现算；设备网页接口页与官网接口参考都显示：两边都把「手柄（XInput）」「宏」各分成一组（站长 12-09：手柄的接口原来都合在「HID 键盘鼠标」里，看不出有手柄部分），组里先是指南、再列相关接口；官网是 `/docs/api/gamepad`、`/docs/api/macros` 两页。时间线接口多了 4 个手柄示例。
 - 当前宏：两种模式各记各的（`kv` 的 `cur` / `cur_pad`，`_current.json` 带 `kind` 与 `slots`），`select` 拒绝另一种的宏；设备网页首页的当前宏跟 USB 模式走。真机：手柄模式是「手柄测试」，切到键盘鼠标模式是「画图测试」，切回来还是「手柄测试」。
 - 主机：带「一直」的手柄动作，急停或上锁之后后台续期线程不再把设备重新解锁（`pad._Holder`）。
 - SDK：`session.pad`（`send`、`press`、`hold`、`release`、`stick`、`trigger`、`neutral`、`state`、`stop`）、`session.macros`（`list`、`get`、`check`、`put`、`plan`、`select`、`run`、`stop`、`delete`）、`session.usb()`；键盘鼠标计划在手柄模式下回 `wrong_usb_mode`。SDK 的 MCP 没加手柄工具（用 `stick-mcp` 的 `stick_pad_send`）。

@@ -151,7 +151,7 @@ For the op code table and examples, see [API reference: POST /v1/hid/timeline](/
 
 ## Gamepad
 
-For every request from switching modes to sending actions and reading state, with example bytes, see [Guide: Gamepad](/en/docs/api/#guide-gamepad) in the API reference.
+For every request from switching modes to sending actions and reading state, with example bytes, see [Guide: Gamepad](/en/docs/api/gamepad#guide) in the API reference.
 
 `POST /v1/usb` with body `{"mode": "xinput"}` puts the device in gamepad mode: the whole device is one XInput gamepad (Xbox 360 controller compatible), with no keyboard or mouse. `{"mode": "hid"}` switches back to keyboard and mouse; `serial` is the USB serial port used for debugging.
 
@@ -190,7 +190,7 @@ For how the monitor screen looks, see [Monitor screen](/en/docs/hardware#monitor
 
 ## Macros
 
-For the request and example reply of each step, see [Guide: Macros](/en/docs/api/#guide-macros) in the API reference.
+For the request and example reply of each step, see [Guide: Macros](/en/docs/api/macros#guide) in the API reference.
 
 Macros have no endpoints of their own. A macro is a JSON file that you manage with the file endpoints; which one is current and when it runs is something you tell the macro player on the device through app messages. So HTTP can do what MCP, the command line and the Python library do: create, edit, dry-walk and run macros.
 
