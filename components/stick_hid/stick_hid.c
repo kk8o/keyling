@@ -32,6 +32,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_rom_sys.h"
 #include "nvs.h"
 #include "stick_button.h"
 #include "stick_net.h"
@@ -42,7 +43,8 @@
 static const char *TAG = "hid";
 
 #define FRAME_US        8000    // JSON 动作每帧报告间隔下限
-#define TL_FRAME_US     4000    // 时间线每帧报告间隔下限
+#define TL_FRAME_US     4000    // 时间线每帧报告间隔下限（按理想时刻排程时保证）
+#define TL_GAP_SLACK_US 300     // 时间线帧按实际时刻只要求 ≥ 下限 − 这么多：唤醒晚几十微秒时不往后累积（12-09）
 #define TL_RESYNC_US    20000   // 时间线落后理想时刻超过这么多就从现在重新排程
 #define ACTIVE_HOLD_MS  300     // 队列空多久清 HID_ACTIVE
 #define READY_WAIT_MS   100     // 等端点空闲的上限，超了按断开处理
@@ -918,12 +920,34 @@ static void held_note(uint8_t rid, const uint8_t *d)
     s_rtc_held = s_hrec;
 }
 
+// 睡到 end（esp_timer 微秒），只在输出任务里调；急停（代号变了）时提前返回 false。
+// 不能只靠 ulTaskNotifyTake 的节拍超时：1 kHz 节拍向上取整，每次晚 0–1 ms。贴着 4 ms 帧下限时，
+// 上一帧晚了，下一帧又得从它的实际时刻再等满 4 ms，每帧累积约 1 ms，名义 250 Hz 只跑到约 200 Hz（12-09 pad-rate 实测）。
+// 所以到点由 esp_timer 单次定时器叫醒（微秒级），节拍超时只兜底；剩不到 WAKE_SPIN_US 就原地忙等
+#define WAKE_SPIN_US 60
+static esp_timer_handle_t s_wake_timer;
+
+static void wake_cb(void *arg) { wake(); }
+
+static bool sleep_until(uint32_t gen, int64_t end)
+{
+    for (int64_t left = end - now_us(); left > 0; left = end - now_us()) {
+        if (aborted(gen)) return false;
+        if (left <= WAKE_SPIN_US) {
+            esp_rom_delay_us((uint32_t)left);
+            break;
+        }
+        esp_timer_stop(s_wake_timer);
+        esp_timer_start_once(s_wake_timer, (uint64_t)(left - WAKE_SPIN_US / 2));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left / 1000 + 2));
+    }
+    return !aborted(gen);
+}
+
 // 发一帧：离上一帧不少于 gap_us，等端点空闲；被急停或断开就返回 false
 static bool send_frame(uint32_t gen, uint32_t gap_us, uint8_t rid, const void *data, uint16_t len)
 {
-    for (int64_t left = s_last_frame_us + gap_us - now_us(); left > 0; left = s_last_frame_us + gap_us - now_us()) {
-        vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
-    }
+    if (!sleep_until(gen, s_last_frame_us + gap_us)) return false;
     // 还连着却没发出去：本地按住状态已经改了，电脑端没跟上（例如松键那帧丢了，电脑一直按着）。
     // 记下 s_desync，输出任务空下来时重发当前状态。急停或断开不算：前者随后松开一切，后者重新枚举时 recover_held 补
     for (int i = 0; !hid_usb_ready(); i++) {
@@ -935,11 +959,12 @@ static bool send_frame(uint32_t gen, uint32_t gap_us, uint8_t rid, const void *d
         vTaskDelay(1);
     }
     if (aborted(gen)) return false;
+    const int64_t t_send = now_us();   // 帧的时刻记发出那一刻，不含发送本身的耗时（否则每帧把它累积进下一帧的间隔）
     if (!hid_usb_send(rid, data, len)) {
         if (hid_mounted()) s_desync = true;
         return false;
     }
-    s_last_frame_us = now_us();
+    s_last_frame_us = t_send;
     held_note(rid, data);
     return true;
 }
@@ -1101,14 +1126,8 @@ static void batch_begin_locked(const hid_item_t *it)
     }
 }
 
-// 等到 end（esp_timer 微秒）；急停时提前返回 false
-static bool wait_until(uint32_t gen, int64_t end)
-{
-    for (int64_t left = end - now_us(); left > 0 && !aborted(gen); left = end - now_us()) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS((left + 999) / 1000));
-    }
-    return !aborted(gen);
-}
+// 等到 end（esp_timer 微秒）；急停时提前返回 false（微秒级准时，见 sleep_until）
+static bool wait_until(uint32_t gen, int64_t end) { return sleep_until(gen, end); }
 
 // 绝对指针报告。键位恒为 0：按键只走相对鼠标报告，免得两个集合各记一份按键状态而卡键
 static uint16_t s_abs_x;   // 只在输出任务里用
@@ -1132,7 +1151,8 @@ static int8_t clamp127(int v) { return (int8_t)(v > 127 ? 127 : v < -127 ? -127 
 static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
 {
     const uint8_t code = (uint8_t)it->code;
-    const uint32_t gap = it->tl ? TL_FRAME_US : FRAME_US;
+    // 时间线帧：理想时刻已经相隔 ≥ TL_FRAME_US（排程保证平均间隔），实际间隔只留 TL_GAP_SLACK_US 的容差
+    const uint32_t gap = it->tl ? TL_FRAME_US - TL_GAP_SLACK_US : FRAME_US;
     switch ((hid_action_type_t)it->type) {
     case HID_A_TAP:
     case HID_A_TEXT:   // 入队时已展开，不会出现
@@ -1675,6 +1695,8 @@ esp_err_t hid_init(void)
     ESP_RETURN_ON_ERROR(esp_timer_create(&arm_args, &s_arm_timer), TAG, "arm timer");
     const esp_timer_create_args_t rst_args = {.callback = restart_cb, .name = "hid_rst"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&rst_args, &s_restart_timer), TAG, "restart timer");
+    const esp_timer_create_args_t wake_args = {.callback = wake_cb, .name = "hid_wake"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&wake_args, &s_wake_timer), TAG, "wake timer");
 
     // 上次开机最后记下的电脑端按住状态（上电时 RTC 是乱的，校验不过就当没有）
     if (s_rtc_held.magic == HELD_MAGIC && s_rtc_held.check == held_check(&s_rtc_held)) s_hrec = s_rtc_held;
