@@ -2,7 +2,7 @@
 // 网页与设备屏幕的语言在顶栏切换（main.js），这里不重复。
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText, kb, uptime } from '../core/ui.js';
-import { useStore, set, toast } from '../core/store.js';
+import { useStore, set, toast, switchUsb } from '../core/store.js';
 import { L } from '../core/i18n.js';
 import * as api from '../core/api.js';
 
@@ -160,7 +160,7 @@ function Display() {
 // USB 模式（POST /v1/usb，interfaces.md 第 8 节「USB 模式」「XInput 模式」）：键盘鼠标 / 手柄，重启生效、断电保持。
 // 串口模式只给命令行调试用，这里不给选；正处在串口模式时照样显示，并可切回。
 function UsbMode({ setDlg }) {
-  const { info } = useStore();
+  const { info, usbSwitch } = useStore();
   const cur = info?.hid?.usb;
   if (!cur) return null;
   const go = mode => setDlg({
@@ -170,10 +170,9 @@ function UsbMode({ setDlg }) {
         'The device restarts (about 5 s) and the computer then sees only an XInput gamepad (Xbox 360 controller compatible): no keyboard or mouse, and only gamepad macros are shown and run. It stays this way after power-off; switch back here any time.')
       : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失；只显示、只能跑键盘宏。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away, and only keyboard macros are shown and run.'),
     ok: L('切换并重启', 'Switch and restart'), danger: false,
-    onOk: () => api.postJSON('/v1/usb', { mode }).then(() => toast(L('正在重启，约 5 秒后回来', 'Restarting. Back in about 5 seconds.')),
-      e => toast(errText(e), 'err')),
+    onOk: () => switchUsb(mode).catch(e => toast(errText(e), 'err')),   // 切换期间整页盖一层提示（main.js 的 UsbSwitching）
   });
-  const opt = (mode, label) => html`<button class=${'btn sm' + (mode === cur ? '' : ' ghost')} onClick=${() => mode !== cur && go(mode)}>${label}</button>`;
+  const opt = (mode, label) => html`<button class=${'btn sm' + (mode === cur ? '' : ' ghost')} disabled=${!!usbSwitch} onClick=${() => mode !== cur && go(mode)}>${label}</button>`;
   return html`<div class="card"><div class="row"><${Icon} n="kbd" /><h2 class="grow">${L('USB 模式', 'USB mode')}</h2></div>
     <div class="kv" style="margin-top:8px"><span>${L('电脑认到的是', 'The computer sees')}</span>
       <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">

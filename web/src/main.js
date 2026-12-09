@@ -4,7 +4,7 @@ import './core/base.css';
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { html, Icon, Sheet, errText } from './core/ui.js';
-import { S, set, useStore, startPolling, refreshNow, toast, setLang } from './core/store.js';
+import { S, set, useStore, startPolling, refreshNow, toast, setLang, switchUsb } from './core/store.js';
 import * as api from './core/api.js';
 import { L } from './core/i18n.js';
 
@@ -75,10 +75,9 @@ function UsbToggle({ pair }) {
   const go = () => {
     const mode = ask;
     setAsk(null);
-    api.postJSON('/v1/usb', { mode }).then(() => toast(L('正在切换并重启，约 5 秒后回来', 'Switching and restarting. Back in about 5 seconds.')),
-      e => toast(errText(e), 'err'));
+    switchUsb(mode).catch(e => toast(errText(e), 'err'));   // 切换期间整页盖一层 UsbSwitching，不会重复点
   };
-  const btn = (mode, ic, t) => html`<button class=${'usbm' + (mode === cur ? ' on' : '')} title=${t} aria-pressed=${mode === cur}
+  const btn = (mode, ic, t) => html`<button class=${'usbm' + (mode === cur ? ' on' : '')} title=${t} aria-pressed=${mode === cur} disabled=${!!s.usbSwitch}
       onClick=${() => pick(mode)}><${Icon} n=${ic} /></button>`;
   return html`<span class="usbsw" role="group" aria-label=${L('USB 模式', 'USB mode')}>
       ${btn('hid', 'kbd', cur === 'hid' ? L('现在是键盘鼠标模式', 'Keyboard and mouse mode (current)') : L('切到键盘鼠标模式', 'Switch to keyboard and mouse mode'))}
@@ -90,6 +89,23 @@ function UsbToggle({ pair }) {
         : L('设备重启约 5 秒后，电脑认到的是键盘鼠标，手柄消失；只显示、只能跑键盘宏。', 'The device restarts (about 5 s) and the computer sees a keyboard and mouse again; the gamepad goes away, and only keyboard macros are shown and run.')}</p>
       <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn ghost" onClick=${() => setAsk(null)}>${L('取消', 'Cancel')}</button>
         <button class="btn" onClick=${go}>${L('切换并重启', 'Switch and restart')}</button></div><//>`}`;
+}
+
+// 正在切 USB 模式：盖住整页（点不到别的，也关不掉），说清在做什么、过了几秒；设备回来、模式对上了由 store 收起。
+// 比平时久很多（设备没回来、换了地址）给一个「不等了」
+function UsbSwitching() {
+  const s = useStore();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  const sw = s.usbSwitch, pad = sw.to === 'xinput', secs = Math.max(0, Math.floor((now - sw.at) / 1000)), late = secs >= 20;
+  return html`<div class="scrim" style="z-index:60" role="alertdialog" aria-live="polite"><div class="card sheet" style="text-align:center">
+    <div class="spin"></div>
+    <h2>${pad ? L('正在切到手柄模式', 'Switching to gamepad mode') : L('正在切回键盘鼠标模式', 'Switching back to keyboard and mouse mode')}</h2>
+    <p class="dim" style="font-size:14px">${L(`设备正在重启，一般约 5 秒。好了这里会自己收起，不用再点。已经 ${secs} 秒`,
+      `The device is restarting, usually about 5 seconds. This closes by itself when it is back; no need to click again. ${secs} s so far`)}</p>
+    ${late && html`<p class="warn" style="font-size:13px">${L('比平时久：设备可能还没连上 Wi-Fi，或者换了 IP 地址（看设备屏幕上的地址）。',
+        'Taking longer than usual: the device may not be back on Wi-Fi yet, or its IP address changed (check the address on the device screen).')}</p>
+      <button class="btn ghost" onClick=${() => set({ usbSwitch: null })}>${L('不等了', 'Stop waiting')}</button>`}</div></div>`;
 }
 
 function App() {
@@ -126,6 +142,7 @@ function App() {
         : html`<button class="btn sm" onClick=${() => setPairing(true)}><${Icon} n="key" />${L('配对', 'Pair')}</button>`}</div></div>
     <main>${Comp ? html`<${Comp} pair=${() => setPairing(true)} />` : html`<div class="empty">${L('加载中…', 'Loading…')}</div>`}</main>
     ${pairing && html`<${Pair} onClose=${() => setPairing(false)} />`}
+    ${s.usbSwitch && html`<${UsbSwitching} />`}
     ${s.toast && html`<div class="toast ${s.toast.kind}">${s.toast.text}</div>`}`;
 }
 

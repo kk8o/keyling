@@ -97,7 +97,7 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 **12-05 实测（本机 `npm run dev` 的安装页，发布包 0.1.2-dde408a3 = 内核 d09e2a12 / 恢复固件 08b6945d，官方密钥，只更新固件）**：设备原来跑在 kernel_a 的 0.1.1 内核 3f023e8f，kernel_b 空；刷完开机进 kernel_a（valid）、运行 d09e2a12，恢复固件换成 08b6945d，过 60 秒不回滚，开机原因 poweron。记住的 2 个网络、配对、应用 clock / hello / macro、时区 Australia/Sydney、设备网页 0.1.2+b54bf681 都在，日志「存储区已挂载」「字库已载入 4 档」，没有格式化。第 6 项：经 Wi-Fi `stick deploy kernel --no-build` 上 kernel_b 并确认（20.5 秒），`stick rollback` 回到 kernel_a（valid）。第 4 项跑示例宏（会往电脑上按键）这次没做。之后以 `--verified` 重打包，目录不变。这版固件与 0.1.1 只差版本号。
 
-**12-09 备好 0.1.3 的发布包，还没发布**（`stick release --kernel adf8daa3 --rescue 6e236c0f` → `out/release/firmware/0.1.3-c3a337fb`，channel beta、未加 `--verified`；存储区带网页 0.1.3+26562443、应用 clock / hello / macro（0.5.1）、示例宏「画图测试」「手柄示例」）。内核 adf8daa3 已经 Wi-Fi `stick deploy` 跑在真机上（手柄模式 `pad-engine`、`pad-check` 通过，键盘鼠标模式 `selftest` 8/8 是在只差版本号与当前宏逻辑的上一版 6a7b46e1 上跑的）；恢复固件 6e236c0f 只编译了、没上过真机，这份发布包也还没经网页刷机。分支 `xinput` 没合 main、没推送；站长的动手实机项做完、合并后要重新打包再发。
+**12-09 备好 0.1.3 的发布包，还没发布**（`stick release --kernel adf8daa3 --rescue 6e236c0f` → `out/release/firmware/0.1.3-a6faca40`，channel beta、未加 `--verified`；存储区带网页 0.1.3+ff28594a、应用 clock / hello / macro（0.5.1）、示例宏「画图测试」「手柄示例」）。内核 adf8daa3 已经 Wi-Fi `stick deploy` 跑在真机上（手柄模式 `pad-engine`、`pad-check` 通过，键盘鼠标模式 `selftest` 8/8 是在只差版本号与当前宏逻辑的上一版 6a7b46e1 上跑的）；恢复固件 6e236c0f 只编译了、没上过真机，这份发布包也还没经网页刷机。分支 `xinput` 没合 main、没推送；站长的动手实机项做完、合并后要重新打包再发。
 
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
