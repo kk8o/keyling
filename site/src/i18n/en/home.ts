@@ -215,7 +215,7 @@ stick_hid_disarm  {}`,
     },
     layer: {
       title: 'The hardware layer only executes',
-      textHtml: 'Human-like timing, actions by screen coordinates, foreground window checks and post-run verification belong to the software-layer SDK, <code>stick-sdk</code>. The project does not do in-game automation.',
+      textHtml: 'Human-like timing, actions by screen coordinates, foreground window checks and post-run verification belong to the software-layer SDK, <code>stick-sdk</code>. The project ships no game-specific scripts; whether automated input is allowed in a game is up to that game\'s terms.',
       more: 'Software-layer SDK',
     },
     safetyLabel: 'Safety',

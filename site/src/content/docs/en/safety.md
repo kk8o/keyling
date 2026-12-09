@@ -117,7 +117,7 @@ See [Updates and recovery](/en/docs/update-recovery) for details.
 ## Limits of the project
 
 - Not yet implemented: physical confirmation, an audit log of operations, disabling keys at the firmware level.
-- No in-game automation. Gamepad mode only sends, on time, the input you have laid out, for controller input testing, practice and assistive input. Whether automated input is allowed in a particular game is up to that game's terms, and many online games forbid it.
+- Nothing aimed at particular games: no game-specific scripts or features. Gamepad mode, like keyboard and mouse mode, only sends the input you have laid out, on time, for controller input testing, practice and assistive input. Whether automated input is allowed in a particular game is up to that game's terms; many online games forbid it, and where you use it is your responsibility.
 - The hardware layer does not imitate humans, recognize UI, or check the foreground window: those belong to the [software-layer SDK](/en/docs/sdk) and the agents that use it.
 - Host tools and agents never handle Wi-Fi passwords; see [Wi-Fi setup and networking](/en/docs/wifi).
 

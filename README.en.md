@@ -116,7 +116,7 @@ Building, signing and updating the firmware over Wi-Fi: `uv run --project host s
 
 Keyling types into whatever window is in the foreground. Only operate computers you are allowed to operate, and follow the terms of the software and services you use; before letting an agent run, make sure the right window is in front.
 
-In gamepad mode, input reaches whichever game or program is reading the gamepad. The project does not do in-game automation; whether automated input is allowed in a particular game is up to that game's terms, and many online games forbid it.
+In gamepad mode, input reaches whichever game or program is reading the gamepad. The project ships no game-specific scripts or features; whether automated input is allowed in a particular game is up to that game's terms, many online games forbid it, and where you use it is your responsibility.
 
 ## License
 

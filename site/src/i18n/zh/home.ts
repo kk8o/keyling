@@ -215,7 +215,7 @@ stick_hid_disarm  {}`,
     },
     layer: {
       title: '硬件层只做执行',
-      textHtml: '拟人节奏、按屏幕坐标操作、前台窗口检查与执行后核对属于软件层 SDK <code>stick-sdk</code>。项目不做游戏内代操作。',
+      textHtml: '拟人节奏、按屏幕坐标操作、前台窗口检查与执行后核对属于软件层 SDK <code>stick-sdk</code>。项目不带针对具体游戏的脚本；在游戏里能不能用自动输入，以那个游戏的条款为准。',
       more: '软件层 SDK',
     },
     safetyLabel: '安全提示',
