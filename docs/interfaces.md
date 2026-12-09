@@ -290,11 +290,29 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 ### USB 模式
 
-- NVS `hid` 命名空间 `usb`：`hid`（默认）或 `serial`。只在启动时读。
+- NVS `hid` 命名空间 `usb`：`hid`（默认）、`serial` 或 `xinput`。只在启动时读；`POST /v1/usb` 改了回复后重启生效，重启前关机钩子松开一切（xinput 里手柄回中）。
 - `hid`：内核装 TinyUSB，作为复合 HID 设备（单接口、报告 ID：1 键盘〔6 键 + 修饰键，带 LED 输出报告〕、2 鼠标〔5 键、相对 X/Y、竖滚轮、横滚轮〕、3 多媒体键〔Consumer，16 位用途码〕、4 绝对指针〔X/Y 0–32767，按键位恒为 0〕）。USB 串口 / JTAG 随之消失。
 - `serial`：不装 TinyUSB，保留 USB 串口控制台（调试内核用）；HID 接口照常应答，`mounted` 恒为 false。
+- `xinput`（2026-12-09）：整个设备只当一个 XInput 手柄（与 Xbox 360 有线手柄兼容），没有键盘鼠标；见下「XInput 模式」。
 - 描述符：VID `0x303A`（乐鑫），PID `0x82F0`，厂商 `Keyling`，产品 `Keyling HID`，序列号 = 设备编号。电脑端按 VID/PID 认设备。
 - 恢复固件永远不装 TinyUSB，USB 串口始终在：要用 USB 串口（配对、首刷）先 `stick boot rescue`。
+
+### XInput 模式（2026-12-09）
+
+站长 12-09 定：手柄要被 Windows 当 Xbox 手柄认（XInput），不和键盘鼠标同时存在，走一次 USB 模式切换（方案 A：用 Xbox 360 有线手柄的 VID/PID）。
+
+- 切换：`stick usb xinput`（MCP / 接口 `POST /v1/usb {"mode":"xinput"}`），回复后约 0.5 秒重启；切回 `stick usb hid`。都经 Wi-Fi，模式里没有键盘鼠标也不影响切换。恢复固件不受影响（始终 USB 串口）。
+- 描述符：VID `0x045E` PID `0x028E`、bcdDevice `0x0114`、设备类 0xFF/0xFF/0xFF；一个厂商类接口 0xFF / 子类 0x5D / 协议 0x01，接口后跟 17 字节厂商描述符（类型 0x21）与两个中断端点：IN `0x81`（32 字节，1 毫秒）、OUT `0x01`（32 字节，8 毫秒）。字符串：厂商 `Keyling`、产品 `Keyling XInput`、序列号 = 设备编号。Windows 用自带的 Xbox 360 手柄驱动，设备管理器里显示 Xbox 360 Controller for Windows（名字来自驱动）。对外文档写「XInput（与 Xbox 360 手柄兼容）」，不拿 Xbox 当产品名。
+- 类驱动：`components/stick_hid/hid_xinput.c`，TinyUSB 自定义类驱动（`usbd_app_driver_get_cb`）；hid 模式的描述符里没有它认的接口，不影响 HID。控制请求一律 STALL。
+- 输入报告 20 字节：`00 14`、按键字（u16 小端，位见下）、LT、RT（0–255）、LX、LY、RX、RY（i16 小端，向右、向上为正）、6 字节 0。
+- 按键位（名字不分大小写，主机 `hidtl.PAD_BUTTONS`、接口 `PadButton`）：0 `dpad_up`、1 `dpad_down`、2 `dpad_left`、3 `dpad_right`、4 `start`、5 `back`、6 `ls`、7 `rs`、8 `lb`、9 `rb`、10 `guide`、12 `a`、13 `b`、14 `x`、15 `y`（11 不用）。
+- 电脑发来的（OUT 端点）：震动 `00 08 00 <左大马达> <右小马达> …`、玩家灯 `01 03 <动画号>`；`GET /v1/hid` 的 `pad.rumble`、`pad.led` 原样给出（6–9 是 1–4 号手柄常亮）。
+- 只经时间线发（JSON 动作 `POST /v1/hid` 已冻结，xinput 里只许 `wait`）：记录 `pad_down` `pad_up` `pad_trigger` `pad_stick_x` `pad_stick`（op 11–15，见下「时间线」），`release_all` 让手柄回中（一帧）。手柄记录在 hid 模式、键盘鼠标记录在 xinput 模式都回 409 `wrong_usb_mode`（message 写第几条），整批不入队；Lua `hid.*` 报 `wrong_usb_mode`，卡上播放停在 `why` `wrong_usb_mode`。
+- 安全规则不变：先解锁（共用租约照旧）、按 BOOT 急停、租约到期、主机空等 30 秒、USB 断开、正常重启前，手柄都回中（键全松、扳机归零、摇杆回 0）；输出时琥珀描边照常。按着手柄键或推着摇杆空等也算「按着键空等」。
+- 电脑端卡键：手柄重新枚举后电脑当新手柄、从回中开始，不需要 RTC 里的补按记录（xinput 模式开机时作废它）。
+- 查状态：`GET /v1/hid` 多一项 `pad`（xinput 里是对象：`buttons` 名字列表、`lt` `rt` `lx` `ly` `rx` `ry`、`rumble`、`led`；其余模式 `null`）。
+- 主机：`stick pad press|down|up <键>`、`stick pad trigger <lt|rt> <值>`、`stick pad stick <left|right> <x> <y>`（值可写 −1.0–1.0 或原始值，`--hold 毫秒` 按住后回中）、`stick pad neutral`、`stick pad state`；`stick pad-check`（Windows：XInputGetState 回读，逐个核对 14 个键、两个扳机、两个摇杆与回中；`guide` XInput 不报，跳过）。
+- 还没做（二期）：监视页画手柄、宏格式的手柄步骤、MCP 工具、设备网页的切换入口。
 
 ### 定位与闸门
 
@@ -330,12 +348,12 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | 方法 路径 | 鉴权 | 范围 | 说明 |
 |---|---|---|---|
 | GET /v1/hid | HMAC | 只在内核 | HID 状态：解锁剩余、队列、按着的键、灯（Num / Caps / Scroll）。随时可查，不改任何状态。等一批执行完：睡到规划结束时刻，再查 done_seq 不小于这批的 seq。done_seq 把丢弃的也算处理完：要断定执行完，再看 last_drop（seq_from ≤ seq ≤ seq_to 说明这批有项被丢，why 写原因）或 dropped 比发之前大了没有。 |
-| POST /v1/hid | HMAC | 只在内核 | 发键盘鼠标动作（按键会打进电脑前台窗口）。一批动作排进队列后立即回复，不等执行完。帧与帧之间至少 8 毫秒：tap、click、media 各两帧（按下、松开），text 每个字符两帧。整批先全部校验，有一个不对就 400 bad_action、一个都不发。要先 POST /v1/hid/arm 解锁。这个写法已冻结，不再加动作：新功能只加在时间线（POST /v1/hid/timeline），主机工具用 stick.hidtl.from_actions 把动作转成时间线。风险：会按键。错误：400 `bad_action`、400 `bad_args`、403 `hid_locked`、503 `not_mounted`、429 `queue_full`。 |
+| POST /v1/hid | HMAC | 只在内核 | 发键盘鼠标动作（按键会打进电脑前台窗口）。一批动作排进队列后立即回复，不等执行完。帧与帧之间至少 8 毫秒：tap、click、media 各两帧（按下、松开），text 每个字符两帧。整批先全部校验，有一个不对就 400 bad_action、一个都不发。要先 POST /v1/hid/arm 解锁。这个写法已冻结，不再加动作：新功能只加在时间线（POST /v1/hid/timeline），主机工具用 stick.hidtl.from_actions 把动作转成时间线。风险：会按键。错误：400 `bad_action`、400 `bad_args`、403 `hid_locked`、409 `wrong_usb_mode`、503 `not_mounted`、429 `queue_full`。 |
 | POST /v1/hid/arm | HMAC | 只在内核 | 解锁 HID 输出（租约；到期自动上锁、松开所有键），再调就是续期。网络来源（主机、网页、Agent）的输出要先解锁。租约 seconds 秒（1–600，省略 60）；再调就是续期，剩余时间改为新值。到期自动上锁：清掉网络来源排着的项、松开所有键，GET /v1/hid 的 stopped 记 lease。长序列由主机自己按时续期；主机崩溃或断网，最多一个租约后设备停下并松手。风险：会按键。错误：400 `bad_seconds`。 |
 | POST /v1/hid/disarm | HMAC | 只在内核 | 急停并上锁。急停：清空队列（网络与应用来源）、松开所有键与鼠标键、上锁，并暂停应用来源（人长按 BOOT 约 1 秒恢复（单击也能恢复，但这一下同时交给应用，宏播放器会运行当前宏），或重启应用）。stopped 记 host，丢掉的项记进 GET /v1/hid 的 last_drop（why disarm）。立即生效（不等队列，实测约 20 毫秒）。空闲时调用屏幕不弹停止面板，但照样暂停应用来源；用完 HID 的正常收尾用 POST /v1/hid/lock（不暂停应用来源）。回复的 app_paused 说明应用来源是否被暂停。 |
 | POST /v1/hid/lock | HMAC | 只在内核 | 正常收尾上锁（不急停）。主机用完 HID 后的正常收尾，同租约到期：清掉队列里网络来源的项、松开所有键与鼠标键、上锁。不急停：stopped 不变、不发 HID_STOPPED、屏幕不弹停止面板，也不碰应用来源（宏播放器照常响应 BOOT）。没解锁时也回成功。要立即停下用 POST /v1/hid/disarm。主机：stick.ops.hid_lock（软件层 SDK 执行完自动调）。 |
-| POST /v1/hid/timeline?tag=.. | HMAC | 只在内核 | 时间线（6 字节记录，按理想时刻准时执行）。唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。风险：会按键。错误：400 `bad_action`、400 `bad_args`、413 `too_large`、403 `hid_locked`、503 `not_mounted`、429 `queue_full`。 |
-| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口。下次开机 restart_cause 为 usb。风险：会重启。错误：400 `bad_mode`、500 `nvs`。 |
+| POST /v1/hid/timeline?tag=.. | HMAC | 只在内核 | 时间线（6 字节记录，按理想时刻准时执行）。唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。USB 模式 xinput 里只收手柄记录（pad_*）与 nop、release_all（手柄回中），hid 里不收手柄记录（409 wrong_usb_mode）。风险：会按键。错误：400 `bad_action`、400 `bad_args`、413 `too_large`、403 `hid_locked`、409 `wrong_usb_mode`、503 `not_mounted`、429 `queue_full`。 |
+| POST /v1/usb | HMAC | 只在内核 | USB 模式 hid / serial / xinput，回复后重启（serial 没有键盘鼠标，xinput 只有手柄）。USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用；xinput：整个设备当一个 XInput 手柄（VID 045E PID 028E，与 Xbox 360 有线手柄兼容，Windows 自带驱动），没有键盘鼠标，手柄只经时间线的 pad_* 记录发。恢复固件总是串口。下次开机 restart_cause 为 usb。风险：会重启。错误：400 `bad_mode`、500 `nvs`。 |
 <!-- 生成结束 -->
 
 `/v1/info` 加 `"hid":{"usb":"hid","mounted":true,"armed":false}`。
@@ -401,6 +419,13 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 | 8 | CONSUMER | `a` 低 8 位、`b`（按 u8 读）高 8 位，合成 Consumer 用途码 0–0x3FF；0 = 松开 | Consumer 1 帧（按住直到下一条 CONSUMER） |
 | 9 | ABS_X | `a` 低 8 位、`b`（按 u8 读）高 8 位，绝对 X 0–32767 | 不发，记下 X 等下一条 MOVETO |
 | 10 | MOVETO | 同上编码的绝对 Y 0–32767 | 绝对指针 1 帧（X 取上一条 ABS_X） |
+| 11 | PAD_DOWN | `a` 手柄键位 0–15（11 不用）；只在 xinput | 手柄 1 帧 |
+| 12 | PAD_UP | `a` 手柄键位；只在 xinput | 手柄 1 帧 |
+| 13 | PAD_TRIGGER | `a` 0 左 / 1 右，`b`（按 u8 读）0–255；只在 xinput | 手柄 1 帧 |
+| 14 | PAD_STICK_X | `a` 0 左 / 1 右，`b`（按 u8 读）低 8 位、`c` 高 8 位，X −32768–32767（向右为正）；只在 xinput | 不发，记下 X 等下一条同摇杆的 PAD_STICK |
+| 15 | PAD_STICK | 同上编码的 Y（向上为正）；只在 xinput | 手柄 1 帧（X 取上一条同摇杆的 PAD_STICK_X，没有就不变） |
+
+- USB 模式 xinput 里 RELEASE_ALL 只发 1 帧手柄回中；主机 `hidtl.schedule_ms` 照 3 帧估，多估 8 毫秒。分批下发不会把 PAD_STICK_X 与随后的 PAD_STICK 拆在两批（`ops.batch_len`，同 ABS_X / MOVETO）。
 
 - 时序：每一项（JSON 动作或时间线记录）都有一个「上一项执行完」的时刻 `t0`（发完帧或 NOP 等完）。本条在 `t0 + dt` 执行，同时离上一帧不少于帧间隔下限（时间线 4 毫秒）。JSON 动作的 `dt` 为 0。时间线按理想时刻排程：`t0` 取上一条的理想时刻而非实际完成时刻，每条 0–1 毫秒的节拍取整误差不累积；落后理想时刻超过 20 毫秒（含空闲后的第一条）就从当前时刻重新排程，不连发补课。单帧精度约 1 毫秒（FreeRTOS 1 kHz、USB 每 1 毫秒轮询）。
 - 一批 1–4096 条，体长必须是 6 的倍数；先整批读进 PSRAM、核完体哈希、逐条校验，全部合法才入队（不合法 400 `bad_action`，`message` 写「第 N 条记录：原因」，整批不入队）。

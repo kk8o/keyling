@@ -948,13 +948,20 @@ def hid_release_all(c: Client, tag: Optional[str] = None) -> dict:
     return _ok(r)
 
 
+USB_MODE_NOTES = {
+    "hid": "重启后作为 HID 设备，USB 串口消失",
+    "serial": "重启后保留 USB 串口，HID 不枚举（mounted 恒为 false）",
+    "xinput": "重启后只当 XInput 手柄（VID 045E PID 028E，与 Xbox 360 有线手柄兼容），没有键盘鼠标；"
+              "手柄用 stick pad 发，切回用 stick usb hid",
+}
+
+
 def usb_mode(c: Client, mode: str) -> dict:
-    if mode not in ("hid", "serial"):
-        raise StickError("bad_mode", "USB 模式只认 hid / serial")
+    if mode not in USB_MODE_NOTES:
+        raise StickError("bad_mode", "USB 模式只认 hid / serial / xinput")
     r = _ok(c.usb(mode))
     r.update(mode=mode, reboot=True)
-    r["note"] = ("重启后作为 HID 设备，USB 串口消失" if mode == "hid"
-                 else "重启后保留 USB 串口，HID 不枚举（mounted 恒为 false）")
+    r["note"] = USB_MODE_NOTES[mode]
     return r
 
 
@@ -1087,7 +1094,8 @@ def batch_len(recs: list, k: int, n: int) -> int:
     拆在两批之间光标会在批间停在半路）。hid_play 与软件层的执行器共用。"""
     from . import hidtl
 
-    if k + n < len(recs) and n > 1 and recs[k + n - 1].op == hidtl.OP_ABS_X:
+    # 手柄的 PAD_STICK_X 与随后的 PAD_STICK 也是一对（拆开会让摇杆在批间只动了 Y）
+    if k + n < len(recs) and n > 1 and recs[k + n - 1].op in (hidtl.OP_ABS_X, hidtl.OP_PAD_STICK_X):
         return n - 1
     return n
 

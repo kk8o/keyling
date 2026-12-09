@@ -61,6 +61,21 @@ def generated_schemas() -> dict:
         "moveto": (f"绝对指针 Y（编码同 abs_x），发一帧移到 (X, Y)；0–{hidtl.ABS_MAX} 铺满主显示器",
                    f"Absolute pointer Y (encoded like abs_x); sends one frame moving to (X, Y). "
                    f"0–{hidtl.ABS_MAX} spans the primary display"),
+        "pad_down": ("手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0",
+                     "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0"),
+        "pad_up": ("手柄键松开（只在 USB 模式 xinput）：a 键位。b c 为 0",
+                   "Gamepad button up (USB mode xinput only): a = button bit. b c are 0"),
+        "pad_trigger": (f"扳机（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）0–{hidtl.TRIGGER_MAX}，0 = 松开。c 为 0",
+                        f"Trigger (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = 0–{hidtl.TRIGGER_MAX}, "
+                        "0 releases. c is 0"),
+        "pad_stick_x": (f"摇杆 X（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，"
+                        f"{hidtl.STICK_MIN}–{hidtl.STICK_MAX}，向右为正；不发帧，等下一条同摇杆的 pad_stick",
+                        f"Stick X (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = low 8 bits, c = high 8 "
+                        f"bits, {hidtl.STICK_MIN}–{hidtl.STICK_MAX}, right is positive; sends nothing until the next "
+                        "pad_stick for the same stick"),
+        "pad_stick": ("摇杆 Y（编码同 pad_stick_x，向上为正），发一帧把摇杆推到 (X, Y)；X 取上一条同摇杆的 pad_stick_x，没有就不变",
+                      "Stick Y (encoded like pad_stick_x, up is positive); sends one frame moving the stick to (X, Y). "
+                      "X comes from the previous pad_stick_x for the same stick, unchanged if there is none"),
     }
     assert set(ops) == set(hidtl.OP_NAMES.values()), "hidtl.OP_NAMES 变了：补 apispec 里 op 的说明"
     gen = {
@@ -98,6 +113,12 @@ def generated_schemas() -> dict:
             "Media key (consumer page). Case-insensitive; x-codes are consumer usage codes "
             "(a | b << 8 of timeline consumer)",
             type="string", enum=list(hidtl.MEDIA), **{"x-case-insensitive": True, "x-codes": dict(hidtl.MEDIA)}),
+        "PadButton": _t(
+            "手柄键（USB 模式 xinput，与 Xbox 360 手柄同名）。不分大小写；x-bits 是键位（时间线 pad_down / pad_up 的 a）",
+            "Gamepad button (USB mode xinput, named as on an Xbox 360 controller). Case-insensitive; x-bits are "
+            "button bits (field a of timeline pad_down / pad_up)",
+            type="string", enum=list(hidtl.PAD_BUTTONS),
+            **{"x-case-insensitive": True, "x-bits": dict(hidtl.PAD_BUTTONS)}),
         "HidTag": _t(
             f"批次标签：1–{hidtl.TAG_MAX} 个 A-Z a-z 0-9 _ . : -。只用于对照（GET /v1/hid 的 batch、监视页的来源），不参与执行",
             f"Batch tag: 1–{hidtl.TAG_MAX} of A-Z a-z 0-9 _ . : -. For matching only (batch in GET /v1/hid, the "
@@ -129,11 +150,14 @@ def generated_schemas() -> dict:
         "HidTimelineBody": _t(
             f"时间线：{hidtl.REC_SIZE} 字节记录首尾相接，没有文件头，1–{hidtl.MAX_RECORDS} 条。每条小端 "
             f"u16 dt、u8 op、u8 a、i8 b、i8 c：dt 是距上一条的毫秒数（0–{hidtl.DT_MAX}），op 见 x-ops，"
-            f"没用到的字段必须为 0。帧间隔不小于 {hidtl.FRAME_MIN_MS} 毫秒（不足的设备顺延）",
+            f"没用到的字段必须为 0。帧间隔不小于 {hidtl.FRAME_MIN_MS} 毫秒（不足的设备顺延）。"
+            "手柄记录（pad_*）只在 USB 模式 xinput，键盘鼠标记录只在 hid；nop、release_all 两边都行（xinput 里 release_all 让手柄回中）",
             f"Timeline: {hidtl.REC_SIZE}-byte records back to back, no header, 1–{hidtl.MAX_RECORDS} records. "
             f"Each is little-endian u16 dt, u8 op, u8 a, i8 b, i8 c: dt is milliseconds after the previous record "
             f"(0–{hidtl.DT_MAX}), op is listed in x-ops, and unused fields must be 0. Frames are at least "
-            f"{hidtl.FRAME_MIN_MS} ms apart (the device delays shorter gaps)",
+            f"{hidtl.FRAME_MIN_MS} ms apart (the device delays shorter gaps). Gamepad records (pad_*) work only in "
+            "USB mode xinput, keyboard and mouse records only in hid; nop and release_all work in both "
+            "(in xinput, release_all centres the gamepad)",
             type="string", contentMediaType="application/octet-stream",
             **{"x-record-size": hidtl.REC_SIZE, "x-records-max": hidtl.MAX_RECORDS, "x-dt-max": hidtl.DT_MAX,
                "x-frame-min-ms": hidtl.FRAME_MIN_MS, "x-abs-max": hidtl.ABS_MAX,

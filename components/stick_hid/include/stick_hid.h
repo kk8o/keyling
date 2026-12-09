@@ -11,12 +11,15 @@
 extern "C" {
 #endif
 
-// ---- USB 模式（NVS hid 命名空间 usb：hid 默认 / serial） ----
-typedef enum { HID_USB_HID, HID_USB_SERIAL } hid_usb_mode_t;
+// ---- USB 模式（NVS hid 命名空间 usb：hid 默认 / serial / xinput） ----
+// xinput：整个设备只当一个 XInput 手柄（与 Xbox 360 有线手柄兼容），没有键盘鼠标；hid 模式没有手柄。
+typedef enum { HID_USB_HID, HID_USB_SERIAL, HID_USB_XINPUT } hid_usb_mode_t;
 hid_usb_mode_t hid_usb_mode(void);                 // 读 NVS（nvs_flash_init 之后）
 esp_err_t hid_usb_mode_set(hid_usb_mode_t mode);   // 只写 NVS，下次启动生效
+const char *hid_usb_mode_name(hid_usb_mode_t mode);   // "hid" / "serial" / "xinput"
+hid_usb_mode_t hid_usb_mode_now(void);             // 这次开机实际用的模式（hid_init 之后）
 
-// usb 模式为 hid 时装 TinyUSB（USB 串口 / JTAG 随之消失）并起输出任务；serial 模式只起任务、不装 USB。
+// usb 模式为 hid / xinput 时装 TinyUSB（USB 串口 / JTAG 随之消失）并起输出任务；serial 模式只起任务、不装 USB。
 // 注册 /v1/hid* 与 /v1/usb 路由、订阅 BOOT 键（急停）、往 /v1/info 加 hid 段。在 net_start 之后调用。
 esp_err_t hid_init(void);
 bool hid_mounted(void);                            // 电脑已枚举且未挂起
@@ -39,7 +42,30 @@ typedef enum {
     HID_A_CONSUMER,     // 按住 Consumer 用途码 code（0 = 松开），直到下一条
     HID_A_ABS_X,        // 记下绝对坐标 X = code（不发帧，等下一条 MOVETO）
     HID_A_MOVETO,       // 绝对指针移到（上一条 ABS_X，Y = code），发一帧
+    HID_A_PAD_DOWN,     // 手柄键按住：code = 键位 0–15（HID_PAD_*）
+    HID_A_PAD_UP,       // 手柄键松开：code = 键位
+    HID_A_PAD_TRIGGER,  // 扳机：code 0 左 / 1 右，ms = 0–255
+    HID_A_PAD_STICK_X,  // 记下摇杆 code（0 左 / 1 右）的 X = dx（不发帧，等下一条 PAD_STICK）
+    HID_A_PAD_STICK,    // 摇杆 code 的 Y = dy（X 取上一条同摇杆的 PAD_STICK_X，没有就不变），发一帧
 } hid_action_type_t;
+
+// 手柄键位（XInput 按键字的位，docs/interfaces.md 第 8 节「XInput 模式」）；11 不用
+#define HID_PAD_DPAD_UP    0
+#define HID_PAD_DPAD_DOWN  1
+#define HID_PAD_DPAD_LEFT  2
+#define HID_PAD_DPAD_RIGHT 3
+#define HID_PAD_START      4
+#define HID_PAD_BACK       5
+#define HID_PAD_LS         6
+#define HID_PAD_RS         7
+#define HID_PAD_LB         8
+#define HID_PAD_RB         9
+#define HID_PAD_GUIDE      10
+#define HID_PAD_A          12
+#define HID_PAD_B          13
+#define HID_PAD_X          14
+#define HID_PAD_Y          15
+const char *hid_pad_button_name(int bit);   // "a" "dpad_up" …；不用的位返回 NULL
 
 #define HID_BTN_LEFT   0x01
 #define HID_BTN_RIGHT  0x02
@@ -90,7 +116,8 @@ bool hid_press_was_stop(void);
 bool hid_tag_valid(const char *tag);
 
 // 入队。拒绝：未解锁 / 应用来源未开 ESP_ERR_INVALID_STATE；没枚举 ESP_ERR_NOT_FINISHED；
-// 队列满 ESP_ERR_NO_MEM；动作非法 ESP_ERR_INVALID_ARG。*seq 是这批的编号（可传 NULL）。
+// 队列满 ESP_ERR_NO_MEM；动作非法 ESP_ERR_INVALID_ARG；USB 模式 xinput 下有 wait 以外的动作 ESP_ERR_NOT_SUPPORTED。
+// *seq 是这批的编号（可传 NULL）。
 // 等执行完：查 hid_state_json 的 done_seq（seq ≤ done_seq 的批次都已发完或已丢弃）。
 esp_err_t hid_submit(const hid_action_t *actions, size_t n, hid_src_t src, uint32_t *seq);
 // 同上，带批次标签（NULL = 无；不合法 ESP_ERR_INVALID_ARG）
@@ -112,12 +139,22 @@ typedef enum {
     HID_TL_CONSUMER = 8,  // a 低 8 位、b（按 u8 读）高 8 位，Consumer 用途码 0–0x3FF；0 = 松开
     HID_TL_ABS_X = 9,     // a 低 8 位、b（按 u8 读）高 8 位，绝对 X 0–0x7FFF；不发帧
     HID_TL_MOVETO = 10,   // 同上编码的绝对 Y；与上一条 ABS_X 一起发一帧绝对指针
+    // 手柄（只在 USB 模式 xinput）
+    HID_TL_PAD_DOWN = 11,     // a 键位 0–15（11 不用）
+    HID_TL_PAD_UP = 12,       // a 键位
+    HID_TL_PAD_TRIGGER = 13,  // a 0 左 / 1 右，b（按 u8 读）0–255
+    HID_TL_PAD_STICK_X = 14,  // a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，X −32768–32767（向右为正）；不发帧
+    HID_TL_PAD_STICK = 15,    // 同上编码的 Y（向上为正）；X 取上一条同摇杆的 PAD_STICK_X，发一帧
 } hid_tl_op_t;
+#define HID_TL_OP_MAX HID_TL_PAD_STICK
 
-// 校验一条记录：合法返回 NULL，否则返回原因（静态字符串，中文，不含序号）
+// 校验一条记录：合法返回 NULL，否则返回原因（静态字符串，中文，不含序号）。只查写法，不看 USB 模式
 const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE]);
+// 这条记录在 mode 下能不能执行：NOP、RELEASE_ALL 都能；手柄记录只在 xinput，其余只在 hid / serial
+bool hid_timeline_op_fits(uint8_t op, hid_usb_mode_t mode);
 // 整批入队（n 条，rec 指向 n * HID_TL_REC_SIZE 字节）。先全部校验：有不合法的返回 ESP_ERR_INVALID_ARG，
-// *bad = 第一条不合法的下标（从 0 起，可传 NULL），整批不入队。其余返回值同 hid_submit。
+// 有和当前 USB 模式不符的返回 ESP_ERR_NOT_SUPPORTED，*bad = 第一条出问题的下标（从 0 起，可传 NULL），
+// 整批不入队。其余返回值同 hid_submit。
 esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint32_t *seq, size_t *bad);
 esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                   size_t *bad);

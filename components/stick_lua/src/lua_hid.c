@@ -19,6 +19,7 @@ static int submit_err(lua_State *L, esp_err_t err)
     case ESP_ERR_INVALID_STATE:
         return a->perm_hid ? luaL_error(L, "locked") : luaL_error(L, "locked (清单 perms 里没有 \"hid\")");
     case ESP_ERR_NOT_FINISHED: return luaL_error(L, "not_mounted");
+    case ESP_ERR_NOT_SUPPORTED: return luaL_error(L, "wrong_usb_mode");   // xinput 模式没有键盘鼠标，hid 模式没有手柄
     case ESP_ERR_NO_MEM: return luaL_error(L, "queue_full");
     case ESP_ERR_INVALID_ARG: return luaL_error(L, "bad_action");
     default: return luaL_error(L, "hid: %s", esp_err_to_name(err));

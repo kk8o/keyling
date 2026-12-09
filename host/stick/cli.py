@@ -843,6 +843,38 @@ def cmd_usb(a, out):
     return out.emit(ops.usb_mode(make_connect(a)(), a.mode), lambda r: f"USB 模式设为 {r['mode']}，重启中：{r['note']}")
 
 
+def h_pad_state(r: dict) -> str:
+    btn = " ".join(r.get("buttons") or []) or "无"
+    return (f"手柄 {'已枚举' if r.get('mounted') else '未枚举'}  {'已解锁' if r.get('armed') else '已上锁'}\n"
+            f"按着：{btn}  扳机 LT {r.get('lt')} RT {r.get('rt')}\n"
+            f"左摇杆 ({r.get('lx')}, {r.get('ly')})  右摇杆 ({r.get('rx')}, {r.get('ry')})\n"
+            f"电脑发来：震动 {r.get('rumble')}  玩家灯 {r.get('led')}")
+
+
+def cmd_pad(a, out):
+    from . import pad
+
+    c = make_connect(a)()
+    if a.action == "state":
+        return out.emit(pad.state(c), h_pad_state)
+    recs = pad.build(a.action, a.args, a.hold)
+    return out.emit(pad.play(c, recs), lambda r: f"手柄 {a.action}：{h_play(r)}")
+
+
+def h_pad_check(r: dict) -> str:
+    lines = [("通过" if r.get("ok") else "不通过") + f"：{r.get('passed')}/{r.get('total')} 项，XInput 槽 {r.get('slot')}"]
+    bad = [s for s in r.get("steps", []) if not s["ok"]]
+    for s in bad:
+        lines.append(f"  ✗ {s['step']}：想要 {s.get('want')}，读到 {s.get('got')}")
+    return "\n".join(lines)
+
+
+def cmd_pad_check(a, out):
+    from . import pad
+
+    return out.emit(pad.pad_check(make_connect(a)()), h_pad_check)
+
+
 # ---- 应用 ----
 def h_apps(r: dict) -> str:
     lines = []
@@ -1294,8 +1326,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--minutes", type=float, help="演练时长（分钟，soak 用）")
     s.add_argument("--lease", type=int, help="解锁租约秒数（覆盖演练默认）")
     s.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="输出一行 JSON（同全局 --json）")
-    s = add("usb", cmd_usb, "设 USB 模式并重启（hid 时 USB 串口消失）")
-    s.add_argument("mode", choices=["hid", "serial"])
+    s = add("usb", cmd_usb, "设 USB 模式并重启（hid 时 USB 串口消失；xinput 只当 XInput 手柄，没有键盘鼠标）")
+    s.add_argument("mode", choices=["hid", "serial", "xinput"])
+    s = add("pad", cmd_pad, "手柄（USB 模式 xinput；要先 hid-arm）：press|down|up <键>、trigger <lt|rt> <值>、"
+            "stick <left|right> <x> <y>、neutral 回中、state 看状态")
+    s.add_argument("action", choices=["press", "down", "up", "trigger", "stick", "neutral", "state"])
+    s.add_argument("args", nargs="*", help="键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left "
+                                           "dpad_right；扳机 0.0–1.0 或 0–255；摇杆 −1.0–1.0 或 −32768–32767（向右、向上为正）")
+    s.add_argument("--hold", type=int, metavar="毫秒", help="按住 / 压住 / 推住多久再松开回中（press 默认 100）")
+    add("pad-check", cmd_pad_check, "Windows：USB 模式 xinput 时逐个按手柄键、压扳机、推摇杆，用 XInput 回读核对（自己解锁、收尾上锁）")
     s = add("lang", cmd_lang, "设备屏幕的语言：zh 中文 / en 英文，立即生效；省略只看")
     s.add_argument("lang", nargs="?", choices=["zh", "en"])
     s = add("display", cmd_display, "屏幕设置：常亮亮度、空闲多久调暗、多久关背光（只关背光，设备照常运行）；什么都不给只看")

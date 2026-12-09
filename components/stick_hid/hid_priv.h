@@ -11,6 +11,8 @@
 #define HID_RID_CONSUMER 3
 #define HID_RID_ABSMOUSE 4   // 绝对指针，X/Y 0–32767（Windows 只映射到主显示器）
 #define HID_ABS_MAX      0x7FFF
+#define HID_RID_PAD      5    // 不是 HID 报告 ID：只在 xinput 模式里标记「XInput 输入报告」（20 字节）
+#define HID_PAD_REPORT   20
 
 #define HID_QUEUE_MAX    4096  // 队列上限（项数：text 按字符计，时间线按记录计），PSRAM
 #define HID_JSON_MAX     512   // 一次 POST /v1/hid 最多几个动作
@@ -27,11 +29,21 @@ bool hid_ascii_key(char c, uint8_t *code, bool *shift);
 bool hid_key_code_valid(uint16_t code);
 
 // ---- hid_usb.c ----
-esp_err_t hid_usb_install(void);
+// xinput = true：装 XInput 手柄的描述符（VID 045E PID 028E，厂商类接口），否则装复合 HID
+esp_err_t hid_usb_install(bool xinput);
 bool hid_usb_installed(void);
 bool hid_usb_ready(void);
+// hid 模式发 HID 报告；xinput 模式只认 HID_RID_PAD（20 字节 XInput 输入报告），别的报告 ID 返回 false
 bool hid_usb_send(uint8_t report_id, const void *data, uint16_t len);
 uint8_t hid_usb_leds(void);            // bit0 num、bit1 caps、bit2 scroll
+// 电脑发给手柄的：震动（左大 / 右小马达 0–255）与玩家灯（XInput LED 动画号 0–15）；没收到过为 0
+void hid_usb_pad_feedback(uint8_t *rumble_l, uint8_t *rumble_r, uint8_t *led);
+
+// ---- hid_xinput.c ----
+// TinyUSB 自定义类驱动（usbd_app_driver_get_cb 交给协议栈）；只在 xinput 模式的描述符里有它认的接口
+bool xinput_ready(void);
+bool xinput_send(const uint8_t *report, uint16_t len);
+void xinput_feedback(uint8_t *rumble_l, uint8_t *rumble_r, uint8_t *led);
 
 // ---- stick_hid.c ----
 void hid_core_usb_up(void);            // 枚举好或从挂起恢复：电脑端还记着按住的就补按再松开（TinyUSB 任务里调）

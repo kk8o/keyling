@@ -1728,6 +1728,13 @@
               "description": "Not armed, or the lease expired: POST /v1/hid/arm first"
             }
           },
+          "wrong_usb_mode": {
+            "status": 409,
+            "description": "USB 模式是 xinput：只有手柄，没有键盘鼠标（JSON 动作只许 wait）。切回 hid：POST /v1/usb（会重启）",
+            "x-en": {
+              "description": "USB mode is xinput: only a gamepad, no keyboard or mouse (JSON actions may only be wait). Switch back with POST /v1/usb hid (restarts)"
+            }
+          },
           "not_mounted": {
             "status": 503,
             "description": "电脑没枚举这个设备（没插、电脑睡眠，或 USB 模式是 serial）。插好，或 POST /v1/usb 改回 hid",
@@ -1903,10 +1910,10 @@
         ],
         "operationId": "post_v1_hid_timeline",
         "summary": "时间线（6 字节记录，按理想时刻准时执行）",
-        "description": "唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play",
+        "description": "唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。USB 模式 xinput 里只收手柄记录（pad_*）与 nop、release_all（手柄回中），hid 里不收手柄记录（409 wrong_usb_mode）",
         "x-en": {
           "summary": "Timeline (6-byte records, executed at their scheduled times)",
-          "description": "The only execution format; new features go here only. The upper layer decides what to send in each frame and when; the device executes frames on their scheduled times: a record runs at the previous record's scheduled time plus dt, at least 4 ms after the previous frame; when more than 20 ms behind schedule it re-schedules from now instead of bursting to catch up. A batch is 1–4096 records, read whole and checked record by record; it is queued only if all are valid. Release the keys you press (or end with release_all). Signing is as usual; X-Stick-Sha256 is the hash of the binary body. Host: stick.hidtl.encode / from_actions, stick hid-play"
+          "description": "The only execution format; new features go here only. The upper layer decides what to send in each frame and when; the device executes frames on their scheduled times: a record runs at the previous record's scheduled time plus dt, at least 4 ms after the previous frame; when more than 20 ms behind schedule it re-schedules from now instead of bursting to catch up. A batch is 1–4096 records, read whole and checked record by record; it is queued only if all are valid. Release the keys you press (or end with release_all). Signing is as usual; X-Stick-Sha256 is the hash of the binary body. Host: stick.hidtl.encode / from_actions, stick hid-play. In USB mode xinput only gamepad records (pad_*) plus nop and release_all (centres the gamepad) are accepted; hid rejects gamepad records (409 wrong_usb_mode)"
         },
         "x-only": "kernel",
         "x-risk": "keys",
@@ -2089,6 +2096,13 @@
             "description": "没解锁或租约已到期：先 POST /v1/hid/arm",
             "x-en": {
               "description": "Not armed, or the lease expired: POST /v1/hid/arm first"
+            }
+          },
+          "wrong_usb_mode": {
+            "status": 409,
+            "description": "时间线里有和 USB 模式不符的记录（message 写「第 N 条记录：原因」）：手柄记录（pad_*）只在 xinput，键盘鼠标记录只在 hid。整批没有入队；POST /v1/usb 切换（会重启）",
+            "x-en": {
+              "description": "A record does not fit the USB mode (message gives the record number and reason): gamepad records (pad_*) work only in xinput, keyboard and mouse records only in hid. Nothing was queued; switch with POST /v1/usb (restarts)"
             }
           },
           "not_mounted": {
@@ -2479,11 +2493,11 @@
           "HID 键盘鼠标"
         ],
         "operationId": "post_v1_usb",
-        "summary": "USB 模式 hid / serial，回复后重启（serial 时没有键盘鼠标）",
-        "description": "USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用。恢复固件总是串口。下次开机 restart_cause 为 usb",
+        "summary": "USB 模式 hid / serial / xinput，回复后重启（serial 没有键盘鼠标，xinput 只有手柄）",
+        "description": "USB 模式存进设备，回复后约 0.5 秒重启生效。hid（默认）：键盘、鼠标、多媒体键、绝对指针，USB 串口消失；serial：没有 HID，保留 USB 串口控制台，调试用；xinput：整个设备当一个 XInput 手柄（VID 045E PID 028E，与 Xbox 360 有线手柄兼容，Windows 自带驱动），没有键盘鼠标，手柄只经时间线的 pad_* 记录发。恢复固件总是串口。下次开机 restart_cause 为 usb",
         "x-en": {
-          "summary": "USB mode hid / serial; restarts after replying (no keyboard or mouse in serial)",
-          "description": "Saves the USB mode and restarts about 0.5 s after replying. hid (default): keyboard, mouse, media keys and absolute pointer, with no USB serial; serial: no HID, keeps the USB serial console for debugging. The rescue firmware always uses serial. After it, restart_cause is usb"
+          "summary": "USB mode hid / serial / xinput; restarts after replying (no keyboard or mouse in serial, only a gamepad in xinput)",
+          "description": "Saves the USB mode and restarts about 0.5 s after replying. hid (default): keyboard, mouse, media keys and absolute pointer, with no USB serial; serial: no HID, keeps the USB serial console for debugging; xinput: the whole device is one XInput gamepad (VID 045E PID 028E, compatible with the Xbox 360 wired controller, Windows built-in driver), with no keyboard or mouse; the gamepad is driven only by the pad_* timeline records. The rescue firmware always uses serial. After it, restart_cause is usb"
         },
         "x-only": "kernel",
         "x-risk": "reboot",
@@ -2514,6 +2528,17 @@
                   "value": {
                     "mode": "serial"
                   }
+                },
+                "xinput": {
+                  "summary": "XInput 手柄",
+                  "description": "重启后只有手柄、没有键盘鼠标，要改回得经 Wi-Fi 再调一次（mode hid）",
+                  "x-en": {
+                    "summary": "XInput gamepad",
+                    "description": "After the restart there is only a gamepad and no keyboard or mouse; switch back over Wi-Fi (mode hid)"
+                  },
+                  "value": {
+                    "mode": "xinput"
+                  }
                 }
               }
             }
@@ -2540,9 +2565,9 @@
         "x-errors": {
           "bad_mode": {
             "status": 400,
-            "description": "mode 只能是 hid 或 serial",
+            "description": "mode 只能是 hid、serial 或 xinput",
             "x-en": {
-              "description": "mode must be hid or serial"
+              "description": "mode must be hid, serial or xinput"
             },
             "example": "hid"
           },
@@ -6045,6 +6070,7 @@
           "last_drop",
           "leds",
           "held",
+          "pad",
           "batch",
           "stopped"
         ],
@@ -6060,7 +6086,8 @@
             "type": "string",
             "enum": [
               "hid",
-              "serial"
+              "serial",
+              "xinput"
             ],
             "description": "USB 模式（POST /v1/usb）",
             "x-en": {
@@ -6403,6 +6430,116 @@
                 }
               }
             }
+          },
+          "pad": {
+            "description": "手柄（只在 USB 模式 xinput，其余模式为 null）：电脑看到的状态，与电脑发来的震动和玩家灯",
+            "x-en": {
+              "description": "Gamepad (USB mode xinput only, null otherwise): the state the computer sees, plus rumble and player LED sent by the computer"
+            },
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "buttons",
+              "lt",
+              "rt",
+              "lx",
+              "ly",
+              "rx",
+              "ry",
+              "rumble",
+              "led"
+            ],
+            "properties": {
+              "buttons": {
+                "description": "按着的手柄键",
+                "x-en": {
+                  "description": "Gamepad buttons held"
+                },
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PadButton"
+                }
+              },
+              "lt": {
+                "description": "左扳机 0–255",
+                "x-en": {
+                  "description": "Left trigger 0–255"
+                },
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "rt": {
+                "description": "右扳机 0–255",
+                "x-en": {
+                  "description": "Right trigger 0–255"
+                },
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "lx": {
+                "description": "左摇杆 X（向右为正）",
+                "x-en": {
+                  "description": "Left stick X (right is positive)"
+                },
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "ly": {
+                "description": "左摇杆 Y（向上为正）",
+                "x-en": {
+                  "description": "Left stick Y (up is positive)"
+                },
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "rx": {
+                "description": "右摇杆 X",
+                "x-en": {
+                  "description": "Right stick X"
+                },
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "ry": {
+                "description": "右摇杆 Y",
+                "x-en": {
+                  "description": "Right stick Y"
+                },
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "rumble": {
+                "description": "电脑要的震动 [左大马达, 右小马达]，0–255",
+                "x-en": {
+                  "description": "Rumble requested by the computer [left large motor, right small motor], 0–255"
+                },
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              },
+              "led": {
+                "description": "电脑设的玩家灯（XInput LED 动画号 0–15；6–9 分别是 1–4 号手柄常亮）",
+                "x-en": {
+                  "description": "Player LED set by the computer (XInput LED pattern 0–15; 6–9 are players 1–4 steady)"
+                },
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              }
+            }
           }
         }
       },
@@ -6665,11 +6802,12 @@
               "sd_read",
               "file_changed",
               "bad_action",
+              "wrong_usb_mode",
               null
             ],
-            "description": "停下的原因：stop 主机停播，flushed 急停或租约到期清了队列，locked 闸门关了，not_mounted 电脑断开，sd_read 读卡出错，file_changed 文件被改，bad_action 某条记录不合法",
+            "description": "停下的原因：stop 主机停播，flushed 急停或租约到期清了队列，locked 闸门关了，not_mounted 电脑断开，sd_read 读卡出错，file_changed 文件被改，bad_action 某条记录不合法，wrong_usb_mode 文件里的记录和 USB 模式不符",
             "x-en": {
-              "description": "Why it stopped: stop = host stop, flushed = queue cleared by an emergency stop or lease expiry, locked = output gate closed, not_mounted = computer disconnected, sd_read = card read error, file_changed = file modified, bad_action = invalid record"
+              "description": "Why it stopped: stop = host stop, flushed = queue cleared by an emergency stop or lease expiry, locked = output gate closed, not_mounted = computer disconnected, sd_read = card read error, file_changed = file modified, bad_action = invalid record, wrong_usb_mode = records in the file do not fit the USB mode"
             }
           },
           "message": {
@@ -6972,11 +7110,12 @@
             "type": "string",
             "enum": [
               "hid",
-              "serial"
+              "serial",
+              "xinput"
             ],
-            "description": "hid 键盘鼠标（默认），serial USB 串口控制台（没有 HID）",
+            "description": "hid 键盘鼠标（默认），serial USB 串口控制台（没有 HID），xinput XInput 手柄（与 Xbox 360 有线手柄兼容，没有键盘鼠标）",
             "x-en": {
-              "description": "hid = keyboard and mouse (default), serial = USB serial console (no HID)"
+              "description": "hid = keyboard and mouse (default), serial = USB serial console (no HID), xinput = XInput gamepad (Xbox 360 wired controller compatible, no keyboard or mouse)"
             }
           }
         }
@@ -7005,7 +7144,8 @@
             "type": "string",
             "enum": [
               "hid",
-              "serial"
+              "serial",
+              "xinput"
             ],
             "description": "重启后的 USB 模式",
             "x-en": {
@@ -7408,9 +7548,9 @@
         "x-generated": "stick.apispec"
       },
       "HidTimelineBody": {
-        "description": "时间线：6 字节记录首尾相接，没有文件头，1–4096 条。每条小端 u16 dt、u8 op、u8 a、i8 b、i8 c：dt 是距上一条的毫秒数（0–5000），op 见 x-ops，没用到的字段必须为 0。帧间隔不小于 4 毫秒（不足的设备顺延）",
+        "description": "时间线：6 字节记录首尾相接，没有文件头，1–4096 条。每条小端 u16 dt、u8 op、u8 a、i8 b、i8 c：dt 是距上一条的毫秒数（0–5000），op 见 x-ops，没用到的字段必须为 0。帧间隔不小于 4 毫秒（不足的设备顺延）。手柄记录（pad_*）只在 USB 模式 xinput，键盘鼠标记录只在 hid；nop、release_all 两边都行（xinput 里 release_all 让手柄回中）",
         "x-en": {
-          "description": "Timeline: 6-byte records back to back, no header, 1–4096 records. Each is little-endian u16 dt, u8 op, u8 a, i8 b, i8 c: dt is milliseconds after the previous record (0–5000), op is listed in x-ops, and unused fields must be 0. Frames are at least 4 ms apart (the device delays shorter gaps)"
+          "description": "Timeline: 6-byte records back to back, no header, 1–4096 records. Each is little-endian u16 dt, u8 op, u8 a, i8 b, i8 c: dt is milliseconds after the previous record (0–5000), op is listed in x-ops, and unused fields must be 0. Frames are at least 4 ms apart (the device delays shorter gaps). Gamepad records (pad_*) work only in USB mode xinput, keyboard and mouse records only in hid; nop and release_all work in both (in xinput, release_all centres the gamepad)"
         },
         "type": "string",
         "contentMediaType": "application/octet-stream",
@@ -7496,6 +7636,41 @@
             "description": "绝对指针 Y（编码同 abs_x），发一帧移到 (X, Y)；0–32767 铺满主显示器",
             "x-en": {
               "description": "Absolute pointer Y (encoded like abs_x); sends one frame moving to (X, Y). 0–32767 spans the primary display"
+            }
+          },
+          "pad_down": {
+            "code": 11,
+            "description": "手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0",
+            "x-en": {
+              "description": "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0"
+            }
+          },
+          "pad_up": {
+            "code": 12,
+            "description": "手柄键松开（只在 USB 模式 xinput）：a 键位。b c 为 0",
+            "x-en": {
+              "description": "Gamepad button up (USB mode xinput only): a = button bit. b c are 0"
+            }
+          },
+          "pad_trigger": {
+            "code": 13,
+            "description": "扳机（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）0–255，0 = 松开。c 为 0",
+            "x-en": {
+              "description": "Trigger (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = 0–255, 0 releases. c is 0"
+            }
+          },
+          "pad_stick_x": {
+            "code": 14,
+            "description": "摇杆 X（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，-32768–32767，向右为正；不发帧，等下一条同摇杆的 pad_stick",
+            "x-en": {
+              "description": "Stick X (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = low 8 bits, c = high 8 bits, -32768–32767, right is positive; sends nothing until the next pad_stick for the same stick"
+            }
+          },
+          "pad_stick": {
+            "code": 15,
+            "description": "摇杆 Y（编码同 pad_stick_x，向上为正），发一帧把摇杆推到 (X, Y)；X 取上一条同摇杆的 pad_stick_x，没有就不变",
+            "x-en": {
+              "description": "Stick Y (encoded like pad_stick_x, up is positive); sends one frame moving the stick to (X, Y). X comes from the previous pad_stick_x for the same stick, unchanged if there is none"
             }
           }
         },
@@ -8667,7 +8842,8 @@
                 "type": "string",
                 "enum": [
                   "hid",
-                  "serial"
+                  "serial",
+                  "xinput"
                 ],
                 "description": "USB 模式",
                 "x-en": {
@@ -10925,6 +11101,49 @@
           }
         },
         "additionalProperties": false
+      },
+      "PadButton": {
+        "description": "手柄键（USB 模式 xinput，与 Xbox 360 手柄同名）。不分大小写；x-bits 是键位（时间线 pad_down / pad_up 的 a）",
+        "x-en": {
+          "description": "Gamepad button (USB mode xinput, named as on an Xbox 360 controller). Case-insensitive; x-bits are button bits (field a of timeline pad_down / pad_up)"
+        },
+        "type": "string",
+        "enum": [
+          "dpad_up",
+          "dpad_down",
+          "dpad_left",
+          "dpad_right",
+          "start",
+          "back",
+          "ls",
+          "rs",
+          "lb",
+          "rb",
+          "guide",
+          "a",
+          "b",
+          "x",
+          "y"
+        ],
+        "x-case-insensitive": true,
+        "x-bits": {
+          "dpad_up": 0,
+          "dpad_down": 1,
+          "dpad_left": 2,
+          "dpad_right": 3,
+          "start": 4,
+          "back": 5,
+          "ls": 6,
+          "rs": 7,
+          "lb": 8,
+          "rb": 9,
+          "guide": 10,
+          "a": 12,
+          "b": 13,
+          "x": 14,
+          "y": 15
+        },
+        "x-generated": "stick.apispec"
       }
     },
     "x-errors": {

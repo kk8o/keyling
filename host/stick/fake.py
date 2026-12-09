@@ -264,6 +264,9 @@ class FakeDevice:
         self.held_keys: list[int] = []  # 按住表（GET /v1/hid 的 held）
         self.held_buttons = 0
         self.held_consumer = 0
+        self.pad = self._pad_zero()     # 手柄状态（USB 模式 xinput，GET /v1/hid 的 pad）
+        self._pad_x: dict[int, int] = {}   # PAD_STICK_X 记下、等下一条 PAD_STICK 用的 X
+        self.pad_rumble, self.pad_led = [0, 0], 0   # 电脑发来的震动与玩家灯（测试可直接改）
         # 卡上的时间线（POST /v1/hid/play_file）：开播时按 512 条一批全部入队（hid_speed 为 0 时立即执行完 → done）；
         # play_hold=True 时只记 state=playing、sent=done=0，不入队（测 status / stop / busy 用）
         self.play_hold = False
@@ -441,7 +444,11 @@ class FakeDevice:
     # ---- HID ----
     @property
     def hid_mounted(self) -> bool:
-        return self.usb_mode == "hid" and self.usb_plugged
+        return self.usb_mode in ("hid", "xinput") and self.usb_plugged
+
+    @staticmethod
+    def _pad_zero() -> dict:
+        return {"buttons": 0, "lt": 0, "rt": 0, "lx": 0, "ly": 0, "rx": 0, "ry": 0}
 
     @property
     def armed(self) -> bool:
@@ -539,6 +546,19 @@ class FakeDevice:
             self.held_consumer = r.a | r.b << 8
         elif r.op == hidtl.OP_RELEASE_ALL:
             self.hid_release()
+        elif r.op == hidtl.OP_PAD_DOWN:
+            self.pad["buttons"] |= 1 << r.a
+        elif r.op == hidtl.OP_PAD_UP:
+            self.pad["buttons"] &= ~(1 << r.a)
+        elif r.op == hidtl.OP_PAD_TRIGGER:
+            self.pad["rt" if r.a else "lt"] = r.b
+        elif r.op == hidtl.OP_PAD_STICK_X:
+            self._pad_x[r.a] = hidtl.stick_value(r.b, r.c)
+        elif r.op == hidtl.OP_PAD_STICK:
+            x, y = ("rx", "ry") if r.a else ("lx", "ly")
+            if r.a in self._pad_x:
+                self.pad[x] = self._pad_x.pop(r.a)
+            self.pad[y] = hidtl.stick_value(r.b, r.c)
 
     def press(self, *events: str, stop: bool = False) -> None:
         """测试用：造 BOOT 事件（down up click double long hold）。有配对请求在等时，非急停的单击 = 允许、
@@ -552,8 +572,19 @@ class FakeDevice:
                 self.buttons.append({"seq": seq, "ms": int((time.time() - self.boot_t) * 1000), "ev": ev, "stop": stop})
 
     def hid_release(self) -> None:
-        """松开全部（同 RELEASE_ALL）。"""
+        """松开全部（同 RELEASE_ALL；xinput 里手柄回中）。"""
         self.held_keys, self.held_buttons, self.held_consumer = [], 0, 0
+        self.pad, self._pad_x = self._pad_zero(), {}
+
+    def pad_state(self) -> Optional[dict]:
+        """GET /v1/hid 的 pad：只在 xinput 模式，其余为 None。"""
+        if self.usb_mode != "xinput":
+            return None
+        names = {bit: n for n, bit in hidtl.PAD_BUTTONS.items()}
+        p = self.pad
+        return {"buttons": [names[b] for b in sorted(names) if p["buttons"] & (1 << b)],
+                **{k: p[k] for k in ("lt", "rt", "lx", "ly", "rx", "ry")},
+                "rumble": list(self.pad_rumble), "led": self.pad_led}
 
     def hid_state(self) -> dict:
         queue = self.hid_queue()
@@ -568,6 +599,7 @@ class FakeDevice:
                 "sent": self.hid_sent, "last_seq": self.hid_seq, "done_seq": self.hid_done,
                 "leds": {"num": False, "caps": False, "scroll": False}, "stopped": self.hid_stopped,
                 "held": {"keys": list(self.held_keys), "buttons": self.held_buttons, "consumer": self.held_consumer},
+                "pad": self.pad_state(),
                 "batch": batch,
                 **({"executed": self.hid_executed_now(), "dropped": self.hid_dropped, "last_drop": self.hid_last_drop}
                    if self.hid_counts else {})}
@@ -1772,6 +1804,9 @@ class _Handler(BaseHTTPRequestHandler):
                 why = hidtl.check(r)
                 if why:
                     return self._err(400, "bad_action", f"第 {i + 1} 条记录：{why}")
+            why = hidtl.mode_error(recs, dev.usb_mode)
+            if why:
+                return self._err(409, "wrong_usb_mode", why)
             free = dev.queue_max - dev.hid_queue()
             if len(recs) > free:
                 return self._err(429, "queue_full", f"队列上限 {dev.queue_max}，剩 {free}，这批占 {len(recs)}")
@@ -1820,6 +1855,11 @@ class _Handler(BaseHTTPRequestHandler):
         recs, bad = hidtl.check_play_file(data)
         if bad:
             return self._err(400, "bad_action", bad)
+        why = hidtl.mode_error(recs, dev.usb_mode)
+        if why:   # 同固件：开播后第一批入队时才发现，停在 wrong_usb_mode
+            dev.play_start(p, tag or "sdplay", [])
+            dev.play.update(state="stopped", why="wrong_usb_mode", message=why, records=len(recs))
+            return self._ok(records=len(recs), duration_ms=hidtl.play_duration_ms(recs))
         dev.play_start(p, tag or "sdplay", recs)
         return self._ok(records=len(recs), duration_ms=dev.play["duration_ms"])
 
@@ -1891,6 +1931,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if err:
                     return self._err(400, "bad_action", f"第 {i + 1} 个动作：{err}")
                 cost += n
+            if dev.usb_mode == "xinput" and any(set(a) != {"wait"} for a in acts):
+                return self._err(409, "wrong_usb_mode",
+                                 "USB 模式是 xinput：只有手柄，没有键盘鼠标（切回：stick usb hid，会重启）")
             if cost > QUEUE_MAX or cost > dev.queue_max - dev.hid_queue():
                 return self._err(429, "queue_full", f"队列上限 {QUEUE_MAX}，这批占 {cost}")
             try:
@@ -1907,8 +1950,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._play(route, js)
         if route == ("POST", "/v1/usb"):
             m = js.get("mode")
-            if m not in ("hid", "serial"):
-                return self._err(400, "bad_mode", "mode 只能是 hid 或 serial")
+            if m not in hidtl.USB_MODES:
+                return self._err(400, "bad_mode", "mode 只能是 hid、serial 或 xinput")
             dev.usb_nvs = m
             self._ok(usb=m)
             dev.event("REBOOTING")

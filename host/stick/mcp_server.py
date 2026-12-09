@@ -571,7 +571,8 @@ _HID_OUT = ("要先 stick_hid_arm（不会自动解锁）。会真的在插着�
 @mcp.tool(annotations=DANGER, description="下发时间线（格式见 docs/interfaces.md 第 8 节「时间线」、host/stick/hidtl.py），"
                                           "按设备队列分批续传，设备按每条的 dt 准时执行。三种给法选一种：file 本地二进制文件（6 字节一条）；"
                                           "records 记录数组 [{\"dt\":0,\"op\":\"key_down\",\"a\":4}, ..]（op：nop key_down key_up move "
-                                          "btn_down btn_up wheel release_all consumer abs_x moveto）；actions 动作列表（与 stick_hid_send 的 "
+                                          "btn_down btn_up wheel release_all consumer abs_x moveto；USB 模式 xinput 里只用 "
+                                          "pad_down pad_up pad_trigger pad_stick_x pad_stick 与 nop release_all）；actions 动作列表（与 stick_hid_send 的 "
                                           "actions 同义，按 8 毫秒一帧排好）。键默认只认标准 87 键，extended=true 放开 F13–F24、NUMLOCK。"
                                           + _HID_OUT.format(what="按键、动鼠标"))
 def stick_hid_play(file: Annotated[Optional[str], Field(description="本地时间线文件路径")] = None,
@@ -647,11 +648,46 @@ def stick_drill(name: Annotated[str, Field(description="演练名（同 stick.dr
 
 
 @mcp.tool(annotations=DANGER)
-def stick_usb(mode: Annotated[Literal["hid", "serial"], Field(description="hid 默认；serial 调试内核用")],
+def stick_usb(mode: Annotated[Literal["hid", "serial", "xinput"],
+                              Field(description="hid 默认；serial 调试内核用；xinput 只当 XInput 手柄")],
               device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
     """危险：设 USB 模式后设备立即重启。hid：作为键盘鼠标，USB 串口消失（配对、串口调试要先 stick_boot rescue）；
-    serial：保留 USB 串口，HID 不可用。"""
+    serial：保留 USB 串口，HID 不可用；xinput：整个设备只当一个 XInput 手柄（与 Xbox 360 有线手柄兼容），没有键盘鼠标，
+    手柄用 stick_pad，切回给 mode=hid。只在用户要求时切换。"""
     return _do(lambda: ops.usb_mode(_client(device, url, key), mode))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_pad(action: Annotated[Literal["press", "down", "up", "trigger", "stick", "neutral", "state"],
+                                Field(description="press / down / up 手柄键；trigger 扳机；stick 摇杆；neutral 回中；state 只看状态")],
+              args: Annotated[Optional[list[str]], Field(
+                  description="press|down|up：[键]（a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left "
+                              "dpad_right）；trigger：[lt|rt, 值]（0.0–1.0 或 0–255）；stick：[left|right, x, y]"
+                              "（−1.0–1.0 或 −32768–32767，向右、向上为正）；neutral / state：不给")] = None,
+              hold_ms: Annotated[Optional[int], Field(description="按住 / 压住 / 推住多少毫秒再松开回中（press 默认 100）")]
+              = None,
+              device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """手柄（设备 USB 模式 xinput；别的模式 error=wrong_usb_mode）。state 只读：按着的键、扳机、摇杆，与电脑发来的
+    震动 rumble、玩家灯 led。其余动作危险：会真的让插着的电脑收到手柄输入（前台游戏或程序会响应），只在用户要求时用；
+    要先 stick_hid_arm（不会自动解锁），用完 stick_hid_lock（手柄回中、上锁）。急停 stick_hid_disarm 或按 BOOT 也回中。"""
+    from . import pad
+
+    def run():
+        c = _client(device, url, key)
+        if action == "state":
+            return pad.state(c)
+        return pad.play(c, pad.build(action, list(args or []), hold_ms))
+    return _do(run)
+
+
+@mcp.tool(annotations=DANGER)
+def stick_pad_check(device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """手柄回环自检（只在 Windows、设备插在本机、USB 模式 xinput 时）：自己解锁，逐个按 14 个手柄键、压两个扳机、推两个摇杆，
+    用 XInputGetState 读回核对（guide 键 XInput 不报，跳过），最后回中、上锁。前台程序会收到这些手柄输入。
+    返回 ok、slot（XInput 槽 0–3）、passed / total 与每步结果；对不上 error=mismatch。"""
+    from . import pad
+
+    return _do(lambda: pad.pad_check(_client(device, url, key)))
 
 
 # ==== 应用 ====

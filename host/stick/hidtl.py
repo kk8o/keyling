@@ -18,15 +18,32 @@ JSON_FRAME_MS = 8         # JSON 动作的帧间隔下限（from_actions 照这�
 CONSUMER_MAX = 0x3FF
 
 (OP_NOP, OP_KEY_DOWN, OP_KEY_UP, OP_MOVE, OP_BTN_DOWN, OP_BTN_UP, OP_WHEEL,
- OP_RELEASE_ALL, OP_CONSUMER, OP_ABS_X, OP_MOVETO) = range(11)
+ OP_RELEASE_ALL, OP_CONSUMER, OP_ABS_X, OP_MOVETO,
+ OP_PAD_DOWN, OP_PAD_UP, OP_PAD_TRIGGER, OP_PAD_STICK_X, OP_PAD_STICK) = range(16)
 ABS_MAX = 0x7FFF   # 绝对指针坐标 0–32767（Windows 只映射到主显示器）
 OP_NAMES = {OP_NOP: "nop", OP_KEY_DOWN: "key_down", OP_KEY_UP: "key_up", OP_MOVE: "move",
             OP_BTN_DOWN: "btn_down", OP_BTN_UP: "btn_up", OP_WHEEL: "wheel",
-            OP_RELEASE_ALL: "release_all", OP_CONSUMER: "consumer", OP_ABS_X: "abs_x", OP_MOVETO: "moveto"}
-# 每条发几帧：RELEASE_ALL 发键盘、鼠标、Consumer 各 1 帧
-FRAMES = {op: 0 if op in (OP_NOP, OP_ABS_X) else 3 if op == OP_RELEASE_ALL else 1 for op in OP_NAMES}
+            OP_RELEASE_ALL: "release_all", OP_CONSUMER: "consumer", OP_ABS_X: "abs_x", OP_MOVETO: "moveto",
+            OP_PAD_DOWN: "pad_down", OP_PAD_UP: "pad_up", OP_PAD_TRIGGER: "pad_trigger",
+            OP_PAD_STICK_X: "pad_stick_x", OP_PAD_STICK: "pad_stick"}
+# 每条发几帧：RELEASE_ALL 发键盘、鼠标、Consumer 各 1 帧（USB 模式 xinput 里只发 1 帧手柄回中，这里按多的算）
+FRAMES = {op: 0 if op in (OP_NOP, OP_ABS_X, OP_PAD_STICK_X) else 3 if op == OP_RELEASE_ALL else 1 for op in OP_NAMES}
 FRAME_OPS = frozenset(op for op, n in FRAMES.items() if n)
-U8_B_OPS = frozenset({OP_KEY_DOWN, OP_CONSUMER, OP_ABS_X, OP_MOVETO})   # b 按 u8 读（修饰位 / Consumer 高 8 位）
+# b 按 u8 读：修饰位 / Consumer、绝对坐标的高 8 位 / 扳机值 / 摇杆值的低 8 位
+U8_B_OPS = frozenset({OP_KEY_DOWN, OP_CONSUMER, OP_ABS_X, OP_MOVETO, OP_PAD_TRIGGER, OP_PAD_STICK_X, OP_PAD_STICK})
+
+# ---- 手柄（USB 模式 xinput，docs/interfaces.md 第 8 节「XInput 模式」） ----
+# 手柄记录只在 xinput 里能用，键盘鼠标记录只在 hid 里能用；nop、release_all 两边都行（xinput 里 release_all = 手柄回中）
+PAD_OPS = frozenset({OP_PAD_DOWN, OP_PAD_UP, OP_PAD_TRIGGER, OP_PAD_STICK_X, OP_PAD_STICK})
+COMMON_OPS = frozenset({OP_NOP, OP_RELEASE_ALL})
+# 键名 → XInput 按键字的位（与 components/stick_hid/hid_tables.c 的 PAD_NAMES 一致；11 不用）
+PAD_BUTTONS = {"dpad_up": 0, "dpad_down": 1, "dpad_left": 2, "dpad_right": 3, "start": 4, "back": 5,
+               "ls": 6, "rs": 7, "lb": 8, "rb": 9, "guide": 10, "a": 12, "b": 13, "x": 14, "y": 15}
+PAD_BITS = frozenset(PAD_BUTTONS.values())
+PAD_SIDES = {"left": 0, "right": 1}       # 扳机 lt / rt 与摇杆 left / right 都用 0 左 / 1 右
+TRIGGER_MAX = 255
+STICK_MIN, STICK_MAX = -32768, 32767       # 摇杆：向右、向上为正（XInput 约定）
+USB_MODES = ("hid", "serial", "xinput")
 
 
 @dataclass(frozen=True)
@@ -49,6 +66,69 @@ def moveto(x: int, y: int, dt: int = 0) -> list[Rec]:
 def consumer(code: int, dt: int = 0) -> Rec:
     """Consumer 用途码（0 = 松开）→ CONSUMER 记录。"""
     return Rec(dt, OP_CONSUMER, code & 0xFF, code >> 8)
+
+
+def _pad_bit(name: str) -> int:
+    bit = PAD_BUTTONS.get(str(name).lower())
+    if bit is None:
+        raise ValueError(f"手柄键 {name!r} 认不出（可用 {' '.join(PAD_BUTTONS)}）")
+    return bit
+
+
+def _side(side) -> int:
+    if side in (0, 1):
+        return int(side)
+    s = str(side).lower()
+    s = {"lt": "left", "rt": "right", "l": "left", "r": "right"}.get(s, s)
+    if s not in PAD_SIDES:
+        raise ValueError(f"{side!r} 只能是 left / right（扳机也可写 lt / rt）")
+    return PAD_SIDES[s]
+
+
+def pad_down(button: str, dt: int = 0) -> Rec:
+    """手柄键按住（xinput 模式）。button 见 PAD_BUTTONS。"""
+    return Rec(dt, OP_PAD_DOWN, _pad_bit(button))
+
+
+def pad_up(button: str, dt: int = 0) -> Rec:
+    return Rec(dt, OP_PAD_UP, _pad_bit(button))
+
+
+def pad_trigger(side, value: int, dt: int = 0) -> Rec:
+    """扳机 lt / rt（left / right）压到 value（0 松开–255 压到底）。"""
+    if not 0 <= value <= TRIGGER_MAX:
+        raise ValueError(f"扳机值 {value} 超出 0–{TRIGGER_MAX}")
+    return Rec(dt, OP_PAD_TRIGGER, _side(side), value)
+
+
+def pad_stick(side, x: int, y: int, dt: int = 0) -> list[Rec]:
+    """摇杆 left / right 推到 (x, y)（−32768–32767，向右、向上为正）→ PAD_STICK_X + PAD_STICK 两条，发一帧。"""
+    for v in (x, y):
+        if not STICK_MIN <= v <= STICK_MAX:
+            raise ValueError(f"摇杆值 {v} 超出 {STICK_MIN}–{STICK_MAX}")
+    s = _side(side)
+    xu, yu = x & 0xFFFF, y & 0xFFFF
+    hi = lambda u: (u >> 8) - 256 if u >> 8 > 127 else u >> 8   # 高 8 位按 i8 放进 c
+    return [Rec(dt, OP_PAD_STICK_X, s, xu & 0xFF, hi(xu)), Rec(0, OP_PAD_STICK, s, yu & 0xFF, hi(yu))]
+
+
+def stick_value(b: int, c: int) -> int:
+    """PAD_STICK_X / PAD_STICK 的 b（u8 低 8 位）、c（i8 高 8 位）→ −32768–32767。"""
+    v = (b & 0xFF) | ((c & 0xFF) << 8)
+    return v - 0x10000 if v > 0x7FFF else v
+
+
+def mode_error(recs: Iterable[Rec], usb_mode: str) -> Optional[str]:
+    """时间线里有和 USB 模式不符的记录就返回原因（与设备 hid_timeline_op_fits 一致），否则 None。
+    手柄记录只在 xinput；键盘鼠标记录只在 hid / serial；nop、release_all 都行。"""
+    for i, r in enumerate(recs):
+        if r.op in COMMON_OPS:
+            continue
+        if (r.op in PAD_OPS) != (usb_mode == "xinput"):
+            if r.op in PAD_OPS:
+                return f"第 {i + 1} 条记录：手柄记录只在 USB 模式 xinput 里能用（stick usb xinput，会重启）"
+            return f"第 {i + 1} 条记录：USB 模式是 xinput：只有手柄，没有键盘鼠标（stick usb hid，会重启）"
+    return None
 
 
 # ---- 键码表（USB HID Usage Tables，键盘页 0x07） ----
@@ -128,6 +208,16 @@ def check(r: Rec) -> Optional[str]:
         return "字段超出范围"
     if r.op in (OP_NOP, OP_RELEASE_ALL):
         return None if r.a == r.b == r.c == 0 else f"{OP_NAMES[r.op]} 的 a b c 必须为 0"
+    if r.op in (OP_PAD_DOWN, OP_PAD_UP):
+        if r.a not in PAD_BITS:
+            return f"手柄键位 {r.a} 超出 0–15（11 不用）"
+        return None if r.b == r.c == 0 else f"{OP_NAMES[r.op]} 的 b c 必须为 0"
+    if r.op == OP_PAD_TRIGGER:
+        if r.a > 1:
+            return "扳机只有 0 左 / 1 右"
+        return None if r.c == 0 else "pad_trigger 的 c 必须为 0"
+    if r.op in (OP_PAD_STICK_X, OP_PAD_STICK):
+        return None if r.a <= 1 else "摇杆只有 0 左 / 1 右"
     if r.op == OP_KEY_DOWN:
         if r.a not in KEY_CODES:
             return f"键码 0x{r.a:02X} 不在键名表里"

@@ -297,8 +297,10 @@ static void play(void)
             if (err != ESP_OK) {
                 hid_cancel(src);
                 why = err == ESP_ERR_INVALID_ARG ? "file_changed"
-                      : err == ESP_ERR_NOT_FINISHED ? "not_mounted" : "locked";
-                msg = err == ESP_ERR_INVALID_ARG ? "播放中文件内容变了" : "";
+                      : err == ESP_ERR_NOT_FINISHED ? "not_mounted"
+                      : err == ESP_ERR_NOT_SUPPORTED ? "wrong_usb_mode" : "locked";
+                msg = err == ESP_ERR_INVALID_ARG ? "播放中文件内容变了"
+                      : err == ESP_ERR_NOT_SUPPORTED ? "文件里的记录和 USB 模式不符（xinput 只放手柄，hid 只放键盘鼠标）" : "";
                 break;
             }
             buf_pos += n;

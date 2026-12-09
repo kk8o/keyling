@@ -132,6 +132,13 @@ static batch_cur_t s_batch;
 static uint8_t s_snap_keys[HELD_MAX + 8];   // 按住的键 + 修饰位折算的修饰键
 static uint8_t s_snap_nkeys, s_snap_btn;
 static uint16_t s_snap_consumer;
+// 手柄状态（xinput 模式）：键位字、两个扳机 0–255、两个摇杆 X/Y（XInput 约定：向右、向上为正）
+typedef struct {
+    uint16_t buttons;
+    uint8_t lt, rt;
+    int16_t lx, ly, rx, ry;
+} pad_state_t;
+static pad_state_t s_snap_pad;              // 输出任务留的快照（电脑看到的手柄状态）
 // 监视页用的输入记录（输出任务执行完一项后在锁内记；ui_hid_snap_t 的字段，见 stick_ui.h）
 static struct {
     uint8_t recent_code[UI_MON_RECENT], recent_mods[UI_MON_RECENT], nrecent;
@@ -149,6 +156,10 @@ static esp_timer_handle_t s_arm_timer, s_restart_timer;
 static held_t s_held[HELD_MAX];
 static uint8_t s_nheld, s_btn;
 static uint16_t s_consumer;                 // 按住的 Consumer 用途码（时间线 CONSUMER）
+static pad_state_t s_pad;                   // 手柄当前状态（xinput 模式）
+static int16_t s_pad_x[2];                  // PAD_STICK_X 记下、等下一条 PAD_STICK 用的 X（左 / 右摇杆）
+static bool s_pad_x_set[2];
+static volatile bool s_pad_host_dirty;      // 电脑端最近收到的手柄报告不是回中状态（关机钩子等它回中）
 static int64_t s_last_frame_us;
 static int64_t s_t0_us;                     // 上一项执行完的时刻（时间线项取理想时刻）
 static int64_t s_frame_ideal_us;            // 上一帧的理想时刻（时间线帧下限按它算，避免取整误差累积）
@@ -182,18 +193,28 @@ hid_usb_mode_t hid_usb_mode(void)
     if (nvs_open("hid", NVS_READONLY, &h) != ESP_OK) return HID_USB_HID;
     esp_err_t err = nvs_get_str(h, "usb", v, &n);
     nvs_close(h);
-    return (err == ESP_OK && strcmp(v, "serial") == 0) ? HID_USB_SERIAL : HID_USB_HID;
+    if (err != ESP_OK) return HID_USB_HID;
+    if (strcmp(v, "serial") == 0) return HID_USB_SERIAL;
+    if (strcmp(v, "xinput") == 0) return HID_USB_XINPUT;
+    return HID_USB_HID;
+}
+
+const char *hid_usb_mode_name(hid_usb_mode_t mode)
+{
+    return mode == HID_USB_SERIAL ? "serial" : mode == HID_USB_XINPUT ? "xinput" : "hid";
 }
 
 esp_err_t hid_usb_mode_set(hid_usb_mode_t mode)
 {
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open("hid", NVS_READWRITE, &h), TAG, "nvs_open");
-    esp_err_t err = nvs_set_str(h, "usb", mode == HID_USB_SERIAL ? "serial" : "hid");
+    esp_err_t err = nvs_set_str(h, "usb", hid_usb_mode_name(mode));
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     return err;
 }
+
+hid_usb_mode_t hid_usb_mode_now(void) { return s_mode; }
 
 // ---------------- 队列 ----------------
 
@@ -327,6 +348,11 @@ static bool action_valid(const hid_action_t *a)
     case HID_A_CONSUMER:
     case HID_A_ABS_X:
     case HID_A_MOVETO:
+    case HID_A_PAD_DOWN:
+    case HID_A_PAD_UP:
+    case HID_A_PAD_TRIGGER:
+    case HID_A_PAD_STICK_X:
+    case HID_A_PAD_STICK:
         return false;
     }
     return false;
@@ -350,6 +376,12 @@ esp_err_t hid_submit_tag(const hid_action_t *actions, size_t n, hid_src_t src, c
     if (tag && !hid_tag_valid(tag)) return ESP_ERR_INVALID_ARG;
     for (size_t i = 0; i < n; i++) {
         if (!action_valid(&actions[i])) return ESP_ERR_INVALID_ARG;
+    }
+    // JSON 动作都是键盘鼠标：xinput 模式下只许 wait（手柄只走时间线）
+    if (s_mode == HID_USB_XINPUT) {
+        for (size_t i = 0; i < n; i++) {
+            if (actions[i].type != HID_A_WAIT) return ESP_ERR_NOT_SUPPORTED;
+        }
     }
     const size_t need = hid_count_items(actions, n);
 
@@ -399,11 +431,24 @@ const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE])
     const uint8_t op = rec[2], a = rec[3];
     const int8_t b = (int8_t)rec[4], c = (int8_t)rec[5];
     if (dt > HID_TL_DT_MAX) return "dt 超出 0–5000";
-    if (op > HID_TL_MOVETO) return "op 认不出";
-    // a 按 u8、c 按 i8 读，不会越界；b 除 KEY_DOWN（修饰位）、CONSUMER（高 8 位）按 u8 读外限 ±127
-    if (op != HID_TL_KEY_DOWN && op != HID_TL_CONSUMER && op != HID_TL_ABS_X && op != HID_TL_MOVETO && b == -128)
-        return "字段超出范围";
+    if (op > HID_TL_OP_MAX) return "op 认不出";
+    // a 按 u8、c 按 i8 读，不会越界；b 除 KEY_DOWN（修饰位）、CONSUMER / ABS_X / MOVETO（高 8 位）、
+    // PAD_TRIGGER（扳机值）、PAD_STICK_X / PAD_STICK（低 8 位）按 u8 读外限 ±127
+    const bool b_u8 = op == HID_TL_KEY_DOWN || op == HID_TL_CONSUMER || op == HID_TL_ABS_X || op == HID_TL_MOVETO ||
+                      op == HID_TL_PAD_TRIGGER || op == HID_TL_PAD_STICK_X || op == HID_TL_PAD_STICK;
+    if (!b_u8 && b == -128) return "字段超出范围";
     switch ((hid_tl_op_t)op) {
+    case HID_TL_PAD_DOWN:
+    case HID_TL_PAD_UP:
+        if (!hid_pad_button_name(a)) return "手柄键位超出 0–15（11 不用）";
+        if (b == 0 && c == 0) return NULL;
+        return op == HID_TL_PAD_DOWN ? "pad_down 的 b c 必须为 0" : "pad_up 的 b c 必须为 0";
+    case HID_TL_PAD_TRIGGER:
+        if (a > 1) return "扳机只有 0 左 / 1 右";
+        return c == 0 ? NULL : "pad_trigger 的 c 必须为 0";
+    case HID_TL_PAD_STICK_X:
+    case HID_TL_PAD_STICK:
+        return a <= 1 ? NULL : "摇杆只有 0 左 / 1 右";   // b c 合成 −32768–32767，都合法
     case HID_TL_NOP:
         return a == 0 && b == 0 && c == 0 ? NULL : "nop 的 a b c 必须为 0";
     case HID_TL_RELEASE_ALL:
@@ -454,8 +499,22 @@ static hid_item_t tl_item(const uint8_t *r, uint32_t seq, hid_src_t src)
     case HID_TL_CONSUMER: it.type = HID_A_CONSUMER; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
     case HID_TL_ABS_X:    it.type = HID_A_ABS_X; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
     case HID_TL_MOVETO:   it.type = HID_A_MOVETO; it.code = (uint16_t)(a | (uint8_t)b << 8); break;
+    case HID_TL_PAD_DOWN: it.type = HID_A_PAD_DOWN; it.code = a; break;
+    case HID_TL_PAD_UP:   it.type = HID_A_PAD_UP; it.code = a; break;
+    case HID_TL_PAD_TRIGGER: it.type = HID_A_PAD_TRIGGER; it.code = a; it.ms = (uint8_t)b; break;
+    case HID_TL_PAD_STICK_X:
+        it.type = HID_A_PAD_STICK_X; it.code = a; it.dx = (int16_t)((uint8_t)b | (uint16_t)(uint8_t)c << 8); break;
+    case HID_TL_PAD_STICK:
+        it.type = HID_A_PAD_STICK; it.code = a; it.dy = (int16_t)((uint8_t)b | (uint16_t)(uint8_t)c << 8); break;
     }
     return it;
+}
+
+bool hid_timeline_op_fits(uint8_t op, hid_usb_mode_t mode)
+{
+    if (op == HID_TL_NOP || op == HID_TL_RELEASE_ALL) return true;
+    const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_STICK;
+    return pad == (mode == HID_USB_XINPUT);
 }
 
 esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint32_t *seq, size_t *bad)
@@ -492,6 +551,12 @@ static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, co
         if (hid_timeline_check(rec + i * HID_TL_REC_SIZE)) {
             if (bad) *bad = i;
             return ESP_ERR_INVALID_ARG;
+        }
+    }
+    for (size_t i = 0; i < n; i++) {   // 写法都对，再看和这次开机的 USB 模式合不合
+        if (!hid_timeline_op_fits(rec[i * HID_TL_REC_SIZE + 2], s_mode)) {
+            if (bad) *bad = i;
+            return ESP_ERR_NOT_SUPPORTED;
         }
     }
 
@@ -635,7 +700,9 @@ static void lease_expire(bool idle)
 static bool net_idle_held_locked(void)
 {
     if (!armed_locked() || s_app || s_count || s_running) return false;
-    if (!s_snap_nkeys && !s_snap_btn && !s_snap_consumer) return false;
+    const pad_state_t *p = &s_snap_pad;
+    const bool pad_held = p->buttons || p->lt || p->rt || p->lx || p->ly || p->rx || p->ry;
+    if (!s_snap_nkeys && !s_snap_btn && !s_snap_consumer && !pad_held) return false;
     return now_us() - s_net_last_us > NET_IDLE_HELD_US;
 }
 
@@ -846,9 +913,17 @@ static bool send_frame(uint32_t gen, uint32_t gap_us, uint8_t rid, const void *d
     return true;
 }
 
-// 重新枚举 / 恢复后：电脑端还记着按住的，补按一下再松开（输出任务里调）
+// 重新枚举 / 恢复后：电脑端还记着按住的，补按一下再松开（输出任务里调）。
+// xinput 模式没有键盘鼠标可补：手柄重新枚举后电脑当新手柄、状态从回中开始，记录作废即可
 static void recover_held(void)
 {
+    if (s_mode == HID_USB_XINPUT) {
+        if (held_dirty(&s_hrec)) {
+            memset(&s_hrec, 0, sizeof(s_hrec));
+            s_rtc_held = s_hrec;
+        }
+        return;
+    }
     if (!held_dirty(&s_hrec) || !hid_mounted()) return;
     vTaskDelay(pdMS_TO_TICKS(RECOVER_DELAY_MS));
     const held_rec_t r = s_hrec;
@@ -881,7 +956,32 @@ static void hid_shutdown(void)
     flush_locked("reboot");
     xSemaphoreGive(s_lock);
     wake();
-    for (int i = 0; i < SHUTDOWN_WAIT_MS / 5 && held_dirty(&s_hrec); i++) vTaskDelay(pdMS_TO_TICKS(5));
+    for (int i = 0; i < SHUTDOWN_WAIT_MS / 5 && (held_dirty(&s_hrec) || s_pad_host_dirty); i++) vTaskDelay(pdMS_TO_TICKS(5));
+}
+
+// 手柄报告（XInput 输入报告 20 字节：类型 0、长度 0x14、键位字、LT、RT、LX、LY、RX、RY，小端，其余 0）
+static bool send_pad(uint32_t gen, uint32_t gap_us)
+{
+    uint8_t r[HID_PAD_REPORT] = {0x00, HID_PAD_REPORT};
+    const pad_state_t *p = &s_pad;
+    r[2] = (uint8_t)p->buttons;
+    r[3] = (uint8_t)(p->buttons >> 8);
+    r[4] = p->lt;
+    r[5] = p->rt;
+    const int16_t ax[4] = {p->lx, p->ly, p->rx, p->ry};
+    for (int i = 0; i < 4; i++) {
+        r[6 + 2 * i] = (uint8_t)ax[i];
+        r[7 + 2 * i] = (uint8_t)((uint16_t)ax[i] >> 8);
+    }
+    const bool ok = send_frame(gen, gap_us, HID_RID_PAD, r, sizeof(r));
+    if (ok) s_pad_host_dirty = p->buttons || p->lt || p->rt || p->lx || p->ly || p->rx || p->ry;
+    return ok;
+}
+
+static void pad_neutral(void)
+{
+    memset(&s_pad, 0, sizeof(s_pad));
+    s_pad_x_set[0] = s_pad_x_set[1] = false;
 }
 
 // 键盘报告：按住的键 + 额外一个键（0 = 无）
@@ -947,6 +1047,7 @@ static void snap_held_locked(void)
     s_snap_nkeys = n;
     s_snap_btn = s_btn;
     s_snap_consumer = s_consumer;
+    s_snap_pad = s_pad;
 }
 
 // 持锁：输出任务取出一批的第一项时，开始记这一批（标签、项数从环里查，查不到就数队列里剩下的同批项）
@@ -989,7 +1090,10 @@ static bool send_absmouse(uint32_t gen, uint32_t gap_us, uint16_t x, uint16_t y)
 }
 
 // 不发帧的项：排程时不受帧间隔下限约束，也不更新上一帧时刻
-static bool no_frame(uint8_t type) { return type == HID_A_WAIT || type == HID_A_ABS_X; }
+static bool no_frame(uint8_t type) { return type == HID_A_WAIT || type == HID_A_ABS_X || type == HID_A_PAD_STICK_X; }
+
+// RELEASE_ALL 末帧离首帧多久：hid 模式键盘、鼠标、Consumer 三帧；xinput 模式回中一帧
+static int64_t release_span_us(void) { return s_mode == HID_USB_XINPUT ? 0 : RELEASE_SPAN_US; }
 
 static int8_t clamp127(int v) { return (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v); }
 
@@ -1054,7 +1158,34 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
     case HID_A_CONSUMER:
         s_consumer = it->code;
         return send_consumer(gen, gap, s_consumer);
-    case HID_A_RELEASE_ALL:   // 三帧：后两帧在理想时刻 + 4 / 8 ms（另守实际帧间隔下限）
+    case HID_A_PAD_DOWN:
+        s_pad.buttons |= (uint16_t)(1u << it->code);
+        return send_pad(gen, gap);
+    case HID_A_PAD_UP:
+        s_pad.buttons &= (uint16_t)~(1u << it->code);
+        return send_pad(gen, gap);
+    case HID_A_PAD_TRIGGER:
+        if (it->code) s_pad.rt = (uint8_t)it->ms;
+        else s_pad.lt = (uint8_t)it->ms;
+        return send_pad(gen, gap);
+    case HID_A_PAD_STICK_X:
+        s_pad_x[it->code & 1] = it->dx;
+        s_pad_x_set[it->code & 1] = true;
+        return true;
+    case HID_A_PAD_STICK: {
+        const int s = it->code & 1;
+        int16_t *x = s ? &s_pad.rx : &s_pad.lx, *y = s ? &s_pad.ry : &s_pad.ly;
+        if (s_pad_x_set[s]) *x = s_pad_x[s];
+        s_pad_x_set[s] = false;
+        *y = it->dy;
+        return send_pad(gen, gap);
+    }
+    case HID_A_RELEASE_ALL:   // xinput：手柄回中一帧
+        if (s_mode == HID_USB_XINPUT) {
+            pad_neutral();
+            return send_pad(gen, gap);
+        }
+        // hid：三帧，后两帧在理想时刻 + 4 / 8 ms（另守实际帧间隔下限）
         s_nheld = 0;
         s_btn = 0;
         s_consumer = 0;
@@ -1078,7 +1209,12 @@ static void release_all(uint32_t gen)
     s_nheld = 0;
     s_btn = 0;
     s_consumer = 0;
+    pad_neutral();
     if (!hid_mounted()) return;
+    if (s_mode == HID_USB_XINPUT) {
+        send_pad(gen, FRAME_US);
+        return;
+    }
     send_keyboard(gen, FRAME_US, 0, 0);
     send_mouse(gen, FRAME_US, 0, 0, 0, 0);
     send_consumer(gen, FRAME_US, 0);
@@ -1218,7 +1354,7 @@ static void out_task(void *arg)
             if (ok) ok = run_item(&it, gen, ideal);
             const int64_t end = now_us();
             // 多帧的时间线项（RELEASE_ALL）以末帧的理想时刻为执行完的时刻
-            const int64_t ideal_end = ideal + (it.type == HID_A_RELEASE_ALL ? RELEASE_SPAN_US : 0);
+            const int64_t ideal_end = ideal + (it.type == HID_A_RELEASE_ALL ? release_span_us() : 0);
             if (it.tl && ok && end - ideal_end <= TL_RESYNC_US) {
                 s_t0_us = ideal_end;
                 if (!no_frame(it.type)) s_frame_ideal_us = ideal_end;
@@ -1251,9 +1387,13 @@ static void out_task(void *arg)
         if (s_desync) {   // 有帧没发出去：空下来重发当前按住状态（全量报告），直到发出去或断开
             s_desync = false;
             if (hid_mounted()) {
-                send_keyboard(gen, FRAME_US, 0, 0);
-                send_mouse(gen, FRAME_US, 0, 0, 0, 0);
-                send_consumer(gen, FRAME_US, s_consumer);
+                if (s_mode == HID_USB_XINPUT) {
+                    send_pad(gen, FRAME_US);
+                } else {
+                    send_keyboard(gen, FRAME_US, 0, 0);
+                    send_mouse(gen, FRAME_US, 0, 0, 0, 0);
+                    send_consumer(gen, FRAME_US, s_consumer);
+                }
                 if (s_desync) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DESYNC_RETRY_MS));
                 else ESP_LOGW(TAG, "有一帧没发出去，已重发当前按住状态");
                 continue;
@@ -1288,10 +1428,11 @@ void hid_state_json(cJSON *o)
     const uint16_t consumer = s_snap_consumer;
     memcpy(keys, s_snap_keys, nkeys);
     const batch_cur_t batch = s_batch;
+    const pad_state_t pad = s_snap_pad;
     UNLOCK();
     const uint8_t leds = hid_usb_leds();
 
-    cJSON_AddStringToObject(o, "usb", s_mode == HID_USB_SERIAL ? "serial" : "hid");
+    cJSON_AddStringToObject(o, "usb", hid_usb_mode_name(s_mode));
     cJSON_AddBoolToObject(o, "mounted", hid_mounted());
     cJSON_AddBoolToObject(o, "armed", armed);
     cJSON_AddNumberToObject(o, "armed_left_s", left);
@@ -1323,6 +1464,29 @@ void hid_state_json(cJSON *o)
     for (int i = 0; i < nkeys; i++) cJSON_AddItemToArray(k, cJSON_CreateNumber(keys[i]));
     cJSON_AddNumberToObject(h, "buttons", btn);
     cJSON_AddNumberToObject(h, "consumer", consumer);
+    // 手柄（只在 xinput 模式）：电脑看到的状态，以及电脑发来的震动与玩家灯
+    if (s_mode == HID_USB_XINPUT) {
+        cJSON *p = cJSON_AddObjectToObject(o, "pad");
+        cJSON *pb = cJSON_AddArrayToObject(p, "buttons");
+        for (int bit = 0; bit < 16; bit++) {
+            if ((pad.buttons & (1u << bit)) && hid_pad_button_name(bit))
+                cJSON_AddItemToArray(pb, cJSON_CreateString(hid_pad_button_name(bit)));
+        }
+        cJSON_AddNumberToObject(p, "lt", pad.lt);
+        cJSON_AddNumberToObject(p, "rt", pad.rt);
+        cJSON_AddNumberToObject(p, "lx", pad.lx);
+        cJSON_AddNumberToObject(p, "ly", pad.ly);
+        cJSON_AddNumberToObject(p, "rx", pad.rx);
+        cJSON_AddNumberToObject(p, "ry", pad.ry);
+        uint8_t rl, rr, led;
+        hid_usb_pad_feedback(&rl, &rr, &led);
+        cJSON *ru = cJSON_AddArrayToObject(p, "rumble");
+        cJSON_AddItemToArray(ru, cJSON_CreateNumber(rl));
+        cJSON_AddItemToArray(ru, cJSON_CreateNumber(rr));
+        cJSON_AddNumberToObject(p, "led", led);
+    } else {
+        cJSON_AddNullToObject(o, "pad");
+    }
     if (batch.on) {
         cJSON *b = cJSON_AddObjectToObject(o, "batch");
         cJSON_AddNumberToObject(b, "seq", batch.seq);
@@ -1346,7 +1510,7 @@ void hid_state_json(cJSON *o)
 static void info_hid(cJSON *root)
 {
     cJSON *h = cJSON_AddObjectToObject(root, "hid");
-    cJSON_AddStringToObject(h, "usb", s_mode == HID_USB_SERIAL ? "serial" : "hid");
+    cJSON_AddStringToObject(h, "usb", hid_usb_mode_name(s_mode));
     cJSON_AddBoolToObject(h, "mounted", hid_mounted());
     cJSON_AddBoolToObject(h, "armed", hid_armed());
 }
@@ -1454,9 +1618,9 @@ esp_err_t hid_init(void)
                         ESP_ERR_NO_MEM, TAG, "输出任务");
 
     s_mode = hid_usb_mode();
-    if (s_mode == HID_USB_HID) {
-        ESP_LOGW(TAG, "USB 模式 hid：安装 TinyUSB，USB 串口 / JTAG 随之断开");
-        ESP_RETURN_ON_ERROR(hid_usb_install(), TAG, "TinyUSB");
+    if (s_mode == HID_USB_HID || s_mode == HID_USB_XINPUT) {
+        ESP_LOGW(TAG, "USB 模式 %s：安装 TinyUSB，USB 串口 / JTAG 随之断开", hid_usb_mode_name(s_mode));
+        ESP_RETURN_ON_ERROR(hid_usb_install(s_mode == HID_USB_XINPUT), TAG, "TinyUSB");
     } else {
         ESP_LOGI(TAG, "USB 模式 serial：不装 TinyUSB，保留 USB 串口");
     }

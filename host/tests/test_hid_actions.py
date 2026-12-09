@@ -37,7 +37,7 @@ def test_consumer_b_is_u8():
     (Rec(0, OP_RELEASE_ALL, 0, 0, -1), "a b c 必须为 0"),
     (Rec(0, OP_CONSUMER, 0, 4), "0x400"),
     (Rec(0, OP_CONSUMER, 0xE9, 0, 1), "c 必须为 0"),
-    (Rec(0, 11), "op 11 认不出"),
+    (Rec(0, 16), "op 16 认不出"),
 ])
 def test_new_ops_check(rec, hint):
     assert hint in hidtl.check(rec)

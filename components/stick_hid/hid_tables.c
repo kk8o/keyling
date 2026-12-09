@@ -110,6 +110,17 @@ bool hid_key_code_valid(uint16_t code)
     return false;
 }
 
+// 手柄键位 → 名字（XInput 按键字的位；与 host/stick/hidtl.py 的 PAD_BUTTONS 一致）
+static const char *const PAD_NAMES[16] = {
+    "dpad_up", "dpad_down", "dpad_left", "dpad_right", "start", "back", "ls", "rs",
+    "lb", "rb", "guide", NULL, "a", "b", "x", "y",
+};
+
+const char *hid_pad_button_name(int bit)
+{
+    return bit >= 0 && bit < 16 ? PAD_NAMES[bit] : NULL;
+}
+
 bool hid_ascii_key(char c, uint8_t *code, bool *shift)
 {
     if (c == '\n') {

@@ -239,6 +239,11 @@ static esp_err_t reply_submit_error(httpd_req_t *req, esp_err_t err)
     case ESP_ERR_NOT_FINISHED:  return net_reply_error(req, 503, "not_mounted", "电脑没枚举（没插、挂起或 serial 模式）");
     case ESP_ERR_NO_MEM:        return net_reply_error(req, 429, "queue_full", "队列满（上限 4096 项，text 按字符计，时间线按记录计）");
     case ESP_ERR_INVALID_ARG:   return net_reply_error(req, 400, "bad_action", "动作非法");
+    case ESP_ERR_NOT_SUPPORTED:
+        return net_reply_error(req, 409, "wrong_usb_mode",
+                               hid_usb_mode_now() == HID_USB_XINPUT
+                                   ? "USB 模式是 xinput：只有手柄，没有键盘鼠标（切回：stick usb hid，会重启）"
+                                   : "USB 模式不是 xinput：没有手柄（切换：stick usb xinput，会重启）");
     default:                    return net_reply_error(req, 500, "hid", esp_err_to_name(err));
     }
 }
@@ -411,6 +416,16 @@ static esp_err_t h_timeline_post(httpd_req_t *req)
         snprintf(msg, sizeof(msg), "第 %u 条记录：%s", (unsigned)(bad + 1), why ? why : "不合法");
         return net_reply_error(req, 400, "bad_action", msg);
     }
+    if (err == ESP_ERR_NOT_SUPPORTED && bad < n) {
+        const uint8_t op = ((const uint8_t *)body)[bad * HID_TL_REC_SIZE + 2];
+        free(body);
+        char msg[160];
+        const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_STICK;
+        snprintf(msg, sizeof(msg), "第 %u 条记录：%s", (unsigned)(bad + 1),
+                 pad ? "手柄记录只在 USB 模式 xinput 里能用（stick usb xinput，会重启）"
+                     : "USB 模式是 xinput：只有手柄，没有键盘鼠标（stick usb hid，会重启）");
+        return net_reply_error(req, 409, "wrong_usb_mode", msg);
+    }
     free(body);
     if (err != ESP_OK) return reply_submit_error(req, err);
 
@@ -469,12 +484,14 @@ static esp_err_t h_usb(httpd_req_t *req)
     int mode = -1;
     if (cJSON_IsString(m) && strcmp(m->valuestring, "hid") == 0) mode = HID_USB_HID;
     else if (cJSON_IsString(m) && strcmp(m->valuestring, "serial") == 0) mode = HID_USB_SERIAL;
+    else if (cJSON_IsString(m) && strcmp(m->valuestring, "xinput") == 0) mode = HID_USB_XINPUT;
     cJSON_Delete(j);
-    if (mode < 0) return net_reply_error(req, 400, "bad_mode", "mode 只能是 hid 或 serial");
+    if (mode < 0) return net_reply_error(req, 400, "bad_mode", "mode 只能是 hid、serial 或 xinput");
 
+    // 重启前松开一切（键盘鼠标松开、手柄回中）由关机钩子 hid_shutdown 做
     esp_err_t err = hid_usb_mode_set((hid_usb_mode_t)mode);
     if (err != ESP_OK) return net_reply_error(req, 500, "nvs", esp_err_to_name(err));
-    const char *name = mode == HID_USB_SERIAL ? "serial" : "hid";
+    const char *name = hid_usb_mode_name((hid_usb_mode_t)mode);
     ESP_LOGW(TAG, "USB 模式改为 %s，重启生效", name);
     status_event(STATUS_REBOOTING, -1, name);
     char out[48];

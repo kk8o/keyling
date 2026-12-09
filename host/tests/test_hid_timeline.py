@@ -73,7 +73,7 @@ def test_tag_checked_by_device_too(client, fake):
 @pytest.mark.parametrize("body, status, code, hint", [
     (b"", 400, "bad_action", "6"),
     (b"\x00" * 7, 400, "bad_action", "6"),
-    (hidtl.encode(_moves(1)) + hidtl.REC_STRUCT.pack(0, 11, 0, 0, 0), 400, "bad_action", "第 2 条记录"),
+    (hidtl.encode(_moves(1)) + hidtl.REC_STRUCT.pack(0, 16, 0, 0, 0), 400, "bad_action", "第 2 条记录"),
     (hidtl.REC_STRUCT.pack(6000, OP_NOP, 0, 0, 0), 400, "bad_action", "第 1 条记录：dt"),
 ])
 def test_bad_body(client, fake, body, status, code, hint):
