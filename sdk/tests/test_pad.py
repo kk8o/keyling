@@ -38,10 +38,16 @@ def sticks(st):
     return st["lx"], st["ly"], st["rx"], st["ry"]
 
 
-def settle():
+def settle(pad, done, timeout=2.0):
     """假设备（hid_speed 0）一收到就报「执行完」，手柄记录却按真实时刻生效：带时刻的松开要再等一下才读得到。
-    真设备是到时刻才报执行完，没有这个差别。"""
-    time.sleep(0.12)
+    真设备是到时刻才报执行完，没有这个差别。
+    读回直到 done(状态) 成立或超时，返回最后读到的状态；固定睡一段在计时粗（约 15 毫秒）的机器上会偶尔不够。"""
+    end = time.monotonic() + timeout
+    while True:
+        st = pad.state()
+        if done(st) or time.monotonic() >= end:
+            return st
+        time.sleep(0.02)
 
 
 # ---- 发送与读回 ----
@@ -61,8 +67,7 @@ def test_send_and_state(xfake, client, scr):
         t0 = time.monotonic()
         r = s.pad.send([{"stick": "left", "dir": "up", "dur": 200}, {"btn": "b"}])     # 等片段做完才返回
         assert time.monotonic() - t0 >= 0.18 and r["ms"] == 200 + 67
-        settle()
-        st = s.pad.state()
+        st = settle(s.pad, lambda st: st["buttons"] == ["x"])
         assert st["ly"] == 32767 and st["buttons"] == ["x"]     # 推住、按住的保持着
     # 退出会话：正常上锁，手柄回中，不是急停
     assert not d.armed and d.hid_stopped is None and s.last_lock["ok"]
@@ -74,8 +79,7 @@ def test_conveniences(dev):
     p = dev.pad
     assert p.press("a")["ms"] == 67                                       # 默认 "4f"：60 帧下 67 毫秒
     assert p.press("b", dur=20)["ms"] == 20
-    settle()
-    assert p.state()["buttons"] == []
+    assert settle(p, lambda st: st["buttons"] == [])["buttons"] == []
     p.hold("lb")
     p.hold("y")
     assert p.state()["buttons"] == ["lb", "y"]
