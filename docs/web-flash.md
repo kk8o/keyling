@@ -99,6 +99,8 @@ Web Serial 只能在 HTTPS 页面上用；.dev 整个后缀强制 HTTPS，keylin
 
 **12-09 备好 0.1.3 的发布包，还没发布**（`stick release --kernel adf8daa3 --rescue 6e236c0f` → `out/release/firmware/0.1.3-a6faca40`，channel beta、未加 `--verified`；存储区带网页 0.1.3+ff28594a、应用 clock / hello / macro（0.5.1）、示例宏「画图测试」「手柄示例」）。内核 adf8daa3 已经 Wi-Fi `stick deploy` 跑在真机上（手柄模式 `pad-engine`、`pad-check` 通过，键盘鼠标模式 `selftest` 8/8 是在只差版本号与当前宏逻辑的上一版 6a7b46e1 上跑的）；恢复固件 6e236c0f 只编译了、没上过真机，这份发布包也还没经网页刷机。分支 `xinput` 没合 main、没推送；站长的动手实机项做完、合并后要重新打包再发。
 
+**12-09 傍晚实测（本机 `npm run dev` 的安装页，发布包 0.1.3-a6faca40 = 内核 adf8daa3 / 恢复固件 6e236c0f，官方密钥，站长在自己的浏览器里刷，只更新固件）**：设备原来跑在 kernel_b 的同一版内核 adf8daa3、USB 模式 xinput；刷完开机进 kernel_a（valid），kernel_b 显示 undefined，恢复固件槽是 6e236c0f（valid），开机原因 poweron，过了 60 秒回滚窗口（核对时已运行 300 秒）没回滚，没有崩溃转储。Wi-Fi 自动连上（记住的 2 个网络还在），配对还在，USB 模式仍是 xinput 且电脑认到手柄，界面风格、亮度、语言没变；设备网页 0.1.3+ff28594a、应用 clock / hello / macro 0.5.1、宏「手柄测试」「画图测试」与两种模式各自的当前宏都在。自启动应用原来就没设，刷完播放器没在跑，手动启动后正常。手柄模式检查：`stick pad-check` 33/33，`stick pad-engine` 6/6（同一份报告 100/100、不丢边 20/20、转圈上报 995.5 Hz），手柄宏（同时三轨、循环 3 轮 1500.0 ms 无停顿、搓招、经播放器停下 79 ms）都对。**没测的**：全新安装；恢复固件 6e236c0f 只写进去了、没启动过；0.1.3 内核在键盘鼠标模式下的体检。发布包没加 `--verified`。
+
 验证不过的退路是只烧恢复固件，再由恢复固件经 Wi-Fi 装内核，但那需要用户有 `stick`。
 
 ## 5. 签名与信任
