@@ -375,9 +375,15 @@ class Client:
             body["tag"] = check_tag(tag)
         return self.post_json("/v1/hid", body)
 
-    def hid_timeline(self, data: bytes, tag: Optional[str] = None) -> dict:
-        """时间线记录（hidtl.encode 的结果）→ {"ok","seq","queued"}。"""
-        uri = "/v1/hid/timeline" + (f"?tag={check_tag(tag)}" if tag is not None else "")
+    def hid_timeline(self, data: bytes, tag: Optional[str] = None, replace=None) -> dict:
+        """时间线记录（hidtl.encode 的结果）→ {"ok","seq","queued"}。replace：True / "1" 替换（先扔掉网络来源排着
+        还没执行的项、正在变化的手柄片段停在当前值，这一批从现在开始）；"keep" 只扔排着的，正在变化的片段接着跑。"""
+        q = []
+        if tag is not None:
+            q.append(f"tag={check_tag(tag)}")
+        if replace:
+            q.append("replace=keep" if replace == "keep" else "replace=1")
+        uri = "/v1/hid/timeline" + ("?" + "&".join(q) if q else "")
         return self.request("POST", uri, body=bytes(data),
                             headers={"Content-Type": "application/octet-stream"}).json()
 

@@ -872,7 +872,40 @@ def cmd_pad_send(a, out):
         acts = json.loads(_read_arg(a.actions))
     except json.JSONDecodeError as e:
         return out.emit({"ok": False, "error": "bad_json", "message": f"动作不是 JSON：{e}"})
-    return out.emit(pad.send(make_connect(a)(), acts), lambda r: f"手柄 {r.get('actions')} 个动作：{h_play(r)}")
+    return out.emit(pad.send(make_connect(a)(), acts, replace=a.replace, fps=a.fps, deadzone=a.deadzone),
+                    lambda r: f"手柄 {r.get('actions')} 个动作，{r.get('ms')} 毫秒"
+                              + ("，最后一个一直做下去（替换、回中或上锁才停）" if r.get("until") else ""))
+
+
+def h_pad_engine(r: dict) -> str:
+    lines = [("通过" if r.get("ok") else "不通过") + f"：引擎验收，XInput 槽 {r.get('slot')}"]
+    for x in r.get("results", []):
+        rest = {k: v for k, v in x.items() if k not in ("name", "ok") and v not in (None, [], "")}
+        lines.append(f"  {'✓' if x['ok'] else '✗'} {x['name']}  " + "  ".join(f"{k}={v}" for k, v in rest.items()))
+    return "\n".join(lines)
+
+
+def cmd_pad_engine(a, out):
+    from . import pad
+
+    return out.emit(pad.engine_check(make_connect(a)(), rounds=a.rounds, ramp_s=a.ramp), h_pad_engine)
+
+
+def h_pad_latency(r: dict) -> str:
+    def line(name: str, s) -> str:
+        if not s:
+            return f"  {name}：没有样本"
+        return (f"  {name}：中位 {s['p50_ms']} ms（{s['p50_frames']} 帧）  p95 {s['p95_ms']} ms（{s['p95_frames']} 帧）  "
+                f"p99 {s['p99_ms']}  最小 {s['min_ms']}  最大 {s['max_ms']}  共 {s['n']} 次")
+
+    return "\n".join([f"手柄延迟（{r.get('count')} 次，没读到 {r.get('missed')} 次；帧按 60 帧算）",
+                      line("发出 → 设备回复", r.get("reply")), line("发出 → 电脑读到", r.get("seen"))])
+
+
+def cmd_pad_latency(a, out):
+    from . import pad
+
+    return out.emit(pad.pad_latency(make_connect(a)(), count=a.count, gap_ms=a.gap), h_pad_latency)
 
 
 def h_pad_check(r: dict) -> str:
@@ -1370,15 +1403,30 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("usb", cmd_usb, "设 USB 模式并重启（hid 时 USB 串口消失；xinput 只当 XInput 手柄，没有键盘鼠标）")
     s.add_argument("mode", choices=["hid", "serial", "xinput"])
     s = add("pad", cmd_pad, "手柄（USB 模式 xinput；要先 hid-arm）：press|down|up <键>、trigger <lt|rt> <值>、"
-            "stick <left|right> <x> <y>、neutral 回中、state 看状态")
-    s.add_argument("action", choices=["press", "down", "up", "trigger", "stick", "neutral", "state"])
+            "stick <left|right> <x> <y>、circle <left|right> <圈数> <毫秒> [半径]、mash <键> <每秒几次> <毫秒>、"
+            "neutral 回中、state 看状态")
+    s.add_argument("action", choices=["press", "down", "up", "trigger", "stick", "circle", "mash", "neutral", "state"])
     s.add_argument("args", nargs="*", help="键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left "
                                            "dpad_right；扳机 0.0–1.0 或 0–255；摇杆 −1.0–1.0 或 −32768–32767（向右、向上为正）")
     s.add_argument("--hold", type=int, metavar="毫秒", help="按住 / 压住 / 推住多久再松开回中（press 默认 100）")
-    s = add("pad-send", cmd_pad_send, "发手柄动作（JSON，USB 模式 xinput；要先 hid-arm）：btn / btn_down / btn_up / trigger / "
-            "stick / neutral / wait，主机转成时间线下发并等执行完")
-    s.add_argument("actions", help='动作 JSON，如 \'[{"btn":"a"},{"stick":"left","x":1,"y":0,"ms":300},{"neutral":true}]\'；'
-                                   "@文件 或 - 读标准输入")
+    s = add("pad-send", cmd_pad_send, "发手柄动作（JSON，USB 模式 xinput；要先 hid-arm）：btn / btn_down / btn_up / mash / "
+            "trigger / stick / circle / neutral / wait（docs/pad-actions.md），主机展开成时间线下发并等做完")
+    s.add_argument("actions", help='动作 JSON，如 \'[{"btn":"a"},{"stick":"left","dir":"up","dur":"5f"},'
+                                   '{"circle":"right","turns":1,"dur":2000},{"neutral":true}]\'；@文件 或 - 读标准输入。'
+                                   '时长：数字是毫秒，"2f" 是帧')
+    s.add_argument("--replace", nargs="?", const=True, default=None, choices=[True, "keep"],
+                   help="替换：扔掉设备上排着的、正在变化的片段停在当前值，这一批从现在开始；--replace keep 让正在变化的接着跑")
+    s.add_argument("--fps", type=int, default=60, choices=[30, 60, 120], help="帧数按每秒几帧换算（默认 60）")
+    s.add_argument("--deadzone", default="none", choices=["none", "xinput"],
+                   help="xinput：摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；默认原样发")
+    s = add("pad-engine", cmd_pad_engine, "Windows：手柄引擎验收（XInput 回读）：同一刻的变化在同一份报告、不丢按键、慢速过渡不断流、"
+            "转圈时的上报频率、替换不回中（自己解锁、收尾上锁）")
+    s.add_argument("--rounds", type=int, default=100, help="「同一份报告」测几次（默认 100）")
+    s.add_argument("--ramp", type=float, default=5.0, help="慢速过渡几秒（默认 5）")
+    s = add("pad-latency", cmd_pad_latency, "Windows：手柄延迟——命令发出到设备回复、到电脑读到各多久（p50 / p95 / p99，毫秒与帧）；"
+            "只在死区里动右摇杆，游戏不会当成输入（自己解锁、收尾上锁）")
+    s.add_argument("--count", type=int, default=40, help="测几次（5–500，默认 40）")
+    s.add_argument("--gap", type=int, default=50, help="两次之间隔几毫秒（默认 50）")
     add("pad-check", cmd_pad_check, "Windows：USB 模式 xinput 时逐个按手柄键、压扳机、推摇杆，用 XInput 回读核对（自己解锁、收尾上锁）")
     s = add("pad-rate", cmd_pad_rate, "Windows：手柄轮询率 / 更新率（同 XInputTest 的测法：紧读 XInputGetState，量新报告的间隔、抖动、卡顿）")
     s.add_argument("--mode", choices=["usb", "timeline", "passive"], default="usb",

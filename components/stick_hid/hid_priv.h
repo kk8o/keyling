@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "stick_hid.h"
+#include "hid_pad.h"
 
 #define HID_RID_KEYBOARD 1
 #define HID_RID_MOUSE    2

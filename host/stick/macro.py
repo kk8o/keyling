@@ -51,7 +51,7 @@ KB_KINDS = tuple(k for k in KINDS if k not in PAD_KINDS and k not in COMMON_KIND
 EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"},
          "btn": {"ms"}, "trigger": {"value"}, "stick": {"x", "y", "ms"}}
 PAD_BUTTONS = tuple(hidtl.PAD_BUTTONS)       # a b x y lb rb ls rs start back guide dpad_*（不分大小写）
-PAD_MS_MAX = hidtl.PAD_HOLD_MAX              # btn 按住 / stick 推过去的时长上限（毫秒）
+PAD_MS_MAX = 5000                            # btn 按住 / stick 推过去的时长上限（毫秒）
 # 不认识的步骤键 → 该写成什么（只用来给出改法，不自动改）
 RENAMED = {"key": "tap + mods", "type": "text", "scroll": "wheel"}
 

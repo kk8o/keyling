@@ -1097,6 +1097,13 @@ def batch_len(recs: list, k: int, n: int) -> int:
     # 手柄的 PAD_STICK_X 与随后的 PAD_STICK 也是一对（拆开会让摇杆在批间只动了 Y）
     if k + n < len(recs) and n > 1 and recs[k + n - 1].op in (hidtl.OP_ABS_X, hidtl.OP_PAD_STICK_X):
         return n - 1
+    # 手柄片段：PAD_SEG 与它后面的 PAD_DATA 是一组，设备整组校验，不能拆在两批
+    if k + n < len(recs) and n > 1 and recs[k + n].op == hidtl.OP_PAD_DATA:
+        j = k + n - 1
+        while j > k and recs[j].op == hidtl.OP_PAD_DATA:
+            j -= 1
+        if recs[j].op == hidtl.OP_PAD_SEG and j > k:
+            return j - k
     return n
 
 

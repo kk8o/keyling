@@ -98,7 +98,7 @@ def test_build():
 def test_usb_xinput_mode(xclient):
     st = ops.hid_state(xclient)
     assert st["usb"] == "xinput" and st["mounted"] is True
-    assert st["pad"] == {"buttons": [], "lt": 0, "rt": 0, "lx": 0, "ly": 0, "rx": 0, "ry": 0,
+    assert st["pad"] == {"buttons": [], "lt": 0, "rt": 0, "lx": 0, "ly": 0, "rx": 0, "ry": 0, "segs": [],
                          "rumble": [0, 0], "led": 0, "probe": None}
     assert xclient.info()["hid"]["usb"] == "xinput"
 
@@ -212,38 +212,201 @@ def test_switch_back_to_hid(xclient, fake, key):
     assert st["usb"] == "hid" and st["pad"] is None
 
 
-# ---- 手柄动作 JSON（hidtl.from_pad_actions，stick pad-send / MCP stick_pad_send 用；12-09） ----
+# ---- 手柄动作 JSON（hidtl.from_pad_actions；docs/pad-actions.md 第 3、4、7 节，第一步的基本动作） ----
 
 def test_from_pad_actions_records():
-    recs = hidtl.from_pad_actions([{"btn": "A", "ms": 80}, {"trigger": "rt", "value": 1},
-                                   {"stick": "left", "x": 1, "y": 0, "ms": 32}, {"neutral": True}])
+    recs = hidtl.from_pad_actions([{"btn": "A", "dur": 80}, {"trigger": "rt", "value": 1},
+                                   {"stick": "left", "x": 1, "y": 0, "dur": 32}, {"neutral": True}])
     ops_ = [r.op for r in recs]
     assert ops_[0] == hidtl.OP_PAD_DOWN and recs[0].dt == 0 and recs[0].a == hidtl.PAD_BUTTONS["a"]
     up = ops_.index(hidtl.OP_PAD_UP)
-    assert sum(r.dt for r in recs[1:up + 1]) == 80            # 松开在按下之后 80 ms
+    assert recs[up].dt == 80                                  # 松开在按下之后 80 ms
     trig = recs[ops_.index(hidtl.OP_PAD_TRIGGER)]
-    assert (trig.a, trig.b & 0xFF) == (1, 255)
-    sx = [r for r in recs if r.op == hidtl.OP_PAD_STICK_X]
-    assert len(sx) == 4 and [r.dt for r in sx[1:]] == [8, 8, 8]   # 32 ms 滑过去：每 8 ms 一步
-    assert hidtl.stick_value(sx[-1].b, sx[-1].c) == 32767
-    assert recs[-1].op == hidtl.OP_RELEASE_ALL
-    assert all(hidtl.check(r) is None for r in recs)        # 每条都过固件同款的记录校验
+    assert (trig.dt, trig.a, trig.b) == (0, 1, 255)           # 和松开同一毫秒：dt 0，设备放进同一份报告
+    k = ops_.index(hidtl.OP_PAD_SEG)                          # 32 ms 滑过去：一个 ramp 片段，不再逐点采样
+    assert (recs[k].a, recs[k].b, recs[k].c) == (hidtl.PAD_CH_LEFT, hidtl.CURVE_RAMP, 3)
+    assert [d.a | d.b << 8 for d in recs[k + 1:k + 4]] == [32767, 0, 32]
+    assert recs[-1].op == hidtl.OP_RELEASE_ALL and recs[-1].dt == 32
+    assert hidtl.scan(recs) is None and hidtl.decode(hidtl.encode(recs)) == recs
 
 
-def test_from_pad_actions_glide_starts_where_stick_was():
-    recs = hidtl.from_pad_actions([{"stick": "left", "x": 1, "y": 0}, {"stick": "left", "x": -1, "y": 0, "ms": 16}])
-    xs = [hidtl.stick_value(r.b, r.c) for r in recs if r.op == hidtl.OP_PAD_STICK_X]
-    assert xs == [32767, 0, -32768]                           # 从 1 滑到 −1：中点 0
+def test_from_pad_actions_frames_do_not_drift():
+    # 60 帧的一帧 = 50 拍 = 16.67 ms：按绝对时刻五入，6 次 1 帧正好 100 ms（各自取整会是 102）
+    recs = hidtl.from_pad_actions([x for _ in range(6) for x in ({"btn_down": "a"}, {"wait": "1f"})] + [{"btn_up": "a"}])
+    edges = [r for r in recs if r.op in (hidtl.OP_PAD_DOWN, hidtl.OP_PAD_UP)]
+    assert [r.dt for r in edges] == [0, 17, 16, 17, 17, 16, 17] and sum(r.dt for r in recs) == 100
+    assert hidtl.from_pad_actions([{"btn": "a"}])[1].dt == 67            # 默认按 4 帧
+    assert hidtl.from_pad_actions([{"btn": "a"}], fps=30)[1].dt == 133   # 帧随 fps 走
+
+
+def test_from_pad_actions_circle_and_mash():
+    recs = hidtl.from_pad_actions([{"circle": "right", "turns": 2, "dur": 1000, "r": 0.5},
+                                   {"mash": "x", "hz": 10, "dur": 300}])
+    seg = recs[0]
+    assert (seg.a, seg.b & 0x0F, seg.c) == (hidtl.PAD_CH_RIGHT, hidtl.CURVE_OSC, 8)
+    p = [d.a | d.b << 8 for d in recs[1:9]]
+    assert p[0] == 500 and p[1] == 1000 and p[3] == p[6] == 16384        # 周期 = 时长 / 圈数；半径 0.5
+    mash = recs[9]
+    assert (mash.dt, mash.a, mash.b, mash.c) == (1000, hidtl.PAD_BUTTONS["x"], hidtl.CURVE_OSC, 2)
+    assert recs[10].a | recs[10].b << 8 == 100 and recs[11].a | recs[11].b << 8 == 300
+    assert recs[-1].op == hidtl.OP_NOP and recs[-1].dt == 300            # 末尾补等待：执行完 = 动作做完
+    until = hidtl.from_pad_actions([{"circle": "left", "period": 800, "dur": "until"}])
+    assert until[2].a | until[2].b << 8 == hidtl.DUR_UNTIL
+    assert hidtl.pad_plan([{"mash": "a", "dur": "until"}])["until"] is True
 
 
 @pytest.mark.parametrize("bad, hint", [
     ([{"btn": "z"}], "第 1 个动作"), ([{"trigger": "rt", "value": 2}], "第 1 个动作"),
-    ([{"stick": "left", "x": 0}], "第 1 个动作"), ([{"btn": "a", "ms": 6000}], "5000"),
-    ([{"tap": "A"}], "第 1 个动作"), ("a", "列表"),
+    ([{"stick": "left", "x": 0}], "第 1 个动作"), ([{"btn": "a", "dur": 70000}], "65534"),
+    ([{"tap": "A"}], "第 1 个动作"), ("a", "列表"), ([{"btn": "a", "ms": 60}], "没有字段"),
+    ([{"stick": "left", "dir": "up", "x": 0, "y": 1}], "二选一"), ([{"stick": "left", "dir": "upp"}], "没有方向"),
+    ([{"mash": "a", "hz": 40, "dur": 100}], "hz"), ([{"mash": "a", "dur": "until"}, {"btn": "b"}], "最后一步"),
+    ([{"circle": "left", "dur": "until"}], "period"), ([{"wait": "2x"}], "帧数"),
 ])
 def test_from_pad_actions_rejects(bad, hint):
     with pytest.raises(ValueError, match=hint):
         hidtl.from_pad_actions(bad)
+
+
+def test_pad_action_options():
+    with pytest.raises(ValueError, match="fps"):
+        hidtl.from_pad_actions([{"btn": "a"}], fps=50)
+    with pytest.raises(ValueError, match="deadzone"):
+        hidtl.from_pad_actions([{"btn": "a"}], deadzone="big")
+    dz = hidtl.from_pad_actions([{"stick": "left", "dir": "up", "r": 0.5}], deadzone="xinput")
+    assert dz[0].op == hidtl.OP_PAD_SEG and dz[0].b == hidtl.CURVE_HOLD + 16 * hidtl.SEG_DEADZONE
+
+
+# ---- 片段记录的成组校验（同固件 hid_timeline_scan） ----
+
+def test_scan_groups():
+    ramp = hidtl.pad_ramp("left", (1000, -1000), 100)
+    assert hidtl.scan(ramp) is None
+    assert "前面要有 pad_seg" in hidtl.scan(ramp[1:])[1]
+    assert "不够" in hidtl.scan(ramp[:-1])[1]
+    assert hidtl.scan([Rec(0, hidtl.OP_PAD_SEG, 12, hidtl.CURVE_RAMP, 3)] + ramp[1:])[1] == "按钮不能 ramp"
+    assert "条数" in hidtl.check(Rec(0, hidtl.OP_PAD_SEG, hidtl.PAD_CH_LEFT, hidtl.CURVE_OSC, 3))
+    assert "dt" in hidtl.check(Rec(5, hidtl.OP_PAD_DATA, 1, 2, 3))
+    short = [Rec(0, hidtl.OP_PAD_SEG, 12, hidtl.CURVE_OSC, 2), Rec(0, hidtl.OP_PAD_DATA, 1), Rec(0, hidtl.OP_PAD_DATA, 10)]
+    assert "周期" in hidtl.scan(short)[1]
+    with pytest.raises(ValueError, match="扳机"):
+        hidtl.pad_ramp("lt", 300, 10)
+    with pytest.raises(ValueError, match="第 1 条记录"):
+        hidtl.encode(ramp[:-1])
+
+
+def test_batch_len_keeps_segment_group():
+    recs = [Rec(0, hidtl.OP_NOP)] + hidtl.pad_ramp("left", (1, 2), 50) + [Rec(0, hidtl.OP_NOP)]
+    assert ops.batch_len(recs, 0, 2) == 1          # 停在 pad_seg 上：整组留到下一批
+    assert ops.batch_len(recs, 0, 3) == 1 and ops.batch_len(recs, 0, 4) == 1
+    assert ops.batch_len(recs, 0, 5) == 5 and ops.batch_len(recs, 1, 4) == 4
+
+
+# ---- 引擎的参考实现（同固件 hid_pad.c） ----
+
+def _state_at(recs, t_ms):
+    sim = hidtl.PadSim()
+    sim.feed(recs, 0)
+    return sim.state(t_ms * 1000)
+
+
+def test_engine_ramp_linear_and_smooth():
+    lin = hidtl.pad_ramp("left", (32767, -32768), 100)
+    assert _state_at(lin, 0)["lx"] == 0
+    assert (_state_at(lin, 50)["lx"], _state_at(lin, 50)["ly"]) == (16384, -16384)
+    assert _state_at(lin, 100)["lx"] == 32767 and _state_at(lin, 5000)["ly"] == -32768
+    smooth = hidtl.pad_ramp("left", (32000, 0), 100, smooth=True)
+    assert _state_at(smooth, 25)["lx"] < 8000 and _state_at(smooth, 50)["lx"] == 16000 and _state_at(smooth, 75)["lx"] > 24000
+    trig = hidtl.pad_ramp("rt", 200, 40)
+    assert _state_at(trig, 20)["rt"] == 100 and _state_at(trig, 40)["rt"] == 200
+
+
+def test_engine_ramp_starts_from_current_value():
+    recs = hidtl.pad_stick("left", 20000, 0) + hidtl.pad_ramp("left", (0, 0), 100, dt=10)
+    assert _state_at(recs, 5)["lx"] == 20000 and _state_at(recs, 60)["lx"] == 10000   # 从接管那一刻的值出发
+
+
+def test_engine_circle():
+    cw = hidtl.from_pad_actions([{"circle": "right", "turns": 1, "dur": 1000}])
+    q = lambda t: (_state_at(cw, t)["rx"], _state_at(cw, t)["ry"])   # noqa: E731
+    assert q(0) == (32767, 0) and q(250) == (0, -32767) and q(500) == (-32767, 0) and q(750) == (0, 32767)   # 顺时针：右 → 下
+    assert q(1000) == (32767, 0) and q(3000) == (32767, 0)           # 结束停在终点
+    ccw = hidtl.from_pad_actions([{"circle": "left", "turns": 0.5, "cw": False, "dur": 400, "from": "up", "r": 0.5}])
+    assert (_state_at(ccw, 0)["lx"], _state_at(ccw, 0)["ly"]) == (0, 16384)
+    assert (_state_at(ccw, 200)["lx"], _state_at(ccw, 200)["ly"]) == (-16384, 0)   # 逆时针：上 → 左
+
+
+def test_engine_mash_and_until():
+    one = hidtl.PadSim()                         # 同一个引擎按时间往后读（每读一次算交出一份报告）
+    one.feed(hidtl.from_pad_actions([{"mash": "a", "hz": 10, "dur": 250}]), 0)
+    seen = [bool(one.state(t * 1000)["buttons"] & 0x1000) for t in (0, 40, 60, 99, 100, 149, 150, 240, 250, 400)]
+    assert seen == [True, True, False, False, True, True, False, True, False, False]
+    sim = hidtl.PadSim()
+    sim.feed(hidtl.from_pad_actions([{"mash": "b", "hz": 5, "dur": "until"}]), 0)
+    assert sim.state(60_000_050)["buttons"] == 0x2000
+    assert sim.eng.segs(60_000_050) == [{"ch": "b", "curve": "osc", "left_ms": None}]
+
+
+def test_engine_deadzone_mapping():
+    recs = hidtl.from_pad_actions([{"stick": "left", "dir": "right", "r": 0.5}, {"stick": "right", "x": 0, "y": 0}],
+                                  deadzone="xinput")
+    st = _state_at(recs, 1)
+    dz = hidtl.PAD_DEADZONE[0]
+    assert st["lx"] == dz + 16384 * (32767 - dz) // 32767 and st["ly"] == 0   # |v| → dz + |v|(1 − dz)
+    assert (st["rx"], st["ry"]) == (0, 0)                                      # 0 还是 0
+    assert _state_at(hidtl.from_pad_actions([{"stick": "left", "dir": "right", "r": 0.5}]), 1)["lx"] == 16384
+
+
+def test_engine_same_moment_and_edge():
+    sim = hidtl.PadSim()
+    sim.feed(hidtl.pad_stick("left", 100, 200) + [hidtl.pad_down("a"), hidtl.pad_trigger("rt", 9)], 0)
+    assert sim.state(0) == {"buttons": 0x1000, "lt": 0, "rt": 9, "lx": 100, "ly": 200, "rx": 0, "ry": 0}   # 同一刻：一份报告
+    sim.feed([hidtl.pad_down("x"), hidtl.pad_up("x")], 1000)
+    assert sim.state(1000)["buttons"] == 0x5000      # 两份报告之间按下又松开：先出按下
+    assert sim.state(2000)["buttons"] == 0x1000      # 下一份再松开
+
+
+def test_fake_replace_freezes_or_keeps(xclient):
+    ops.hid_arm(xclient)
+    circle = hidtl.encode(hidtl.from_pad_actions([{"circle": "right", "turns": 4, "dur": 4000}]))
+    xclient.hid_timeline(circle)
+    time.sleep(0.15)
+    assert pad.state(xclient)["segs"] == [{"ch": "right", "curve": "osc", "left_ms": pytest.approx(3850, abs=150)}]
+    xclient.hid_timeline(hidtl.encode([hidtl.pad_down("a")]), replace=True)      # 替换：正在转的圈停在当时的位置
+    st1 = pad.state(xclient)
+    time.sleep(0.1)
+    st2 = pad.state(xclient)
+    assert st1["segs"] == [] and st1["buttons"] == ["a"] and (st1["rx"], st1["ry"]) == (st2["rx"], st2["ry"]) != (0, 0)
+    xclient.hid_timeline(circle)
+    time.sleep(0.05)
+    xclient.hid_timeline(hidtl.encode([hidtl.pad_up("a")]), replace="keep")      # keep：接着转
+    st1 = pad.state(xclient)
+    time.sleep(0.1)
+    st2 = pad.state(xclient)
+    assert st1["segs"] and st1["buttons"] == [] and (st1["rx"], st1["ry"]) != (st2["rx"], st2["ry"])
+    with pytest.raises(StickError) as e:
+        xclient.request("POST", "/v1/hid/timeline?replace=2", body=hidtl.encode([hidtl.pad_up("a")]))
+    assert e.value.code == "bad_args"
+    ops.hid_lock(xclient)
+    assert pad.state(xclient)["segs"] == [] and pad.state(xclient)["rx"] == 0
+
+
+def test_pad_send_waits_for_segments(xclient):
+    ops.hid_arm(xclient)
+    t0 = time.monotonic()
+    r = pad.send(xclient, [{"stick": "left", "dir": "up", "dur": 300}])
+    assert time.monotonic() - t0 >= 0.28 and r["ms"] == 300 and r["until"] is False
+    assert pad.state(xclient)["ly"] == 32767 and pad.state(xclient)["segs"] == []
+    r = pad.send(xclient, [{"btn": "b"}], replace=True)
+    assert r["replace"] is True and pad.state(xclient)["buttons"] == []
+
+
+def test_engine_matches_formula_spotchecks():
+    # 对照样例的种子：改引擎算式（固件 hid_pad.c 与 hidtl.PadEngine）必须两边一起改
+    recs = hidtl.pad_osc_stick("left", 800, 3200, x=(100, 30000, 1, 0), y=(-200, 20000, 2, 8192), fade=(0, 255))
+    got = [(_state_at(recs, t)["lx"], _state_at(recs, t)["ly"]) for t in (0, 137, 800, 1601, 3199, 3200)]
+    # t = 800：相位回到 0，渐变到 1/4 → y = −200 + 20000 × sin 45° × 0.25 = 3336；t = 3200：渐变满 → 13942
+    assert got == [(100, -200), (1228, -26), (100, 3336), (215, 6982), (-176, 13695), (100, 13942)], got
 
 
 def test_pad_send_drives_fake(xclient):
@@ -262,3 +425,17 @@ def test_pad_send_needs_xinput(client):
     with pytest.raises(StickError) as e:
         pad.send(client, [{"btn": "a"}])
     assert e.value.code == "wrong_usb_mode"
+
+
+def test_sin_table_in_sync():
+    """设备的 hid_pad_sin.inc 与主机的 pad_sin.py 是同一张表（tools/gen_pad_tables.py 生成）。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    r = subprocess.run([sys.executable, str(root / "tools" / "gen_pad_tables.py"), "--check"], capture_output=True)
+    assert r.returncode == 0, r.stdout.decode("utf-8", "replace")
+    from stick.pad_sin import SIN_Q
+
+    assert len(SIN_Q) == 1025 and SIN_Q[0] == 0 and SIN_Q[512] == 23170 and SIN_Q[1024] == 32767

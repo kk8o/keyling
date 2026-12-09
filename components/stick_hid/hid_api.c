@@ -371,17 +371,23 @@ static bool url_decode(const char *in, char *out, size_t size)
     return true;
 }
 
-// /v1/hid/timeline 的查询参数：wait 已取消（带了就不行）；tag 可省（省了 tag 为空串）。
+// /v1/hid/timeline 的查询参数：wait 已取消（带了就不行）；tag 可省（省了 tag 为空串）；
+// replace=1 替换（扔掉排着的、正在变化的手柄片段停在当前值），replace=keep 只扔排着的。
 // 合法返回 NULL，否则返回给客户端的原因
-static const char *timeline_query(httpd_req_t *req, char *tag, size_t tag_size)
+static const char *timeline_query(httpd_req_t *req, char *tag, size_t tag_size, unsigned *flags)
 {
     tag[0] = 0;
+    *flags = 0;
     const size_t qlen = httpd_req_get_url_query_len(req);
     if (qlen == 0) return NULL;
     if (qlen >= QUERY_MAX) return "查询串太长";
     char q[QUERY_MAX], raw[HID_TAG_MAX * 3 + 1], v[8];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) return NULL;
     if (httpd_query_key_value(q, "wait", v, sizeof(v)) != ESP_ERR_NOT_FOUND) return WAIT_GONE;
+    const esp_err_t rerr = httpd_query_key_value(q, "replace", v, sizeof(v));
+    if (rerr == ESP_OK && strcmp(v, "1") == 0) *flags = HID_TLF_REPLACE;
+    else if (rerr == ESP_OK && strcmp(v, "keep") == 0) *flags = HID_TLF_KEEP;
+    else if (rerr != ESP_ERR_NOT_FOUND) return "replace 只认 1（正在变化的手柄片段停在当前值）或 keep（接着跑）";
     const esp_err_t err = httpd_query_key_value(q, "tag", raw, sizeof(raw));
     if (err == ESP_ERR_NOT_FOUND) return NULL;
     if (err != ESP_OK || !url_decode(raw, tag, tag_size) || !hid_tag_valid(tag)) return TAG_BAD;
@@ -394,7 +400,8 @@ static esp_err_t h_timeline_post(httpd_req_t *req)
     size_t len;
     if (read_body_psram(req, TL_BODY_MAX, &body, &len) != ESP_OK) return ESP_OK;   // 超长 413、哈希不符 400，已回复
     char tag[HID_TAG_MAX + 1];
-    const char *qerr = timeline_query(req, tag, sizeof(tag));
+    unsigned flags = 0;
+    const char *qerr = timeline_query(req, tag, sizeof(tag), &flags);
     if (qerr) {
         free(body);
         return net_reply_error(req, 400, "bad_args", qerr);
@@ -408,11 +415,11 @@ static esp_err_t h_timeline_post(httpd_req_t *req)
     const size_t n = len / HID_TL_REC_SIZE;
     uint32_t seq = 0;
     size_t bad = 0;
-    const esp_err_t err = hid_submit_timeline_tag((const uint8_t *)body, n, HID_SRC_NET, tag[0] ? tag : NULL, &seq, &bad);
+    const esp_err_t err = hid_submit_timeline_ex((const uint8_t *)body, n, HID_SRC_NET, tag[0] ? tag : NULL, flags, &seq, &bad);
     if (err == ESP_ERR_INVALID_ARG) {
-        const char *why = bad < n ? hid_timeline_check((const uint8_t *)body + bad * HID_TL_REC_SIZE) : NULL;
+        const char *why = bad < n ? hid_timeline_scan((const uint8_t *)body, n, &bad) : NULL;
         free(body);
-        char msg[96];
+        char msg[200];
         snprintf(msg, sizeof(msg), "第 %u 条记录：%s", (unsigned)(bad + 1), why ? why : "不合法");
         return net_reply_error(req, 400, "bad_action", msg);
     }
@@ -420,7 +427,7 @@ static esp_err_t h_timeline_post(httpd_req_t *req)
         const uint8_t op = ((const uint8_t *)body)[bad * HID_TL_REC_SIZE + 2];
         free(body);
         char msg[160];
-        const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_STICK;
+        const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_DATA;
         snprintf(msg, sizeof(msg), "第 %u 条记录：%s", (unsigned)(bad + 1),
                  pad ? "手柄记录只在 USB 模式 xinput 里能用（stick usb xinput，会重启）"
                      : "USB 模式是 xinput：只有手柄，没有键盘鼠标（stick usb hid，会重启）");

@@ -134,13 +134,14 @@ static batch_cur_t s_batch;
 static uint8_t s_snap_keys[HELD_MAX + 8];   // 按住的键 + 修饰位折算的修饰键
 static uint8_t s_snap_nkeys, s_snap_btn;
 static uint16_t s_snap_consumer;
-// 手柄状态（xinput 模式）：键位字、两个扳机 0–255、两个摇杆 X/Y（XInput 约定：向右、向上为正）
-typedef struct {
-    uint16_t buttons;
-    uint8_t lt, rt;
-    int16_t lx, ly, rx, ry;
-} pad_state_t;
-static pad_state_t s_snap_pad;              // 输出任务留的快照（电脑看到的手柄状态）
+// 手柄（xinput 模式）：状态与片段在引擎里（hid_pad.c，只输出任务碰）；这里是给状态查询的快照
+static pad_state_t s_snap_pad;              // 电脑看到的手柄状态（最近交出去的那份报告）
+static pad_seg_info_t s_snap_segs[PAD_CH_N];   // 正在变化的通道
+static uint8_t s_snap_nsegs;
+static bool s_pad_varying;                  // 有片段在变化（hid_busy 用）
+static uint8_t s_freeze;                    // 位 = 来源：输出任务把它正在变化的片段停在当前值（替换 / hid_clear）
+static bool s_rebase;                       // 替换：下一项的理想时刻从现在算
+static bool s_run_wait;                     // 正在执行的项还在等它的时刻（替换只中止还在等的项）
 static struct {                             // 最近一次轮询探针（hid_pad_probe）：发了几份、用了多少毫秒
     uint32_t seq, sent, ms;
 } s_probe;
@@ -161,7 +162,12 @@ static esp_timer_handle_t s_arm_timer, s_restart_timer;
 static held_t s_held[HELD_MAX];
 static uint8_t s_nheld, s_btn;
 static uint16_t s_consumer;                 // 按住的 Consumer 用途码（时间线 CONSUMER）
-static pad_state_t s_pad;                   // 手柄当前状态（xinput 模式）
+static uint8_t s_pad_sent[PAD_REPORT_LEN] = {0x00, PAD_REPORT_LEN};   // 最近交给电脑的那份手柄报告
+static bool s_pad_unsent;                   // 引擎的值变了，端点忙着还没交出去
+static bool s_pad_snap_dirty, s_pad_var_last;
+static int64_t s_pad_snap_us;
+static uint16_t s_seg_p[PAD_DATA_MAX];      // 刚取出的 PAD_SEG 的数据（和它一起从队列取出）
+static uint8_t s_seg_q[PAD_DATA_MAX], s_seg_n;
 static int16_t s_pad_x[2];                  // PAD_STICK_X 记下、等下一条 PAD_STICK 用的 X（左 / 右摇杆）
 static bool s_pad_x_set[2];
 static volatile bool s_pad_host_dirty;      // 电脑端最近收到的手柄报告不是回中状态（关机钩子等它回中）
@@ -359,6 +365,8 @@ static bool action_valid(const hid_action_t *a)
     case HID_A_PAD_STICK_X:
     case HID_A_PAD_STICK:
     case HID_A_PAD_PROBE:
+    case HID_A_PAD_SEG:
+    case HID_A_PAD_DATA:
         return false;
     }
     return false;
@@ -441,7 +449,8 @@ const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE])
     // a 按 u8、c 按 i8 读，不会越界；b 除 KEY_DOWN（修饰位）、CONSUMER / ABS_X / MOVETO（高 8 位）、
     // PAD_TRIGGER（扳机值）、PAD_STICK_X / PAD_STICK（低 8 位）按 u8 读外限 ±127
     const bool b_u8 = op == HID_TL_KEY_DOWN || op == HID_TL_CONSUMER || op == HID_TL_ABS_X || op == HID_TL_MOVETO ||
-                      op == HID_TL_PAD_TRIGGER || op == HID_TL_PAD_STICK_X || op == HID_TL_PAD_STICK;
+                      op == HID_TL_PAD_TRIGGER || op == HID_TL_PAD_STICK_X || op == HID_TL_PAD_STICK ||
+                      op == HID_TL_PAD_SEG || op == HID_TL_PAD_DATA;
     if (!b_u8 && b == -128) return "字段超出范围";
     switch ((hid_tl_op_t)op) {
     case HID_TL_PAD_DOWN:
@@ -455,6 +464,10 @@ const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE])
     case HID_TL_PAD_STICK_X:
     case HID_TL_PAD_STICK:
         return a <= 1 ? NULL : "摇杆只有 0 左 / 1 右";   // b c 合成 −32768–32767，都合法
+    case HID_TL_PAD_SEG:   // 成组关系与数据范围在 hid_timeline_scan 里查
+        return pad_seg_check_head(a, (uint8_t)b, (uint8_t)c);
+    case HID_TL_PAD_DATA:
+        return dt == 0 ? NULL : "pad_data 的 dt 必须为 0";
     case HID_TL_NOP:
         return a == 0 && b == 0 && c == 0 ? NULL : "nop 的 a b c 必须为 0";
     case HID_TL_RELEASE_ALL:
@@ -512,14 +525,55 @@ static hid_item_t tl_item(const uint8_t *r, uint32_t seq, hid_src_t src)
         it.type = HID_A_PAD_STICK_X; it.code = a; it.dx = (int16_t)((uint8_t)b | (uint16_t)(uint8_t)c << 8); break;
     case HID_TL_PAD_STICK:
         it.type = HID_A_PAD_STICK; it.code = a; it.dy = (int16_t)((uint8_t)b | (uint16_t)(uint8_t)c << 8); break;
+    case HID_TL_PAD_SEG:  it.type = HID_A_PAD_SEG; it.code = a; it.mods = (uint8_t)b; it.ms = (uint8_t)c; break;
+    case HID_TL_PAD_DATA: it.type = HID_A_PAD_DATA; it.code = (uint16_t)(a | (uint8_t)b << 8); it.mods = (uint8_t)c; break;
     }
     return it;
+}
+
+const char *hid_timeline_scan(const uint8_t *rec, size_t n, size_t *bad)
+{
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *r = rec + i * HID_TL_REC_SIZE;
+        const char *why = hid_timeline_check(r);
+        if (!why && r[2] == HID_TL_PAD_DATA) why = "pad_data 前面要有 pad_seg";
+        if (why) {
+            if (bad) *bad = i;
+            return why;
+        }
+        if (r[2] != HID_TL_PAD_SEG) continue;
+        const uint8_t cnt = r[5];
+        uint16_t p[PAD_DATA_MAX] = {0};
+        uint8_t q[PAD_DATA_MAX] = {0};
+        if (cnt > n - 1 - i) {
+            if (bad) *bad = i;
+            return "pad_seg 后面的 pad_data 不够（一组不能拆在两批）";
+        }
+        for (uint8_t k = 0; k < cnt; k++) {
+            const uint8_t *d = r + (size_t)(k + 1) * HID_TL_REC_SIZE;
+            why = hid_timeline_check(d);
+            if (!why && d[2] != HID_TL_PAD_DATA) why = "pad_seg 后面的 pad_data 条数不对";
+            if (why) {
+                if (bad) *bad = i + 1 + k;
+                return why;
+            }
+            p[k] = (uint16_t)(d[3] | d[4] << 8);
+            q[k] = d[5];
+        }
+        why = pad_seg_check(r[3], r[4], p, q, cnt);
+        if (why) {
+            if (bad) *bad = i;
+            return why;
+        }
+        i += cnt;
+    }
+    return NULL;
 }
 
 bool hid_timeline_op_fits(uint8_t op, hid_usb_mode_t mode)
 {
     if (op == HID_TL_NOP || op == HID_TL_RELEASE_ALL) return true;
-    const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_STICK;
+    const bool pad = op >= HID_TL_PAD_DOWN && op <= HID_TL_PAD_DATA;
     return pad == (mode == HID_USB_XINPUT);
 }
 
@@ -529,22 +583,69 @@ esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint3
 }
 
 static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, bool mark,
-                                 uint32_t *seq, size_t *bad);
+                                 unsigned flags, uint32_t *seq, size_t *bad);
 
 esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                   size_t *bad)
 {
-    return submit_timeline(rec, n, src, tag, false, seq, bad);
+    return submit_timeline(rec, n, src, tag, false, 0, seq, bad);
+}
+
+esp_err_t hid_submit_timeline_ex(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, unsigned flags,
+                                 uint32_t *seq, size_t *bad)
+{
+    return submit_timeline(rec, n, src, tag, false, flags, seq, bad);
 }
 
 esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                    size_t *bad)
 {
-    return submit_timeline(rec, n, src, tag, true, seq, bad);
+    return submit_timeline(rec, n, src, tag, true, 0, seq, bad);
+}
+
+// 调用方持锁：扔掉 src 排着还没执行的项，不松开（替换 / hid_clear）。正在执行的项只有还在等它的时刻才中止
+//（已经在发帧的让它发完，免得留下半个按键）。返回扔掉几项
+static uint32_t drop_queued_locked(hid_src_t src, const char *why)
+{
+    s_flushes[src]++;
+    const bool stop_run = s_running && s_run_src == src && s_run_wait;
+    uint32_t items = stop_run ? 1 : 0, from = stop_run ? s_run_seq : 0, to = stop_run ? s_run_seq : 0;
+    uint16_t keep = 0;
+    for (uint16_t i = 0; i < s_count; i++) {
+        const hid_item_t *it = &s_q[(s_head + i) % HID_QUEUE_MAX];
+        if (it->src == src) {
+            if (!items) from = it->seq;
+            to = it->seq;
+            items++;
+            continue;
+        }
+        if (keep != i) s_q[(s_head + keep) % HID_QUEUE_MAX] = *it;
+        keep++;
+    }
+    s_count = keep;
+    drop_note_locked(why, from, to, items);
+    if (stop_run) s_gen++;
+    uint32_t done = s_last_seq;
+    if (s_running && !stop_run) done = s_run_seq - 1;
+    else if (s_count) done = s_q[s_head].seq - 1;
+    if (done > s_done_seq) s_done_seq = done;
+    if (s_batch.on && s_batch.src == src && (stop_run || !s_running)) s_batch.on = false;
+    return items;
+}
+
+uint32_t hid_clear(hid_src_t src)
+{
+    if (!s_lock) return 0;
+    LOCK();
+    const uint32_t n = drop_queued_locked(src, "clear");
+    s_freeze |= (uint8_t)(1u << src);
+    UNLOCK();
+    wake();
+    return n;
 }
 
 static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, bool mark,
-                                 uint32_t *seq, size_t *bad)
+                                 unsigned flags, uint32_t *seq, size_t *bad)
 {
     if (bad) *bad = n;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
@@ -553,9 +654,10 @@ static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, co
         return ESP_ERR_INVALID_ARG;
     }
     if (tag && !hid_tag_valid(tag)) return ESP_ERR_INVALID_ARG;   // *bad = n：不是记录的错
-    for (size_t i = 0; i < n; i++) {
-        if (hid_timeline_check(rec + i * HID_TL_REC_SIZE)) {
-            if (bad) *bad = i;
+    {
+        size_t at = n;
+        if (hid_timeline_scan(rec, n, &at)) {
+            if (bad) *bad = at;
             return ESP_ERR_INVALID_ARG;
         }
     }
@@ -571,10 +673,22 @@ static esp_err_t submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, co
     esp_err_t err = ESP_OK;
     if (!open) err = ESP_ERR_INVALID_STATE;
     else if (!hid_mounted()) err = ESP_ERR_NOT_FINISHED;
-    else if (n > (size_t)(HID_QUEUE_MAX - s_count)) err = ESP_ERR_NO_MEM;
+    else {
+        size_t used = s_count;
+        if (flags & (HID_TLF_REPLACE | HID_TLF_KEEP)) {   // 替换会先扔掉这个来源排着的：按扔掉之后算空位
+            used = 0;
+            for (uint16_t i = 0; i < s_count; i++) used += s_q[(s_head + i) % HID_QUEUE_MAX].src != src;
+        }
+        if (n > (size_t)HID_QUEUE_MAX - used) err = ESP_ERR_NO_MEM;
+    }
     if (err != ESP_OK) {
         UNLOCK();
         return err;
+    }
+    if (flags & (HID_TLF_REPLACE | HID_TLF_KEEP)) {
+        drop_queued_locked(src, "replace");
+        if (!(flags & HID_TLF_KEEP)) s_freeze |= (uint8_t)(1u << src);
+        s_rebase = true;
     }
     const uint32_t id = ++s_last_seq;
     if (src == HID_SRC_NET) s_net_last_us = now_us();
@@ -682,7 +796,7 @@ bool hid_busy(void)
 {
     if (!s_lock) return false;
     LOCK();
-    const bool busy = s_count > 0 || s_running;
+    const bool busy = s_count > 0 || s_running || s_pad_varying;
     UNLOCK();
     return busy;
 }
@@ -1016,27 +1130,60 @@ static void hid_shutdown(void)
 }
 
 // 手柄报告（XInput 输入报告 20 字节：类型 0、长度 0x14、键位字、LT、RT、LX、LY、RX、RY，小端，其余 0）
+static void pad_after_send(const uint8_t *r)
+{
+    memcpy(s_pad_sent, r, PAD_REPORT_LEN);
+    pad_eng_sent(r);
+    bool dirty = false;
+    for (int i = 2; i < 14; i++) dirty |= r[i] != 0;
+    s_pad_host_dirty = dirty;
+    s_pad_unsent = false;
+    s_pad_snap_dirty = true;
+}
+
+// 等着发：急停回中、重发、探针收尾用（离上一帧不少于 gap_us，等端点空）
 static bool send_pad(uint32_t gen, uint32_t gap_us)
 {
-    uint8_t r[HID_PAD_REPORT] = {0x00, HID_PAD_REPORT};
-    const pad_state_t *p = &s_pad;
-    r[2] = (uint8_t)p->buttons;
-    r[3] = (uint8_t)(p->buttons >> 8);
-    r[4] = p->lt;
-    r[5] = p->rt;
-    const int16_t ax[4] = {p->lx, p->ly, p->rx, p->ry};
-    for (int i = 0; i < 4; i++) {
-        r[6 + 2 * i] = (uint8_t)ax[i];
-        r[7 + 2 * i] = (uint8_t)((uint16_t)ax[i] >> 8);
-    }
+    uint8_t r[PAD_REPORT_LEN];
+    pad_eng_eval(now_us());
+    pad_eng_report(r);
     const bool ok = send_frame(gen, gap_us, HID_RID_PAD, r, sizeof(r));
-    if (ok) s_pad_host_dirty = p->buttons || p->lt || p->rt || p->lx || p->ly || p->rx || p->ry;
+    if (ok) pad_after_send(r);
     return ok;
+}
+
+static void snap_held_locked(void);
+
+// 引擎的一拍（不等）：按现在求值，和上一份不同且端点空着就交出一份；端点忙就留到下一拍（电脑取走上一份会叫醒）
+static void pad_flush(void)
+{
+    const int64_t now = now_us();
+    pad_eng_eval(now);
+    uint8_t r[PAD_REPORT_LEN];
+    pad_eng_report(r);
+    if (memcmp(r, s_pad_sent, sizeof(r)) == 0) {
+        s_pad_unsent = false;
+    } else if (hid_mounted() && hid_usb_ready() && hid_usb_send(HID_RID_PAD, r, sizeof(r))) {
+        s_last_frame_us = now;
+        pad_after_send(r);
+    } else {
+        s_pad_unsent = true;
+    }
+    // 给状态查询留快照：在变化时最多每 5 毫秒一次，停下来那一刻必留
+    const bool varying = pad_eng_active();
+    if (varying != s_pad_var_last || (s_pad_snap_dirty && (!varying || now - s_pad_snap_us > 5000))) {
+        LOCK();
+        snap_held_locked();
+        UNLOCK();
+        s_pad_var_last = varying;
+        s_pad_snap_dirty = false;
+        s_pad_snap_us = now;
+    }
 }
 
 static void pad_neutral(void)
 {
-    memset(&s_pad, 0, sizeof(s_pad));
+    pad_eng_reset();
     s_pad_x_set[0] = s_pad_x_set[1] = false;
 }
 
@@ -1103,7 +1250,9 @@ static void snap_held_locked(void)
     s_snap_nkeys = n;
     s_snap_btn = s_btn;
     s_snap_consumer = s_consumer;
-    s_snap_pad = s_pad;
+    pad_report_state(s_pad_sent, &s_snap_pad);
+    s_snap_nsegs = (uint8_t)pad_eng_segs(s_snap_segs, PAD_CH_N, now_us());
+    s_pad_varying = pad_eng_active();
 }
 
 // 持锁：输出任务取出一批的第一项时，开始记这一批（标签、项数从环里查，查不到就数队列里剩下的同批项）
@@ -1129,6 +1278,28 @@ static void batch_begin_locked(const hid_item_t *it)
 // 等到 end（esp_timer 微秒）；急停时提前返回 false（微秒级准时，见 sleep_until）
 static bool wait_until(uint32_t gen, int64_t end) { return sleep_until(gen, end); }
 
+// xinput 模式的等：等到 end 的同时让引擎照常出报告。已经到点就立刻返回、不求值——
+// 同一时刻（dt 为 0）的一串记录要全部执行完才求值，电脑的轮询不会插在中间（同一刻的变化进同一份报告）。
+// 有片段在变化、或有报告没交出去时每毫秒醒一次；电脑取走上一份（hid_core_pad_in_done）也会叫醒
+static bool pad_wait_until(uint32_t gen, int64_t end)
+{
+    for (;;) {
+        if (aborted(gen)) return false;
+        if (end - now_us() <= 0) return true;
+        pad_flush();
+        int64_t left = end - now_us();
+        if (left <= 0) return !aborted(gen);
+        if (left <= WAKE_SPIN_US) {
+            esp_rom_delay_us((uint32_t)left);
+            return !aborted(gen);
+        }
+        if ((pad_eng_active() || s_pad_unsent) && left > 1000) left = 1000;
+        esp_timer_stop(s_wake_timer);
+        esp_timer_start_once(s_wake_timer, (uint64_t)(left - WAKE_SPIN_US / 2));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left / 1000 + 2));
+    }
+}
+
 // 绝对指针报告。键位恒为 0：按键只走相对鼠标报告，免得两个集合各记一份按键状态而卡键
 static uint16_t s_abs_x;   // 只在输出任务里用
 
@@ -1140,7 +1311,14 @@ static bool send_absmouse(uint32_t gen, uint32_t gap_us, uint16_t x, uint16_t y)
 }
 
 // 不发帧的项：排程时不受帧间隔下限约束，也不更新上一帧时刻
-static bool no_frame(uint8_t type) { return type == HID_A_WAIT || type == HID_A_ABS_X || type == HID_A_PAD_STICK_X; }
+// 手柄记录都不发帧（只改引擎的状态，报告由引擎出）；xinput 模式的 RELEASE_ALL 也是
+static bool no_frame(uint8_t type)
+{
+    if (type >= HID_A_PAD_DOWN && type <= HID_A_PAD_STICK) return true;
+    if (type == HID_A_PAD_SEG || type == HID_A_PAD_DATA) return true;
+    if (type == HID_A_RELEASE_ALL && s_mode == HID_USB_XINPUT) return true;
+    return type == HID_A_WAIT || type == HID_A_ABS_X;
+}
 
 // RELEASE_ALL 末帧离首帧多久：hid 模式键盘、鼠标、Consumer 三帧；xinput 模式回中一帧
 static int64_t release_span_us(void) { return s_mode == HID_USB_XINPUT ? 0 : RELEASE_SPAN_US; }
@@ -1153,6 +1331,7 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
     const uint8_t code = (uint8_t)it->code;
     // 时间线帧：理想时刻已经相隔 ≥ TL_FRAME_US（排程保证平均间隔），实际间隔只留 TL_GAP_SLACK_US 的容差
     const uint32_t gap = it->tl ? TL_FRAME_US - TL_GAP_SLACK_US : FRAME_US;
+    const int64_t pad_t = ideal ? ideal : now_us();   // 手柄记录生效的时刻
     switch ((hid_action_type_t)it->type) {
     case HID_A_TAP:
     case HID_A_TEXT:   // 入队时已展开，不会出现
@@ -1209,27 +1388,33 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
     case HID_A_CONSUMER:
         s_consumer = it->code;
         return send_consumer(gen, gap, s_consumer);
+    // 手柄：先把引擎求到这条记录的时刻，再换上新的状态 / 片段；不发帧，报告由 pad_flush 出
     case HID_A_PAD_DOWN:
-        s_pad.buttons |= (uint16_t)(1u << it->code);
-        return send_pad(gen, gap);
     case HID_A_PAD_UP:
-        s_pad.buttons &= (uint16_t)~(1u << it->code);
-        return send_pad(gen, gap);
+        pad_eng_eval(pad_t);
+        pad_eng_button((uint8_t)it->code, it->type == HID_A_PAD_DOWN, it->src);
+        return true;
     case HID_A_PAD_TRIGGER:
-        if (it->code) s_pad.rt = (uint8_t)it->ms;
-        else s_pad.lt = (uint8_t)it->ms;
-        return send_pad(gen, gap);
+        pad_eng_eval(pad_t);
+        pad_eng_trigger((uint8_t)(it->code & 1), (uint8_t)it->ms, it->src);
+        return true;
+    case HID_A_PAD_SEG:
+        if (s_seg_n != it->ms) return true;   // 数据没取全（不会发生：入队时成组校验过）
+        pad_eng_eval(pad_t);
+        pad_eng_seg((uint8_t)it->code, it->mods, s_seg_p, s_seg_q, s_seg_n, pad_t, it->src);
+        return true;
+    case HID_A_PAD_DATA:
+        return true;
     case HID_A_PAD_STICK_X:
         s_pad_x[it->code & 1] = it->dx;
         s_pad_x_set[it->code & 1] = true;
         return true;
     case HID_A_PAD_STICK: {
         const int s = it->code & 1;
-        int16_t *x = s ? &s_pad.rx : &s_pad.lx, *y = s ? &s_pad.ry : &s_pad.ly;
-        if (s_pad_x_set[s]) *x = s_pad_x[s];
+        pad_eng_eval(pad_t);
+        pad_eng_stick((uint8_t)s, s_pad_x_set[s], s_pad_x[s], it->dy, it->src);
         s_pad_x_set[s] = false;
-        *y = it->dy;
-        return send_pad(gen, gap);
+        return true;
     }
     case HID_A_PAD_PROBE: {   // 轮询探针：电脑每取走一份报告（IN 端点空出来）就换一个左摇杆 X，量 USB 轮询率
         // 不忙等：端点没空就等 hid_xinput.c 在 IN 发完时叫醒（最多一个节拍），不占死 core 1 上的低优先级任务
@@ -1256,12 +1441,13 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
                  ok ? "" : "（中途停下）");
         s_last_frame_us = now_us();
         pad_neutral();
+        memset(s_pad_sent, 0xFF, sizeof(s_pad_sent));   // 探针直接发的报告不经引擎：作废「上一份」，回中这份必发
         return ok && send_pad(gen, gap);
     }
-    case HID_A_RELEASE_ALL:   // xinput：手柄回中一帧
+    case HID_A_RELEASE_ALL:   // xinput：手柄回中（引擎清空，报告由 pad_flush 出）
         if (s_mode == HID_USB_XINPUT) {
             pad_neutral();
-            return send_pad(gen, gap);
+            return true;
         }
         // hid：三帧，后两帧在理想时刻 + 4 / 8 ms（另守实际帧间隔下限）
         s_nheld = 0;
@@ -1276,7 +1462,9 @@ static bool run_item(const hid_item_t *it, uint32_t gen, int64_t ideal)
     case HID_A_MOVETO:
         return send_absmouse(gen, gap, s_abs_x, it->code);
     case HID_A_WAIT:   // 时间线 NOP 也映射到这里（ms 0）
-        return it->ms == 0 || wait_until(gen, now_us() + (int64_t)it->ms * 1000);
+        if (it->ms == 0) return true;
+        return s_mode == HID_USB_XINPUT ? pad_wait_until(gen, now_us() + (int64_t)it->ms * 1000)
+                                        : wait_until(gen, now_us() + (int64_t)it->ms * 1000);
     }
     return true;
 }
@@ -1389,16 +1577,33 @@ static void out_task(void *arg)
             recover_held();
         }
         hid_item_t it = {0};
-        bool have = false, rel;
+        bool have = false, rel, rebase;
+        uint8_t frz;
         LOCK();
         rel = s_release;
         s_release = false;
-        if (!rel && s_count) {
+        frz = s_freeze;
+        s_freeze = 0;
+        rebase = s_rebase;
+        s_rebase = false;
+        if (!rel && !frz && s_count) {
             it = s_q[s_head];
             s_head = (s_head + 1) % HID_QUEUE_MAX;
             s_count--;
+            if (it.type == HID_A_PAD_SEG) {   // 片段的数据和它一起取出：两个来源交替执行也不会串
+                s_seg_n = 0;
+                while (s_seg_n < it.ms && s_seg_n < PAD_DATA_MAX && s_count &&
+                       s_q[s_head].type == HID_A_PAD_DATA && s_q[s_head].seq == it.seq) {
+                    s_seg_p[s_seg_n] = s_q[s_head].code;
+                    s_seg_q[s_seg_n] = s_q[s_head].mods;
+                    s_seg_n++;
+                    s_head = (s_head + 1) % HID_QUEUE_MAX;
+                    s_count--;
+                }
+            }
             have = true;
             s_running = true;
+            s_run_wait = true;
             s_run_seq = it.seq;
             s_run_src = it.src;
             if (!s_batch.on || s_batch.seq != it.seq) batch_begin_locked(&it);
@@ -1406,6 +1611,19 @@ static void out_task(void *arg)
         const uint32_t gen = s_gen;
         UNLOCK();
 
+        if (frz) {   // 替换 / hid_clear：这些来源正在变化的片段停在当前值
+            pad_eng_eval(now_us());
+            for (uint8_t src = 0; src < 2; src++) {
+                if (frz & (1u << src)) pad_eng_freeze(src);
+            }
+        }
+        if (rebase) s_t0_us = now_us();   // 替换的那一批从现在开始
+        if (frz && !rel) {
+            LOCK();
+            snap_held_locked();
+            UNLOCK();
+            continue;   // 下一圈再取新的一批
+        }
         if (rel) {
             release_all(gen);
             s_t0_us = now_us();
@@ -1428,9 +1646,14 @@ static void out_task(void *arg)
                 ideal = s_t0_us + (int64_t)it.dt * 1000;
                 if (!no_frame(it.type) && ideal < s_frame_ideal_us + TL_FRAME_US) ideal = s_frame_ideal_us + TL_FRAME_US;
                 if (ideal < now0 - TL_RESYNC_US) ideal = now0;
-                ok = wait_until(gen, ideal);
+                ok = s_mode == HID_USB_XINPUT ? pad_wait_until(gen, ideal) : wait_until(gen, ideal);
             }
+            LOCK();   // 等完了：从这里起替换不再中止它
+            if (gen != s_gen) ok = false;
+            s_run_wait = false;
+            UNLOCK();
             if (ok) ok = run_item(&it, gen, ideal);
+            const uint32_t nrec = it.type == HID_A_PAD_SEG ? 1u + s_seg_n : 1u;   // 片段连同它的数据记录一起算
             const int64_t end = now_us();
             // 多帧的时间线项（RELEASE_ALL）以末帧的理想时刻为执行完的时刻
             const int64_t ideal_end = ideal + (it.type == HID_A_RELEASE_ALL ? release_span_us() : 0);
@@ -1447,10 +1670,10 @@ static void out_task(void *arg)
             // 代号变了：这项被清队列中止，清的时候已算进丢弃；没变却失败（帧没发出去）在这里算丢弃
             if (ok && gen == s_gen) {
                 mon_note_locked(&it);
-                s_sent++;
-                s_exec[it.src]++;
-                if (it.mark) s_exec_mark++;
-                if (s_batch.on && s_batch.seq == it.seq) s_batch.done++;
+                s_sent += nrec;
+                s_exec[it.src] += nrec;
+                if (it.mark) s_exec_mark += nrec;
+                if (s_batch.on && s_batch.seq == it.seq) s_batch.done += (uint16_t)nrec;
             } else if (gen == s_gen) {
                 s_dropped++;
             }
@@ -1475,6 +1698,15 @@ static void out_task(void *arg)
                 }
                 if (s_desync) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DESYNC_RETRY_MS));
                 else ESP_LOGW(TAG, "有一帧没发出去，已重发当前按住状态");
+                continue;
+            }
+        }
+        if (s_mode == HID_USB_XINPUT && hid_mounted()) {   // 队列空着：引擎照常出报告
+            pad_flush();
+            if (pad_eng_active() || s_pad_unsent) {
+                set_active(true);
+                idle_since = now_us();
+                ulTaskNotifyTake(pdTRUE, 1);   // 电脑取走上一份会叫醒；否则最多一个节拍（1 毫秒）
                 continue;
             }
         }
@@ -1508,6 +1740,9 @@ void hid_state_json(cJSON *o)
     memcpy(keys, s_snap_keys, nkeys);
     const batch_cur_t batch = s_batch;
     const pad_state_t pad = s_snap_pad;
+    pad_seg_info_t segs[PAD_CH_N];
+    const uint8_t nsegs = s_snap_nsegs;
+    memcpy(segs, s_snap_segs, sizeof(segs));
     const typeof(s_probe) probe = s_probe;
     UNLOCK();
     const uint8_t leds = hid_usb_leds();
@@ -1558,6 +1793,17 @@ void hid_state_json(cJSON *o)
         cJSON_AddNumberToObject(p, "ly", pad.ly);
         cJSON_AddNumberToObject(p, "rx", pad.rx);
         cJSON_AddNumberToObject(p, "ry", pad.ry);
+        cJSON *sg = cJSON_AddArrayToObject(p, "segs");   // 正在变化的通道（docs/pad-actions.md 第 8.5 节）
+        for (uint8_t i = 0; i < nsegs; i++) {
+            static const char *const CH[4] = {"lt", "rt", "left", "right"};
+            cJSON *e = cJSON_CreateObject();
+            const uint8_t ch = segs[i].ch;
+            cJSON_AddStringToObject(e, "ch", ch < 16 ? hid_pad_button_name(ch) : CH[ch - 16]);
+            cJSON_AddStringToObject(e, "curve", segs[i].curve == PAD_CURVE_RAMP ? "ramp" : "osc");
+            if (segs[i].left_ms < 0) cJSON_AddNullToObject(e, "left_ms");
+            else cJSON_AddNumberToObject(e, "left_ms", segs[i].left_ms);
+            cJSON_AddItemToArray(sg, e);
+        }
         uint8_t rl, rr, led;
         hid_usb_pad_feedback(&rl, &rr, &led);
         cJSON *ru = cJSON_AddArrayToObject(p, "rumble");

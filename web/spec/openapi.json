@@ -1910,10 +1910,10 @@
         ],
         "operationId": "post_v1_hid_timeline",
         "summary": "时间线（6 字节记录，按理想时刻准时执行）",
-        "description": "唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。USB 模式 xinput 里只收手柄记录（pad_*）与 nop、release_all（手柄回中），hid 里不收手柄记录（409 wrong_usb_mode）",
+        "description": "唯一的执行格式，新功能只加在这里。上层决定每一帧何时发、发什么，设备按理想时刻逐帧准时执行：本条在上一条的理想时刻加 dt 执行，离上一帧不少于 4 毫秒；落后理想时刻超过 20 毫秒就从当前时刻重新排，不连发补课。一批 1–4096 条，整批读进来逐条校验，全部合法才入队。按下的键要自己松开（或最后加 release_all）。签名照常，X-Stick-Sha256 是二进制体的哈希。主机：stick.hidtl.encode / from_actions，stick hid-play。USB 模式 xinput 里只收手柄记录（pad_*）与 nop、release_all（手柄回中），hid 里不收手柄记录（409 wrong_usb_mode）。手柄记录（pad_*）只改设备上手柄引擎的状态、不各自发帧，也不受 4 毫秒帧间隔限制：引擎在电脑每次来取报告时按当前时刻求值，有变化就交出一份（约每毫秒一次），同一时刻（dt 为 0）的几条进同一份报告；pad_seg + pad_data 让一条通道做一段过渡或振荡。replace=1 是替换：原子地扔掉网络来源排着还没执行的项（不松开）、把正在变化的手柄片段停在当前值，这一批从现在开始；replace=keep 只扔排着的，正在变化的片段接着跑",
         "x-en": {
           "summary": "Timeline (6-byte records, executed at their scheduled times)",
-          "description": "The only execution format; new features go here only. The upper layer decides what to send in each frame and when; the device executes frames on their scheduled times: a record runs at the previous record's scheduled time plus dt, at least 4 ms after the previous frame; when more than 20 ms behind schedule it re-schedules from now instead of bursting to catch up. A batch is 1–4096 records, read whole and checked record by record; it is queued only if all are valid. Release the keys you press (or end with release_all). Signing is as usual; X-Stick-Sha256 is the hash of the binary body. Host: stick.hidtl.encode / from_actions, stick hid-play. In USB mode xinput only gamepad records (pad_*) plus nop and release_all (centres the gamepad) are accepted; hid rejects gamepad records (409 wrong_usb_mode)"
+          "description": "The only execution format; new features go here only. The upper layer decides what to send in each frame and when; the device executes frames on their scheduled times: a record runs at the previous record's scheduled time plus dt, at least 4 ms after the previous frame; when more than 20 ms behind schedule it re-schedules from now instead of bursting to catch up. A batch is 1–4096 records, read whole and checked record by record; it is queued only if all are valid. Release the keys you press (or end with release_all). Signing is as usual; X-Stick-Sha256 is the hash of the binary body. Host: stick.hidtl.encode / from_actions, stick hid-play. In USB mode xinput only gamepad records (pad_*) plus nop and release_all (centres the gamepad) are accepted; hid rejects gamepad records (409 wrong_usb_mode). Gamepad records (pad_*) only change the state of the gamepad engine on the device; they send no frame of their own and are not bound by the 4 ms frame interval. The engine evaluates the state each time the computer polls and hands over a report when it changed (about once per millisecond), so records at the same moment (dt 0) land in the same report; pad_seg + pad_data make one channel ramp or oscillate. replace=1 replaces: it atomically drops queued network items that have not run yet (without releasing), freezes gamepad segments that are still changing at their current value, and starts this batch now; replace=keep only drops the queued items and lets changing segments continue"
         },
         "x-only": "kernel",
         "x-risk": "keys",
@@ -1928,6 +1928,22 @@
             },
             "schema": {
               "$ref": "#/components/schemas/HidTag"
+            }
+          },
+          {
+            "name": "replace",
+            "in": "query",
+            "required": false,
+            "description": "替换：1 = 扔掉排着的、正在变化的手柄片段停在当前值，这一批从现在开始；keep = 只扔排着的，正在变化的片段接着跑",
+            "x-en": {
+              "description": "Replace: 1 drops queued items, freezes changing gamepad segments at their current value and starts this batch now; keep only drops queued items and lets changing segments continue"
+            },
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "keep"
+              ]
             }
           }
         ],
@@ -6550,7 +6566,8 @@
               "ry",
               "rumble",
               "led",
-              "probe"
+              "probe",
+              "segs"
             ],
             "properties": {
               "buttons": {
@@ -6616,6 +6633,51 @@
                 "type": "integer",
                 "minimum": -32768,
                 "maximum": 32767
+              },
+              "segs": {
+                "description": "正在变化的通道（过渡、振荡）：等动作做完除了看 done_seq，还要等这里没有会自己结束的片段",
+                "x-en": {
+                  "description": "Channels that are still changing (ramps, oscillations). To wait for an action to finish, check done_seq and also wait until no self-ending segment is left here"
+                },
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "ch",
+                    "curve",
+                    "left_ms"
+                  ],
+                  "properties": {
+                    "ch": {
+                      "description": "通道：按钮名、lt、rt、left、right",
+                      "x-en": {
+                        "description": "Channel: a button name, lt, rt, left or right"
+                      },
+                      "type": "string"
+                    },
+                    "curve": {
+                      "description": "曲线：ramp 过渡 / osc 振荡",
+                      "x-en": {
+                        "description": "Curve: ramp or osc"
+                      },
+                      "type": "string",
+                      "enum": [
+                        "ramp",
+                        "osc"
+                      ]
+                    },
+                    "left_ms": {
+                      "description": "还剩多少毫秒；null = 一直做到被接管",
+                      "x-en": {
+                        "description": "Milliseconds left; null means it runs until taken over"
+                      },
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  }
+                }
               },
               "rumble": {
                 "description": "电脑要的震动 [左大马达, 右小马达]，0–255",
@@ -7754,9 +7816,9 @@
           },
           "release_all": {
             "code": 7,
-            "description": "松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧，占 8 毫秒）",
+            "description": "松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧，占 8 毫秒）；USB 模式 xinput 里是手柄回中、清掉所有片段",
             "x-en": {
-              "description": "Release all keys, mouse buttons and media keys (one keyboard, mouse and consumer frame each; takes 8 ms)"
+              "description": "Release all keys, mouse buttons and media keys (one keyboard, mouse and consumer frame each; takes 8 ms); in USB mode xinput it returns the gamepad to neutral and clears all segments"
             }
           },
           "consumer": {
@@ -7782,9 +7844,9 @@
           },
           "pad_down": {
             "code": 11,
-            "description": "手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0",
+            "description": "手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0。手柄记录都只改设备上手柄引擎的状态、不各自发帧：报告由引擎在电脑每次来取时求值后交出，同一时刻（dt 为 0）的几条进同一份报告",
             "x-en": {
-              "description": "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0"
+              "description": "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0. Gamepad records only change the state of the gamepad engine on the device and send no frame of their own: the engine evaluates the state each time the computer polls and hands over a report, so records at the same moment (dt 0) land in the same report"
             }
           },
           "pad_up": {
@@ -7803,16 +7865,30 @@
           },
           "pad_stick_x": {
             "code": 14,
-            "description": "摇杆 X（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，-32768–32767，向右为正；不发帧，等下一条同摇杆的 pad_stick",
+            "description": "摇杆 X（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，-32768–32767，向右为正；记下 X，等下一条同摇杆的 pad_stick",
             "x-en": {
-              "description": "Stick X (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = low 8 bits, c = high 8 bits, -32768–32767, right is positive; sends nothing until the next pad_stick for the same stick"
+              "description": "Stick X (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = low 8 bits, c = high 8 bits, -32768–32767, right is positive; remembered until the next pad_stick for the same stick"
             }
           },
           "pad_stick": {
             "code": 15,
-            "description": "摇杆 Y（编码同 pad_stick_x，向上为正），发一帧把摇杆推到 (X, Y)；X 取上一条同摇杆的 pad_stick_x，没有就不变",
+            "description": "摇杆 Y（编码同 pad_stick_x，向上为正）：把摇杆推到 (X, Y) 并保持；X 取上一条同摇杆的 pad_stick_x，没有就不变",
             "x-en": {
-              "description": "Stick Y (encoded like pad_stick_x, up is positive); sends one frame moving the stick to (X, Y). X comes from the previous pad_stick_x for the same stick, unchanged if there is none"
+              "description": "Stick Y (encoded like pad_stick_x, up is positive): moves the stick to (X, Y) and holds it. X comes from the previous pad_stick_x for the same stick, unchanged if there is none"
+            }
+          },
+          "pad_seg": {
+            "code": 16,
+            "description": "手柄片段（只在 USB 模式 xinput）：在本条的时刻让一条通道开始一段曲线，后面紧跟 c 条 pad_data 给参数。a 通道（0–15 按钮位、16 lt、17 rt、18 left、19 right），b = 曲线（0 hold 跳到并保持、1 ramp 从当前值过渡、2 osc 振荡，按钮是方波）+ 16 × 标志（1 慢起慢停，只 ramp；2 出报告前按 XInput 死区映射，只摇杆），c 数据条数。数据（P 16 位、Q 8 位）：hold = 值（摇杆 x）、摇杆 y；ramp = 目标（摇杆 x）、摇杆 y、时长毫秒；osc = 周期毫秒（Q 占空，0 = 一半）、时长毫秒（65535 = 一直做到被接管）、x 中心（Q 倍频）、x 幅度（Q 255 − 渐变起）、x 相位 1/65536 周（Q 255 − 渐变止）、y 中心（Q 倍频）、y 幅度、y 相位；按钮只有前两条、扳机前五条。同一条通道上后开始的片段接管先前的",
+            "x-en": {
+              "description": "Gamepad segment (USB mode xinput only): at this record's time one channel starts a curve; c pad_data records follow with the parameters. a = channel (0–15 button bit, 16 lt, 17 rt, 18 left, 19 right), b = curve (0 hold: jump and hold, 1 ramp: move from the current value, 2 osc: oscillate, square wave for buttons) + 16 × flags (1 ease in and out, ramp only; 2 map through the XInput dead zone before reporting, sticks only), c = number of data records. Data (P 16 bits, Q 8 bits): hold = value (stick x), stick y; ramp = target (stick x), stick y, duration ms; osc = period ms (Q duty, 0 = half), duration ms (65535 = until taken over), x center (Q frequency multiple), x amplitude (Q 255 − fade start), x phase in 1/65536 turn (Q 255 − fade end), y center (Q multiple), y amplitude, y phase; buttons use the first two, triggers the first five. A later segment on the same channel takes over"
+            }
+          },
+          "pad_data": {
+            "code": 17,
+            "description": "pad_seg 的参数，只能紧跟在 pad_seg 后面：a 低 8 位、b（按 u8 读）高 8 位合成 16 位参数 P，c（按 u8 读）8 位参数 Q；dt 必须为 0。一组不能拆在两批",
+            "x-en": {
+              "description": "A parameter of pad_seg; only allowed right after a pad_seg: a = low 8 bits, b (read as u8) = high 8 bits of the 16-bit parameter P, c (read as u8) = the 8-bit parameter Q; dt must be 0. A group cannot be split across two batches"
             }
           }
         },

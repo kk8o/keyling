@@ -48,6 +48,8 @@ typedef enum {
     HID_A_PAD_STICK_X,  // 记下摇杆 code（0 左 / 1 右）的 X = dx（不发帧，等下一条 PAD_STICK）
     HID_A_PAD_STICK,    // 摇杆 code 的 Y = dy（X 取上一条同摇杆的 PAD_STICK_X，没有就不变），发一帧
     HID_A_PAD_PROBE,    // 轮询探针（只由 hid_pad_probe 入队）：ms 毫秒内电脑每取走一份报告就换一个左摇杆 X，结束回中
+    HID_A_PAD_SEG,      // 手柄片段：code 通道，mods 曲线 + 16 × 标志，ms 后面跟几条 PAD_DATA（输出任务一并取出）
+    HID_A_PAD_DATA,     // 片段的数据：code 16 位参数，mods 8 位参数
 } hid_action_type_t;
 
 // 手柄键位（XInput 按键字的位，docs/interfaces.md 第 8 节「XInput 模式」）；11 不用
@@ -145,12 +147,18 @@ typedef enum {
     HID_TL_PAD_UP = 12,       // a 键位
     HID_TL_PAD_TRIGGER = 13,  // a 0 左 / 1 右，b（按 u8 读）0–255
     HID_TL_PAD_STICK_X = 14,  // a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，X −32768–32767（向右为正）；不发帧
-    HID_TL_PAD_STICK = 15,    // 同上编码的 Y（向上为正）；X 取上一条同摇杆的 PAD_STICK_X，发一帧
+    HID_TL_PAD_STICK = 15,    // 同上编码的 Y（向上为正）；X 取上一条同摇杆的 PAD_STICK_X
+    // 手柄片段（docs/pad-actions.md 第 8.2 节）：一条 PAD_SEG 后面紧跟 c 条 PAD_DATA，在 PAD_SEG 的理想时刻生效
+    HID_TL_PAD_SEG = 16,      // a 通道（0–15 按钮位、16 lt、17 rt、18 left、19 right），b 曲线（0 hold 1 ramp 2 osc）+ 16 × 标志，c 数据条数
+    HID_TL_PAD_DATA = 17,     // a 低 8 位、b（按 u8 读）高 8 位：16 位参数；c（按 u8 读）8 位参数；dt 必须为 0
 } hid_tl_op_t;
-#define HID_TL_OP_MAX HID_TL_PAD_STICK
+#define HID_TL_OP_MAX HID_TL_PAD_DATA
+// xinput 模式里手柄记录都只改引擎的状态、不各自发帧：报告由引擎在电脑每次来取时按当前时刻求值后交出
 
 // 校验一条记录：合法返回 NULL，否则返回原因（静态字符串，中文，不含序号）。只查写法，不看 USB 模式
 const char *hid_timeline_check(const uint8_t rec[HID_TL_REC_SIZE]);
+// 整批校验（含 PAD_SEG + PAD_DATA 的成组关系与参数范围）：合法返回 NULL，否则返回原因、*bad = 出问题那条的下标
+const char *hid_timeline_scan(const uint8_t *rec, size_t n, size_t *bad);
 // 这条记录在 mode 下能不能执行：NOP、RELEASE_ALL 都能；手柄记录只在 xinput，其余只在 hid / serial
 bool hid_timeline_op_fits(uint8_t op, hid_usb_mode_t mode);
 // 整批入队（n 条，rec 指向 n * HID_TL_REC_SIZE 字节）。先全部校验：有不合法的返回 ESP_ERR_INVALID_ARG，
@@ -159,6 +167,12 @@ bool hid_timeline_op_fits(uint8_t op, hid_usb_mode_t mode);
 esp_err_t hid_submit_timeline(const uint8_t *rec, size_t n, hid_src_t src, uint32_t *seq, size_t *bad);
 esp_err_t hid_submit_timeline_tag(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                   size_t *bad);
+// 替换（POST /v1/hid/timeline?replace=）：入队前原子地扔掉 src 排着还没执行的项（不松开），这一批从现在开始。
+// HID_TLF_REPLACE：并把 src 正在变化的手柄片段停在当前值；HID_TLF_KEEP：正在变化的片段接着跑
+#define HID_TLF_REPLACE 1
+#define HID_TLF_KEEP    2
+esp_err_t hid_submit_timeline_ex(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, unsigned flags,
+                                 uint32_t *seq, size_t *bad);
 // 同 hid_submit_timeline_tag，这批的项执行完另记进 hid_exec_mark_count（卡上播放用：同来源别处发的不算进它的 done）
 esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, const char *tag, uint32_t *seq,
                                    size_t *bad);
@@ -167,8 +181,10 @@ esp_err_t hid_submit_timeline_mark(const uint8_t *rec, size_t n, hid_src_t src, 
 // 结果（发了几份、用了多久）在 hid_state_json 的 pad.probe。拒绝：参数 ESP_ERR_INVALID_ARG；不是 xinput ESP_ERR_NOT_SUPPORTED；
 // 其余同 hid_submit
 esp_err_t hid_pad_probe(uint16_t ms, uint32_t *seq);
-// 队列里还有没发完的项，或正在输出
+// 队列里还有没发完的项，或正在输出，或有手柄片段在变化（ramp / osc）
 bool hid_busy(void);
+// 清掉 src 排着还没执行的项、把它正在变化的手柄片段停在当前值；不松开、不上锁、不算急停。返回清掉几项
+uint32_t hid_clear(hid_src_t src);
 // 清掉 src 来源队列里的项、中止它正在执行的项、松开全部；不上锁、不关应用来源、不算急停
 void hid_cancel(hid_src_t src);
 // src 来源被清过几次（急停、租约到期、应用来源关闭、hid_cancel 都算）：变了就说明之前入队的被丢了

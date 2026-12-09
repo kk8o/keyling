@@ -48,9 +48,9 @@ def generated_schemas() -> dict:
         "btn_up": ("鼠标键松开：a 键位", "Mouse button up: a = button bits"),
         "wheel": ("滚轮：b 竖向（正 = 向上）、c 横向（正 = 向右），±127",
                   "Wheel: b = vertical (positive scrolls up), c = horizontal (positive scrolls right), ±127"),
-        "release_all": ("松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧，占 8 毫秒）",
+        "release_all": ("松开所有键、鼠标键与多媒体键（键盘、鼠标、Consumer 各 1 帧，占 8 毫秒）；USB 模式 xinput 里是手柄回中、清掉所有片段",
                         "Release all keys, mouse buttons and media keys (one keyboard, mouse and consumer frame each; "
-                        "takes 8 ms)"),
+                        "takes 8 ms); in USB mode xinput it returns the gamepad to neutral and clears all segments"),
         "consumer": (f"多媒体键：a 低 8 位、b（按 u8 读）高 8 位，Consumer 用途码 0–0x{hidtl.CONSUMER_MAX:X}"
                      "（见 MediaName 的 x-codes）；0 = 松开。按住直到下一条 consumer",
                      f"Media key: a = low 8 bits, b (read as u8) = high 8 bits of the consumer usage code "
@@ -61,21 +61,42 @@ def generated_schemas() -> dict:
         "moveto": (f"绝对指针 Y（编码同 abs_x），发一帧移到 (X, Y)；0–{hidtl.ABS_MAX} 铺满主显示器",
                    f"Absolute pointer Y (encoded like abs_x); sends one frame moving to (X, Y). "
                    f"0–{hidtl.ABS_MAX} spans the primary display"),
-        "pad_down": ("手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0",
-                     "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0"),
+        "pad_down": ("手柄键按住（只在 USB 模式 xinput）：a 键位（见 PadButton 的 x-bits）。b c 为 0。手柄记录都只改设备上手柄引擎的状态、不各自发帧：报告由引擎在电脑每次来取时求值后交出，同一时刻（dt 为 0）的几条进同一份报告",
+                     "Gamepad button down (USB mode xinput only): a = button bit (x-bits of PadButton). b c are 0. Gamepad records only change the state of the gamepad engine on the device and send no frame of their own: the engine evaluates the state each time the computer polls and hands over a report, so records at the same moment (dt 0) land in the same report"),
         "pad_up": ("手柄键松开（只在 USB 模式 xinput）：a 键位。b c 为 0",
                    "Gamepad button up (USB mode xinput only): a = button bit. b c are 0"),
         "pad_trigger": (f"扳机（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）0–{hidtl.TRIGGER_MAX}，0 = 松开。c 为 0",
                         f"Trigger (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = 0–{hidtl.TRIGGER_MAX}, "
                         "0 releases. c is 0"),
         "pad_stick_x": (f"摇杆 X（只在 USB 模式 xinput）：a 0 左 / 1 右，b（按 u8 读）低 8 位、c 高 8 位，"
-                        f"{hidtl.STICK_MIN}–{hidtl.STICK_MAX}，向右为正；不发帧，等下一条同摇杆的 pad_stick",
+                        f"{hidtl.STICK_MIN}–{hidtl.STICK_MAX}，向右为正；记下 X，等下一条同摇杆的 pad_stick",
                         f"Stick X (USB mode xinput only): a = 0 left / 1 right, b (read as u8) = low 8 bits, c = high 8 "
-                        f"bits, {hidtl.STICK_MIN}–{hidtl.STICK_MAX}, right is positive; sends nothing until the next "
+                        f"bits, {hidtl.STICK_MIN}–{hidtl.STICK_MAX}, right is positive; remembered until the next "
                         "pad_stick for the same stick"),
-        "pad_stick": ("摇杆 Y（编码同 pad_stick_x，向上为正），发一帧把摇杆推到 (X, Y)；X 取上一条同摇杆的 pad_stick_x，没有就不变",
-                      "Stick Y (encoded like pad_stick_x, up is positive); sends one frame moving the stick to (X, Y). "
+        "pad_stick": ("摇杆 Y（编码同 pad_stick_x，向上为正）：把摇杆推到 (X, Y) 并保持；X 取上一条同摇杆的 pad_stick_x，没有就不变",
+                      "Stick Y (encoded like pad_stick_x, up is positive): moves the stick to (X, Y) and holds it. "
                       "X comes from the previous pad_stick_x for the same stick, unchanged if there is none"),
+        "pad_seg": ("手柄片段（只在 USB 模式 xinput）：在本条的时刻让一条通道开始一段曲线，后面紧跟 c 条 pad_data 给参数。"
+                    "a 通道（0–15 按钮位、16 lt、17 rt、18 left、19 right），b = 曲线（0 hold 跳到并保持、1 ramp 从当前值过渡、"
+                    "2 osc 振荡，按钮是方波）+ 16 × 标志（1 慢起慢停，只 ramp；2 出报告前按 XInput 死区映射，只摇杆），c 数据条数。"
+                    "数据（P 16 位、Q 8 位）：hold = 值（摇杆 x）、摇杆 y；ramp = 目标（摇杆 x）、摇杆 y、时长毫秒；"
+                    "osc = 周期毫秒（Q 占空，0 = 一半）、时长毫秒（65535 = 一直做到被接管）、x 中心（Q 倍频）、x 幅度（Q 255 − 渐变起）、"
+                    "x 相位 1/65536 周（Q 255 − 渐变止）、y 中心（Q 倍频）、y 幅度、y 相位；按钮只有前两条、扳机前五条。"
+                    "同一条通道上后开始的片段接管先前的",
+                    "Gamepad segment (USB mode xinput only): at this record's time one channel starts a curve; c pad_data "
+                    "records follow with the parameters. a = channel (0–15 button bit, 16 lt, 17 rt, 18 left, 19 right), "
+                    "b = curve (0 hold: jump and hold, 1 ramp: move from the current value, 2 osc: oscillate, square wave "
+                    "for buttons) + 16 × flags (1 ease in and out, ramp only; 2 map through the XInput dead zone before "
+                    "reporting, sticks only), c = number of data records. Data (P 16 bits, Q 8 bits): hold = value (stick "
+                    "x), stick y; ramp = target (stick x), stick y, duration ms; osc = period ms (Q duty, 0 = half), "
+                    "duration ms (65535 = until taken over), x center (Q frequency multiple), x amplitude (Q 255 − fade "
+                    "start), x phase in 1/65536 turn (Q 255 − fade end), y center (Q multiple), y amplitude, y phase; "
+                    "buttons use the first two, triggers the first five. A later segment on the same channel takes over"),
+        "pad_data": ("pad_seg 的参数，只能紧跟在 pad_seg 后面：a 低 8 位、b（按 u8 读）高 8 位合成 16 位参数 P，c（按 u8 读）8 位参数 Q；"
+                     "dt 必须为 0。一组不能拆在两批",
+                     "A parameter of pad_seg; only allowed right after a pad_seg: a = low 8 bits, b (read as u8) = high 8 "
+                     "bits of the 16-bit parameter P, c (read as u8) = the 8-bit parameter Q; dt must be 0. A group cannot "
+                     "be split across two batches"),
     }
     assert set(ops) == set(hidtl.OP_NAMES.values()), "hidtl.OP_NAMES 变了：补 apispec 里 op 的说明"
     gen = {

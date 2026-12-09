@@ -264,8 +264,7 @@ class FakeDevice:
         self.held_keys: list[int] = []  # 按住表（GET /v1/hid 的 held）
         self.held_buttons = 0
         self.held_consumer = 0
-        self.pad = self._pad_zero()     # 手柄状态（USB 模式 xinput，GET /v1/hid 的 pad）
-        self._pad_x: dict[int, int] = {}   # PAD_STICK_X 记下、等下一条 PAD_STICK 用的 X
+        self.padsim = hidtl.PadSim()    # 手柄引擎的参考实现（USB 模式 xinput，GET /v1/hid 的 pad）：按真实时刻求值
         self.pad_rumble, self.pad_led = [0, 0], 0   # 电脑发来的震动与玩家灯（测试可直接改）
         self.pad_probe: Optional[dict] = None       # 最近一次轮询探针 {seq, sent, ms}
         # 卡上的时间线（POST /v1/hid/play_file）：开播时按 512 条一批全部入队（hid_speed 为 0 时立即执行完 → done）；
@@ -448,8 +447,13 @@ class FakeDevice:
         return self.usb_mode in ("hid", "xinput") and self.usb_plugged
 
     @staticmethod
-    def _pad_zero() -> dict:
-        return {"buttons": 0, "lt": 0, "rt": 0, "lx": 0, "ly": 0, "rx": 0, "ry": 0}
+    def _now_us() -> int:
+        return int(time.time() * 1e6)
+
+    def pad_feed(self, recs: list) -> None:
+        """xinput：手柄记录交给引擎，按理想时刻生效（不跟 hid_speed：片段本来就是按真实时间走的）。"""
+        if self.usb_mode == "xinput":
+            self.padsim.feed(recs, self._now_us())
 
     @property
     def armed(self) -> bool:
@@ -545,21 +549,9 @@ class FakeDevice:
             self.held_buttons &= ~r.a
         elif r.op == hidtl.OP_CONSUMER:
             self.held_consumer = r.a | r.b << 8
-        elif r.op == hidtl.OP_RELEASE_ALL:
-            self.hid_release()
-        elif r.op == hidtl.OP_PAD_DOWN:
-            self.pad["buttons"] |= 1 << r.a
-        elif r.op == hidtl.OP_PAD_UP:
-            self.pad["buttons"] &= ~(1 << r.a)
-        elif r.op == hidtl.OP_PAD_TRIGGER:
-            self.pad["rt" if r.a else "lt"] = r.b
-        elif r.op == hidtl.OP_PAD_STICK_X:
-            self._pad_x[r.a] = hidtl.stick_value(r.b, r.c)
-        elif r.op == hidtl.OP_PAD_STICK:
-            x, y = ("rx", "ry") if r.a else ("lx", "ly")
-            if r.a in self._pad_x:
-                self.pad[x] = self._pad_x.pop(r.a)
-            self.pad[y] = hidtl.stick_value(r.b, r.c)
+        elif r.op == hidtl.OP_RELEASE_ALL:   # 手柄那一半由 padsim 在这条记录的时刻回中
+            self.held_keys, self.held_buttons, self.held_consumer = [], 0, 0
+        # 手柄记录不在这里：入队时交给 padsim（pad_feed），按理想时刻生效
 
     def press(self, *events: str, stop: bool = False) -> None:
         """测试用：造 BOOT 事件（down up click double long hold）。有配对请求在等时，非急停的单击 = 允许、
@@ -575,16 +567,18 @@ class FakeDevice:
     def hid_release(self) -> None:
         """松开全部（同 RELEASE_ALL；xinput 里手柄回中）。"""
         self.held_keys, self.held_buttons, self.held_consumer = [], 0, 0
-        self.pad, self._pad_x = self._pad_zero(), {}
+        self.padsim.clear()
 
     def pad_state(self) -> Optional[dict]:
         """GET /v1/hid 的 pad：只在 xinput 模式，其余为 None。"""
         if self.usb_mode != "xinput":
             return None
         names = {bit: n for n, bit in hidtl.PAD_BUTTONS.items()}
-        p = self.pad
+        now = self._now_us()
+        p = self.padsim.state(now)
         return {"buttons": [names[b] for b in sorted(names) if p["buttons"] & (1 << b)],
                 **{k: p[k] for k in ("lt", "rt", "lx", "ly", "rx", "ry")},
+                "segs": self.padsim.eng.segs(now),
                 "rumble": list(self.pad_rumble), "led": self.pad_led, "probe": self.pad_probe}
 
     def hid_state(self) -> dict:
@@ -645,6 +639,7 @@ class FakeDevice:
             self.hid_sent += sum(hidtl.FRAMES[r.op] for r in chunk)
             self._play_seqs.append((seq, len(chunk)))
             self.hid_enqueue(seq, chunk, len(chunk), tag)
+            self.pad_feed(chunk)
         self.play["sent"] = n
         self.play_refresh()
 
@@ -1792,6 +1787,9 @@ class _Handler(BaseHTTPRequestHandler):
         tag = q.get("tag")
         if tag is not None and not TAG_RE.fullmatch(tag):
             return self._err(400, "bad_args", f"tag 要是 1–32 字节 [A-Za-z0-9_.:-]：{tag!r}")
+        replace = q.get("replace")
+        if replace is not None and replace not in ("1", "keep"):
+            return self._err(400, "bad_args", "replace 只认 1（正在变化的手柄片段停在当前值）或 keep（接着跑）")
         with dev.lock:
             dev.hid_tick()
             if not dev.armed:
@@ -1801,21 +1799,24 @@ class _Handler(BaseHTTPRequestHandler):
             if not body or len(body) % hidtl.REC_SIZE:
                 return self._err(400, "bad_action", f"体长 {len(body)} 不是 {hidtl.REC_SIZE} 的正整数倍")
             recs = hidtl.decode(body)
-            for i, r in enumerate(recs):
-                why = hidtl.check(r)
-                if why:
-                    return self._err(400, "bad_action", f"第 {i + 1} 条记录：{why}")
+            bad = hidtl.scan(recs)
+            if bad:
+                return self._err(400, "bad_action", f"第 {bad[0] + 1} 条记录：{bad[1]}")
             why = hidtl.mode_error(recs, dev.usb_mode)
             if why:
                 return self._err(409, "wrong_usb_mode", why)
-            free = dev.queue_max - dev.hid_queue()
+            free = dev.queue_max - (0 if replace else dev.hid_queue())
             if len(recs) > free:
                 return self._err(429, "queue_full", f"队列上限 {dev.queue_max}，剩 {free}，这批占 {len(recs)}")
+            if replace:   # 同固件：扔掉排着的（不松开）；不 keep 就把正在变化的手柄片段停在当前值；这一批从现在开始
+                dev._hid_flush("replace")
+                dev.padsim.replace(dev._now_us(), keep=replace == "keep")
             dev.hid_seq += 1
             seq = dev.hid_seq
             dev.hid_timeline += [{"seq": seq, "record": r.to_dict()} for r in recs]
             dev.hid_sent += sum(hidtl.FRAMES[r.op] for r in recs)
             dev.hid_enqueue(seq, recs, len(recs), tag)
+            dev.pad_feed(recs)
         return self._ok(seq=seq, queued=len(recs))
 
     def _play(self, route: tuple, js: dict) -> None:
@@ -1968,7 +1969,7 @@ class _Handler(BaseHTTPRequestHandler):
             if m not in hidtl.USB_MODES:
                 return self._err(400, "bad_mode", "mode 只能是 hid、serial 或 xinput")
             dev.hid_tick()
-            if dev.armed or dev.hid_queue():   # 同固件：HID 正在用时不切
+            if dev.armed or dev.hid_queue() or dev.padsim.busy(dev._now_us()):   # 同固件：HID 正在用时不切
                 return self._err(409, "busy", "HID 正在用（已解锁或还有没发完的动作）：先上锁（stick hid-lock）或等发完再切换")
             dev.usb_nvs = m
             self._ok(usb=m)

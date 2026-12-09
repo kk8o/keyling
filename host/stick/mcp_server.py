@@ -682,17 +682,30 @@ def stick_pad(action: Annotated[Literal["press", "down", "up", "trigger", "stick
 
 @mcp.tool(annotations=DANGER)
 def stick_pad_send(actions: Annotated[list[dict[str, Any]], Field(
-                       description='手柄动作列表，每个一种写法：{"btn":"a","ms"?:60} 按一下（ms 按住多久）；{"btn_down":"a"} / '
-                                   '{"btn_up":"a"}；{"trigger":"lt|rt","value":0–1}；{"stick":"left|right","x":-1–1,"y":-1–1,'
-                                   '"ms"?:0–5000}（向右、向上为正；带 ms 在这段时间里平滑推过去）；{"neutral":true} 全部回中；'
-                                   '{"wait":毫秒}。键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left dpad_right')],
+                       description='手柄动作列表，一个接一个做，每个一种写法：{"btn":"a","dur"?:"4f"} 按一下；{"btn_down":"a"} / '
+                                   '{"btn_up":"a"}；{"mash":"a","hz":15,"dur":2000} 连发；{"trigger":"lt|rt","value":0–1,"dur"?:0}；'
+                                   '{"stick":"left|right","dir":"up|down|left|right|up_left|up_right|down_left|down_right","r"?:0–1,'
+                                   '"dur"?:0,"ease"?:"linear|smooth"} 推住（或写 "x","y" −1–1，向右、向上为正；推到后一直保持，'
+                                   'dur 是滑过去用多久）；{"circle":"left|right","from"?:"right","turns":1,"cw"?:true,"dur":4000,'
+                                   '"r"?:1} 转圈；{"neutral":true} 全部回中；{"wait":500}。时长：数字是毫秒，"2f" 是帧。'
+                                   '连发、转圈的 dur 可写 "until"（一直做下去，只能是最后一个；转圈改写 "period" 一圈多久）。'
+                                   '键：a b x y lb rb ls rs start back guide dpad_up dpad_down dpad_left dpad_right')],
+                   replace: Annotated[Optional[Literal["1", "keep"]], Field(
+                       description='替换设备上正在做的："1" 扔掉排着的、正在变化的动作停在当前值，这一批从现在开始（不回中）；'
+                                   '"keep" 只扔排着的，正在变化的接着做。省略 = 排在后面')] = None,
+                   fps: Annotated[int, Field(description="帧数按每秒几帧换算：30 / 60 / 120")] = 60,
+                   deadzone: Annotated[str, Field(
+                       description='"xinput"：摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；"none" 原样发')] = "none",
                    device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
-    """危险：发手柄动作（设备 USB 模式 xinput；别的模式 error=wrong_usb_mode）。主机转成时间线下发并等执行完，
+    """危险：发手柄动作（设备 USB 模式 xinput；别的模式 error=wrong_usb_mode）。主机展开成时间线下发并等做完，
     会真的让插着的电脑收到手柄输入（前台游戏会响应），只在用户要求时用。要先 stick_hid_arm，用完 stick_hid_lock（回中、上锁）。
-    写错 error=bad_action（message 写第几个动作、哪里不对），一个都不发。"""
+    动作在设备上按时刻执行（过渡、转圈、连发由设备自己做，约每毫秒上报一次）：别逐帧发，一次发一段；要改主意用 replace。
+    推住、按住会一直保持；"until" 的动作做到被替换、回中、上锁或租约到期（租约到期 / 30 秒没有新动作设备会自己回中）。
+    写错 error=bad_action（message 写第几个动作、哪里不对），一个都不发。返回 ms（这批共多久）、until。"""
     from . import pad
 
-    return _do(lambda: pad.send(_client(device, url, key), actions))
+    return _do(lambda: pad.send(_client(device, url, key), actions, replace="keep" if replace == "keep" else bool(replace),
+                                fps=fps, deadzone=deadzone))
 
 
 @mcp.tool(annotations=DANGER)
@@ -721,6 +734,31 @@ def stick_pad_rate(mode: Annotated[Literal["usb", "timeline", "passive"], Field(
 
     return _do(lambda: pad.pad_rate(None if mode == "passive" else _client(device, url, key), mode=mode,
                                     seconds=seconds, interval_ms=interval_ms, slot=slot))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_pad_engine(rounds: Annotated[int, Field(description="「同一份报告」测几次（1–500）")] = 100,
+                     ramp_s: Annotated[float, Field(description="慢速过渡几秒（1–30）")] = 5.0,
+                     device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """手柄引擎验收（只在 Windows、设备插在本机、USB 模式 xinput；docs/pad-actions.md 第 13 节第一步）：自己解锁，用 XInput 回读核对
+    same_report（同一时刻的两摇杆、扳机、按钮在同一份报告里变）、edge（同一时刻按下又松开看得到）、slow_ramp（慢速过渡单调、
+    到终点、不断流）、osc_rate（转圈时的上报频率，要 ≥ 900 Hz）、replace / replace_keep（替换不回中：正在转的圈停住 / 接着转），
+    最后回中、上锁。前台程序会收到这些手柄输入。返回 ok 与每项的 results。"""
+    from . import pad
+
+    return _do(lambda: pad.engine_check(_client(device, url, key), rounds=rounds, ramp_s=ramp_s))
+
+
+@mcp.tool(annotations=DANGER)
+def stick_pad_latency(count: Annotated[int, Field(description="测几次（5–500）")] = 40,
+                      gap_ms: Annotated[int, Field(description="两次之间隔几毫秒")] = 50,
+                      device: Device = None, url: Url = None, key: Key = None) -> CallToolResult:
+    """手柄延迟（只在 Windows、设备插在本机、USB 模式 xinput）：同一台电脑既发命令又紧读 XInput（一个时钟，不用对时），
+    报 reply（发出 → 设备回复）与 seen（发出 → 电脑读到新状态）的 p50 / p95 / p99 / 最小 / 最大毫秒，以及折成 60 帧的帧数。
+    每次只在死区里动一下右摇杆（游戏不会当成输入）。自己解锁，做完回中、上锁。"""
+    from . import pad
+
+    return _do(lambda: pad.pad_latency(_client(device, url, key), count=count, gap_ms=gap_ms))
 
 
 # ==== 应用 ====

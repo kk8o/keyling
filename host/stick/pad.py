@@ -1,7 +1,9 @@
 """手柄（USB 模式 xinput，docs/interfaces.md 第 8 节「XInput 模式」）：拼时间线记录、下发，Windows 上用 XInput 回读核对。
 
-设备只当一个 XInput 手柄（与 Xbox 360 有线手柄兼容）时没有键盘鼠标；手柄只经时间线的 pad_* 记录发
-（hidtl.pad_down / pad_up / pad_trigger / pad_stick），release_all 让手柄回中。下发走 ops.hid_play，要先解锁（stick hid-arm）。
+设备只当一个 XInput 手柄（与 Xbox 360 有线手柄兼容）时没有键盘鼠标；手柄只经时间线的手柄记录发：
+pad_down / pad_up / pad_trigger / pad_stick 是「跳到并保持」，pad_seg + pad_data 是片段（过渡、振荡），
+release_all 让手柄回中。记录只改设备上手柄引擎的状态，报告由引擎在电脑每次来取时求值后交出（docs/pad-actions.md）。
+下发走 ops.hid_play，要先解锁（stick hid-arm）。
 """
 from __future__ import annotations
 
@@ -74,28 +76,75 @@ def build(action: str, args: list, hold_ms: Optional[int] = None) -> list:
             return recs + (hidtl.pad_stick(args[0], 0, 0, dt=hold_ms) if hold_ms is not None else [])
         if action == "neutral" and not args:
             return [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)]
+        if action == "circle" and len(args) in (3, 4):   # circle <left|right> <圈数> <毫秒> [半径 0–1]
+            a = {"circle": args[0], "turns": float(args[1]), "dur": float(args[2])}
+            if len(args) == 4:
+                a["r"] = float(args[3])
+            return hidtl.from_pad_actions([a])
+        if action == "mash" and len(args) == 3:          # mash <键> <每秒几次> <毫秒>
+            return hidtl.from_pad_actions([{"mash": args[0], "hz": float(args[1]), "dur": float(args[2])}])
     except ValueError as e:
         raise StickError("bad_action", str(e)) from None
-    raise StickError("bad_args", "用法：press|down|up <键>，trigger <lt|rt> <值>，stick <left|right> <x> <y>，neutral；"
+    raise StickError("bad_args", "用法：press|down|up <键>，trigger <lt|rt> <值>，stick <left|right> <x> <y>，neutral，"
+                                 "circle <left|right> <圈数> <毫秒> [半径]，mash <键> <每秒几次> <毫秒>；"
                                  f"键：{' '.join(hidtl.PAD_BUTTONS)}")
 
 
-def play(c: Client, recs: list, tag: str = "pad") -> dict:
-    """下发手柄记录并等执行完（ops.hid_play；不替用户解锁）。先查 USB 模式，免得发到 hid 模式被 409。"""
+SEG_POLL_S = 0.05       # 等片段做完时多久查一次
+SEG_RENEW_S = 30        # 等的时候租约剩不到 10 秒就续这么久
+
+
+def wait_segs(c: Client, timeout_s: float) -> dict:
+    """等设备上会自己结束的片段（过渡、有时长的振荡）都做完：记录执行完只说明片段开始了。
+    返回最后一次 GET /v1/hid。"一直做下去"的片段不等。期间被急停 / 租约到期抛错。"""
+    end = time.monotonic() + timeout_s
+    while True:
+        st = c.hid()
+        segs = [s for s in ((st.get("pad") or {}).get("segs") or []) if s.get("left_ms") is not None]
+        if not segs:
+            return st
+        if not st.get("armed"):
+            why = (st.get("stopped") or {}).get("why")
+            raise StickError("hid_stopped" if why not in ("lease", "idle") else "hid_lease_expired",
+                             f"片段还没做完设备就停了（{why}）", data={"hid": st})
+        if time.monotonic() >= end:
+            raise StickError("timeout", f"等了 {timeout_s:.1f} 秒片段还没做完：{segs}", data={"hid": st})
+        if st.get("armed_left_s", 0) < 10:
+            c.hid_arm(SEG_RENEW_S)
+        time.sleep(min(SEG_POLL_S, max(0.005, min(s["left_ms"] for s in segs) / 1000)))
+
+
+def play(c: Client, recs: list, tag: str = "pad", replace=None) -> dict:
+    """下发手柄记录并等执行完、等片段做完（不替用户解锁）。先查 USB 模式，免得发到 hid 模式被 409。
+    replace：True 替换（设备扔掉排着的、正在变化的片段停在当前值，这一批从现在开始），"keep" 正在变化的接着跑。"""
     _require_xinput(c)
-    return ops.hid_play(c, recs, wait=True, tag=tag)
+    if replace:
+        if len(recs) > hidtl.MAX_RECORDS:
+            raise StickError("too_large", f"替换的一批最多 {hidtl.MAX_RECORDS} 条记录，这批有 {len(recs)} 条")
+        t0 = time.monotonic()
+        r = c.hid_timeline(hidtl.encode(recs), tag=tag, replace=replace)
+        seq, plan = r.get("seq"), sum(x.dt for x in recs) / 1000
+        time.sleep(max(0.0, plan - (time.monotonic() - t0)))
+        res = {"ok": True, "seq": seq, "records": len(recs), "replace": "keep" if replace == "keep" else True,
+               "hid": ops.hid_wait(c, seq, time.monotonic(), deadline=time.monotonic() + 10)}
+    else:
+        res = ops.hid_play(c, recs, wait=True, tag=tag)
+    res["hid"] = wait_segs(c, hidtl.PAD_DUR_MAX_MS / 1000 + 5)
+    return res
 
 
-def send(c: Client, actions, tag: str = "pad") -> dict:
-    """手柄动作（JSON，hidtl.from_pad_actions 的写法）→ 时间线，下发并等执行完。要先解锁（不会自动解锁）。"""
+def send(c: Client, actions, tag: str = "pad", replace=None, fps: int = 60, deadzone: str = "none") -> dict:
+    """手柄动作（JSON，hidtl.from_pad_actions 的写法）→ 时间线，下发并等做完。要先解锁（不会自动解锁）。
+    以"一直做下去"结束的动作不等它（它会做到被替换、回中、上锁或租约到期）。"""
     try:
-        recs = hidtl.from_pad_actions(actions)
+        recs = hidtl.from_pad_actions(actions, fps=fps, deadzone=deadzone)
+        plan = hidtl.pad_plan(actions, fps=fps, deadzone=deadzone)
     except ValueError as e:
         raise StickError("bad_action", str(e)) from None
     if not recs:
         raise StickError("bad_action", "动作列表是空的")
-    r = play(c, recs, tag=tag)
-    r["actions"] = len(actions)
+    r = play(c, recs, tag=tag, replace=replace)
+    r.update(actions=len(actions), ms=plan["ms"], until=plan["until"])
     return r
 
 
@@ -370,3 +419,211 @@ def pad_check(c: Client, arm_seconds: int = 30) -> dict:
     if not ok:
         res.update(error="mismatch", message="XInput 读回的状态与发出的对不上")
     return res
+
+
+# ---- 引擎验收与延迟（docs/pad-actions.md 第 13 节第一步「引擎验证」；Windows，XInput 回读） ----
+
+def capture(xi: "XInput", slot: int, seconds: float, out: Optional[list] = None, stop=None) -> list:
+    """紧读 XInput seconds 秒（或到 stop 置位）：每份新报告（包号变了）记 (时刻 ns, (buttons, lt, rt, lx, ly, rx, ry))。
+    第一项是开始时的状态。out 给了就边读边往里放（别的线程可以看）。"""
+    s = _State()
+    ref = ctypes.byref(s)
+    get = xi._get
+    end = time.perf_counter_ns() + int(seconds * 1e9)
+    last = None
+    out = [] if out is None else out
+    while True:
+        now = time.perf_counter_ns()
+        if now >= end or (stop is not None and stop.is_set()):
+            break
+        if get(slot, ref) == 0:
+            pn = s.dwPacketNumber
+            if pn != last:
+                g = s.Gamepad
+                out.append((now, (g.wButtons, g.bLeftTrigger, g.bRightTrigger,
+                                  g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY)))
+                last = pn
+    return out
+
+
+def _during(xi: "XInput", slot: int, seconds: float, fn) -> tuple[list, int]:
+    """一边紧读 XInput 一边做 fn()；返回（读到的报告, fn 开始的时刻 ns）。"""
+    import threading
+
+    box: list = []
+    th = threading.Thread(target=capture, args=(xi, slot, seconds, box))
+    th.start()
+    time.sleep(0.03)
+    t0 = time.perf_counter_ns()
+    fn()
+    th.join()
+    return box, t0
+
+
+def _raw(c: Client, recs: list, replace=None) -> dict:
+    return c.hid_timeline(hidtl.encode(recs), tag="padeng", replace=replace)
+
+
+def _neutral(c: Client, xi: "XInput", slot: int) -> None:
+    _raw(c, [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)], replace=True)
+    _wait_state(xi, slot, _expect(), 0.5)
+
+
+def engine_check(c: Client, rounds: int = 100, ramp_s: float = 5.0) -> dict:
+    """引擎验收（实机，Windows）：自己解锁，做完回中、上锁。
+    same_report  同一时刻的两摇杆 + 扳机 + 按钮在同一份报告里变（rounds 次，中间不许出现只变了一部分的报告）
+    edge         同一时刻按下又松开，电脑要看得到这一下
+    slow_ramp    ramp_s 秒慢速过渡：单调、到终点、中间不断流
+    osc_rate     转圈时的上报频率
+    replace      替换：不回中，正在转的圈停在当时的位置；replace=keep 时接着转"""
+    xi = XInput()
+    _require_xinput(c)
+    c.hid_arm(120)
+    results: list = []
+    slot = None
+
+    def add(name: str, ok: bool, **kw) -> None:
+        results.append({"name": name, "ok": bool(ok), **kw})
+
+    try:
+        slot = find_slot(c, xi)
+        # 1. 同一份报告
+        full = (0x1000, 0, 200, 20000, -15000, -9000, 12000)
+        batch = (hidtl.pad_stick("left", 20000, -15000) + hidtl.pad_stick("right", -9000, 12000)
+                 + [hidtl.pad_trigger("rt", 200), hidtl.pad_down("a")])
+        good, partial = 0, []
+        for _ in range(rounds):
+            _neutral(c, xi, slot)
+            cap, _t0 = _during(xi, slot, 0.12, lambda: _raw(c, batch))
+            states = [st for _t, st in cap]
+            changed = [st for st in states if st != (0, 0, 0, 0, 0, 0, 0)]
+            if changed and all(st == full for st in changed):
+                good += 1
+            elif len(partial) < 3:
+                partial.append(states[:6])
+        add("same_report", good == rounds, good=good, rounds=rounds, partial=partial)
+        # 2. 不丢边
+        seen = 0
+        for _ in range(20):
+            _neutral(c, xi, slot)
+            cap, _t0 = _during(xi, slot, 0.1, lambda: _raw(c, [hidtl.pad_down("x"), hidtl.pad_up("x")]))
+            b = [st[0] for _t, st in cap]
+            seen += 0x4000 in b and b[-1] == 0
+        add("edge", seen == 20, seen=seen, rounds=20)
+        # 3. 慢速过渡
+        _neutral(c, xi, slot)
+        ms = int(ramp_s * 1000)
+        cap, t0 = _during(xi, slot, ramp_s + 0.6, lambda: _raw(c, hidtl.pad_ramp("left", (32767, 0), ms)))
+        lx = [(t, st[3]) for t, st in cap if t >= t0]
+        mono = all(b[1] >= a[1] for a, b in zip(lx, lx[1:]))
+        moving = [t for t, v in lx if 0 < v < 32767]
+        gaps = [(b - a) / 1e6 for a, b in zip(moving, moving[1:])]
+        add("slow_ramp", bool(lx) and mono and lx[-1][1] == 32767 and len(moving) > ms * 0.5 and max(gaps, default=99) < 20,
+            reports=len(moving), last=lx[-1][1] if lx else None, monotonic=mono,
+            max_gap_ms=round(max(gaps), 2) if gaps else None, ramp_ms=ms)
+        # 4. 转圈时的上报频率
+        _neutral(c, xi, slot)
+        circle = hidtl.from_pad_actions([{"circle": "right", "turns": 6, "dur": 3000}])
+        cap, t0 = _during(xi, slot, 3.3, lambda: _raw(c, circle))
+        stamps = [t for t, st in cap if st[5] or st[6]]
+        rs = rate_stats(stamps, 0, 3.0)
+        add("osc_rate", (rs.get("hz") or 0) >= 900, **{k: rs.get(k) for k in ("hz", "p50_ms", "p95_ms", "max_ms", "reports")})
+        # 5. 替换
+        for keep in (False, True):
+            _neutral(c, xi, slot)
+            circle = hidtl.from_pad_actions([{"circle": "right", "turns": 4, "dur": 4000}])
+            tap = [hidtl.pad_down("a"), hidtl.pad_up("a", dt=67)]
+
+            def go():
+                _raw(c, circle)
+                time.sleep(1.0)
+                _raw(c, tap, replace="keep" if keep else True)
+
+            cap, t0 = _during(xi, slot, 2.2, go)
+            press = next((i for i, (_t, st) in enumerate(cap) if st[0] & 0x1000), None)
+            after = [st for _t, st in cap[press:]] if press is not None else []
+            sticks = {(st[5], st[6]) for st in after}
+            centered = any(st[5] == 0 and st[6] == 0 for st in after)
+            if keep:
+                add("replace_keep", press is not None and len(sticks) > 100 and not centered,
+                    pressed=press is not None, distinct_after=len(sticks))
+            else:
+                add("replace", press is not None and len(sticks) == 1 and not centered,
+                    pressed=press is not None, distinct_after=len(sticks), frozen_at=list(sticks)[:1])
+    finally:
+        try:
+            _raw(c, [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)], replace=True)
+        except StickError:
+            pass
+        locked = ops._quiet_lock(c) is not None
+    return {"ok": all(r["ok"] for r in results), "slot": slot, "results": results, "locked": locked}
+
+
+def pad_latency(c: Client, count: int = 40, gap_ms: int = 50) -> dict:
+    """命令发出 → 电脑读到，多久（Windows）。同一台电脑既发命令又紧读 XInput，一个时钟，不用对时。
+    每次把右摇杆 X 在 0 与 4000 之间换一下（在死区里，游戏不会当成输入），记两段：
+    reply 发出 → 设备回复；seen 发出 → XInput 读到新状态。自己解锁，做完回中、上锁。"""
+    import threading
+
+    if not 5 <= count <= 500:
+        raise StickError("bad_args", "count 要在 5–500")
+    xi = XInput()
+    _require_xinput(c)
+    c.hid_arm(max(30, int(2 * count * (gap_ms + 60) / 1000) + 20))
+    reply, seen, missed = [], [], 0
+    try:
+        slot = find_slot(c, xi)
+        _neutral(c, xi, slot)
+        # 先单独量「发出 → 设备回复」：紧读 XInput 的线程会和主线程抢解释器，掺在一起量回复会偏大
+        for i in range(count):
+            data = hidtl.encode(hidtl.pad_stick("right", 4000 if i % 2 == 0 else 0, 0))
+            t0 = time.perf_counter_ns()
+            c.hid_timeline(data, tag="padlat")
+            reply.append((time.perf_counter_ns() - t0) / 1e6)
+            time.sleep(gap_ms / 1000)
+        _neutral(c, xi, slot)
+        box: list = []
+        stop = threading.Event()
+        th = threading.Thread(target=capture, args=(xi, slot, 3600, box, stop))
+        th.start()
+        try:
+            time.sleep(0.05)
+            for i in range(count):
+                v = 4000 if i % 2 == 0 else 0
+                data = hidtl.encode(hidtl.pad_stick("right", v, 0))
+                mark = len(box)
+                t0 = time.perf_counter_ns()
+                c.hid_timeline(data, tag="padlat")
+                end = t0 + int(0.5e9)
+                hit = None
+                while hit is None and time.perf_counter_ns() < end:
+                    hit = next((t for t, st in box[mark:] if st[5] == v), None)
+                    if hit is None:
+                        time.sleep(0.001)
+                if hit is None:
+                    missed += 1
+                else:
+                    seen.append((hit - t0) / 1e6)
+                time.sleep(gap_ms / 1000)
+        finally:
+            stop.set()
+            th.join()
+    finally:
+        try:
+            _raw(c, [hidtl.Rec(0, hidtl.OP_RELEASE_ALL)], replace=True)
+        except StickError:
+            pass
+        locked = ops._quiet_lock(c) is not None
+
+    def stats(xs: list) -> Optional[dict]:
+        if not xs:
+            return None
+        srt = sorted(xs)
+        pick = lambda q: srt[min(len(srt) - 1, int(q * len(srt)))]   # noqa: E731
+        r2 = lambda x: round(x, 2)   # noqa: E731
+        return {"n": len(xs), "min_ms": r2(srt[0]), "p50_ms": r2(pick(0.5)), "p95_ms": r2(pick(0.95)),
+                "p99_ms": r2(pick(0.99)), "max_ms": r2(srt[-1]), "p50_frames": r2(pick(0.5) * 60 / 1000),
+                "p95_frames": r2(pick(0.95) * 60 / 1000)}
+
+    return {"ok": missed == 0 and bool(seen), "count": count, "missed": missed, "reply": stats(reply),
+            "seen": stats(seen), "locked": locked}

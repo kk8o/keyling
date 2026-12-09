@@ -178,7 +178,7 @@ static int h_play(lua_State *L)
     size_t bad = n;
     esp_err_t err = hid_submit_timeline(rec, n, HID_SRC_APP, NULL, &bad);
     if (err == ESP_ERR_INVALID_ARG && bad < n) {
-        const char *why = hid_timeline_check(rec + bad * HID_TL_REC_SIZE);
+        const char *why = hid_timeline_scan(rec, n, &bad);
         return luaL_error(L, "bad_action: record %d: %s", (int)(bad + 1), why ? why : "invalid");
     }
     if (err != ESP_OK) return submit_err(L, err);
