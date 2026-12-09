@@ -932,7 +932,7 @@ local function select_next(skip)
   if #list == 0 then cur = nil; show_idle(); return end
   if skip >= #list then
     pending = nil
-    show_idle((usb() == "xinput" and "手柄模式" or "键盘鼠标模式") .. "下还没有" .. kind_word(want_kind()) .. "：在网页上新建")
+    show_idle("没有" .. kind_word(want_kind()) .. "：在网页上新建")   -- line1 ≤ 48 字节
     return
   end
   local at = pending or cur
