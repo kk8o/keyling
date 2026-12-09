@@ -131,9 +131,58 @@ stick hid-lock
 
 动作的全部写法见 [接口参考：POST /v1/hid](/docs/api/hid#post-v1-hid)，宏独有的扩展见 [宏 JSON](/docs/macros#宏-json)。`hid-send` 与 `hid-play` 默认只认标准 87 键；`--extended` 放开 F13–F24 与 NumLock，只用于自检。
 
+## 手柄
+
+这一组命令要设备在手柄模式：`stick usb xinput`，见 [USB 模式](/docs/hardware#usb-模式)。手柄模式下电脑认到的是一个 XInput 手柄（与 Xbox 360 手柄兼容），没有键盘鼠标。模式不对时，手柄命令与键盘鼠标命令都报 `wrong_usb_mode`。
+
+发动作之前同样要先解锁（`stick hid-arm`），用完 `stick hid-lock`：手柄回中并上锁。
+
+| 命令 | 作用 |
+|---|---|
+| `stick pad press\|down\|up <键>` | 按一下、按住、松开一个手柄键。`press` 默认按 100 毫秒，`--hold <毫秒>` 改时长 |
+| `stick pad trigger <lt\|rt> <值>` | 压扳机，0.0–1.0；带 `--hold <毫秒>` 时压这么久再松开，不带就一直压着 |
+| `stick pad stick <left\|right> <x> <y>` | 推摇杆，x、y 各 −1.0–1.0，向右、向上为正；带 `--hold <毫秒>` 时推这么久再回中，不带就一直推着 |
+| `stick pad circle <left\|right> <圈数> <毫秒> [半径]` | 摇杆转圈 |
+| `stick pad mash <键> <每秒几次> <毫秒>` | 连发 |
+| `stick pad neutral` | 手柄回中：松开全部键、扳机归零、摇杆回中 |
+| `stick pad state` | 只查看：按着的键、扳机、摇杆，以及电脑发来的震动与玩家灯 |
+| `stick pad-send <动作>` | 发一串手柄动作（JSON），等做完再返回 |
+
+键名：`a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right`。
+
+`pad-send` 的动作与手柄宏的步骤是同一套写法，见 [手柄宏](/docs/macros#手柄宏)。主机把动作展开成时间线下发；摇杆的滑动、转圈与连发由设备里的手柄引擎按时刻算出，所以一次发一段，不要逐帧发。
+
+| `pad-send` 的选项 | 作用 |
+|---|---|
+| `--dry` | 试走：只算不发，列出总时长与每条通道在什么时刻做什么 |
+| `--replace` | 替换设备上正在做的：扔掉排着还没做的，正在变化的（滑动、转圈、连发）停在当前值，这一批从现在开始，手柄不回中。`--replace keep` 让正在变化的接着做 |
+| `--fps 30\|60\|120` | 写成帧的时长（`"2f"`）按每秒几帧换算，默认 60 |
+| `--deadzone xinput` | 摇杆的值按 XInput 的死区映射，力度 0.5 在游戏里约等于推一半；默认原样发 |
+| `--hold-max <秒>` | 动作以 `"until"`（一直做下去）结束时，命令挂着替它续期，最长这么久（1–600，默认 60）；按 Ctrl+C 或到时间就上锁、回中 |
+
+例：切到手柄模式，按一下 A，再发一段搓招加转圈，最后切回键盘鼠标。
+
+```powershell
+stick usb xinput        # 设备重启，约 5 秒
+stick hid-arm 60
+stick pad press a
+'[{"motion":"left","seq":"236","hit":"x"},{"wait":"20f"},{"circle":"right","turns":1,"dur":2000},{"neutral":true}]' | stick pad-send -
+stick hid-lock
+stick usb hid
+```
+
+诊断命令只在 Windows 上可用：在插着设备的这台电脑上用 XInput 读回手柄状态来核对。它们自己解锁、收尾上锁，会真的让电脑收到手柄输入。
+
+| 命令 | 作用 |
+|---|---|
+| `stick pad-check` | 逐个按手柄键、压扳机、推摇杆，核对电脑读到的是否一致 |
+| `stick pad-rate` | 上报频率：电脑每秒读到多少份新报告，以及间隔与抖动。`--mode usb`（默认）量 USB 轮询率，`timeline` 量经时间线推摇杆时的更新率，`passive` 只读不驱动 |
+| `stick pad-engine` | 手柄引擎验收：同一时刻的变化是否进同一份报告、按键有没有丢、慢速滑动是否连续、转圈时的上报频率、替换时是否不回中 |
+| `stick pad-latency` | 延迟：命令发出到设备回复、到电脑读到各多久 |
+
 ## 宏
 
-`stick macro ls|get|put|select|plan|run|stop|rm`：列出、取回、校验后上传、设为当前、试走（报每步会发什么、一轮几步、约多久，不按键）、运行、停止、删除。见 [宏](/docs/macros)。
+`stick macro ls|get|put|select|plan|run|stop|rm`：列出、取回、校验后上传、设为当前、试走（报每步会发什么、一轮几步、约多久，不按键）、运行、停止、删除。键盘宏与手柄宏都用这一组命令；`ls` 默认只列与设备当前 USB 模式同种的宏，`--all` 两种都列。见 [宏](/docs/macros)。
 
 ## 应用
 
@@ -173,7 +222,7 @@ stick hid-lock
 | `stick boot rescue\|kernel` | 切到恢复固件或内核并重启 | |
 | `stick rollback` | 回到另一个内核槽 | |
 | `stick confirm` | 确认待确认的内核 | |
-| `stick usb hid\|serial` | 切换 USB 模式并重启 | |
+| `stick usb hid\|xinput\|serial` | 切换 USB 模式并重启：键盘鼠标、手柄、调试串口，见 [USB 模式](/docs/hardware#usb-模式) | |
 | `stick keygen` | 生成固件签名密钥 | 需要仓库 |
 | `stick build kernel\|rescue` | 构建固件 | 需要仓库与 ESP-IDF |
 | `stick deploy` | 构建并经 Wi-Fi 更新内核 | 需要仓库与 ESP-IDF |

@@ -1,6 +1,6 @@
 ---
 title: Device web app
-summary: The pages in the device's built-in web app, how to pair a browser with the BOOT button, and how to hand the connection prompt to an AI.
+summary: The pages in the device's built-in web app, how to pair a browser with the BOOT button, how to switch between keyboard and mouse and gamepad, and how to hand the connection prompt to an AI.
 group: use
 order: 40
 ---
@@ -50,23 +50,40 @@ Click **English** / **中文** in the top bar to switch languages: once paired, 
 | Page | Contents |
 |---|---|
 | **Home** | Device card: address, firmware version, Wi-Fi, microSD card. Current macro and run state. The prompt for connecting an agent. Shortcuts |
-| **Macros** | Macros in two groups, device and microSD card; create, edit, set as current, test run, copy, move, import, export, delete |
+| **Macros** | Macros in two groups, device and microSD card, showing only the kind that matches the current USB mode; create, edit, set as current, test run, copy, move, import, export, delete |
 | **API** | Docs for every HTTP endpoint, searchable, with live requests and responses |
-| **Settings** | Wi-Fi, macro player, pairing, time and time zone, screen, device and firmware |
+| **Settings** | Wi-Fi, macro player, pairing, USB mode, time and time zone, screen, device and firmware |
 | **Help** | How to use the device, BOOT gesture table, safety notes, changing networks, what to do when something goes wrong |
+
+### Switching between keyboard and mouse and gamepad
+
+At the right of the top bar are a keyboard icon and a gamepad icon; the lit one is the device's current USB mode. Click the other one and confirm, and the device restarts in that mode, which takes about 5 seconds. You need to be paired.
+
+- In gamepad mode the computer sees an XInput gamepad (Xbox 360 controller compatible) and **no keyboard or mouse**.
+- The mode survives power cycles, and you can switch back at any time.
+- The device won't switch while it is armed or sending output; the page tells you so. Wait for the output to finish, then switch.
+- **Settings → USB mode** is the same switch.
+
+For how the modes differ, see [USB modes](/en/docs/hardware#usb-modes).
 
 ### Home
 
 ![Device web app home: device address and Wi-Fi, current macro, agent prompt](/assets/img/web/home.png "Home")
 
-- The device card shows the device address, the host name `stick-xxxxxx.local`, uptime, firmware version, and build number.
+- The device card shows the device address, the host name `stick-xxxxxx.local`, uptime, firmware version, and build number, plus a line with the current USB mode.
 - **Current macro** is the macro that runs when you click BOOT. When the macro player isn't running, it is marked **BOOT inactive**, with **Start** and **Start on boot** buttons.
+- Keyboard and mouse mode and gamepad mode each remember their own current macro, and the card shows the one for the mode the device is in. If you switch to gamepad mode before choosing a gamepad macro, the card points you to the **Macros** page to create or select one.
 
 ### Macros
 
 ![Macro list: device and microSD card groups, current macro marked BOOT](/assets/img/web/macros.png "Macros")
 
-For editing and running macros, see [Macros](/en/docs/macros).
+- The list shows only the macros that match the current USB mode: keyboard macros in keyboard and mouse mode, gamepad macros in gamepad mode. A notice says how many of the other kind there are, and **Show all** reveals them; a macro of the other kind can be set as current only after you switch to its mode.
+- A new macro takes the device's current mode: in gamepad mode, **New** creates a gamepad macro.
+- Gamepad macros are built in the same block editor, where the toolbox offers **Buttons** and **Sticks** blocks: Press, Mash, Trigger, Stick, Flick, Motion, Circle, Wave and Path, plus Together, which runs several lanes side by side.
+- Gamepad macros also get **Preview**. Without touching the device, the web app runs the macro through the same math as the engine on the device; you can drag the time axis or step frame by frame and see both sticks, both triggers and the buttons held at that moment.
+
+For editing and running macros, see [Macros](/en/docs/macros); for the steps of a gamepad macro, see [Gamepad macros](/en/docs/macros#gamepad-macros).
 
 ### API
 
@@ -87,6 +104,7 @@ For the protocol, see [HTTP API](/en/docs/http-api).
 | Wi-Fi | View saved networks, forget one, add a network and switch to it |
 | Macro player | Toggle start on boot. When on, as soon as the device powers up, clicking BOOT runs the current macro |
 | Pairing | View or remove this browser's pairing |
+| USB mode | Whether the computer sees **Keyboard and mouse** or **Gamepad (XInput)**; pick the other one and click **Switch and restart**. It is the same switch as the two icons in the top bar |
 | Time and time zone | View the device time; set the device time zone to match this computer. See [Time and time zone](/en/docs/hardware#time-and-time-zone) |
 | Screen | Style, brightness, dim when idle, turn off when idle; see [Screen settings](/en/docs/hardware#screen-settings) |
 | Device and firmware | Version and state of each firmware slot, web app version, memory; **Find device** flashes the device's light; **Restart** |
@@ -101,4 +119,4 @@ The **Connect an agent** card on the home page contains a prompt with the device
 
 ## Test run countdown
 
-When you test-run a macro from the web app, the page counts down 3 seconds before pressing keys. Keystrokes go to whatever window is in the foreground, including the browser itself: use those 3 seconds to switch to the window you want to control.
+When you test-run a macro from the web app, the page counts down 3 seconds before pressing keys. Keystrokes go to whatever window is in the foreground, including the browser itself: use those 3 seconds to switch to the window you want to control. A gamepad macro counts down the same way; its input goes to whichever game or program is reading the gamepad.

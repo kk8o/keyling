@@ -4,7 +4,7 @@
 
 **Give your agent a pair of hands**
 
-Turns an ESP32-S3 board into a Wi-Fi-programmable USB keyboard and mouse. Plug it in and it works without drivers; drive it from scripts or AI agents over your LAN. Its screen shows what it is doing, and one press of BOOT stops it.
+Turns an ESP32-S3 board into a Wi-Fi-programmable USB keyboard and mouse. Plug it in and it works without drivers; drive it from scripts or AI agents over your LAN. Its screen shows what it is doing, and one press of BOOT stops it. When you need one, it can switch to an XInput gamepad instead.
 
 [![Release](https://img.shields.io/github/v/release/kk8o/keyling)](https://github.com/kk8o/keyling/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -42,6 +42,16 @@ To the computer, Keyling is an ordinary USB keyboard and mouse: no drivers, no s
 
 Soft glow (default), Minimal and Instrument are built into the firmware; switch them under Settings → Screen in the device web app, with immediate effect. The screen speaks Chinese and English.
 
+## Gamepad mode
+
+Keyling can also switch to being an XInput gamepad (Xbox 360 controller compatible): click the gamepad icon in the device web app's top bar, or run `stick usb xinput`, and the device restarts in about 5 seconds. In this mode the computer sees only the gamepad, with no keyboard or mouse; you can switch back at any time.
+
+- **Gamepad macros**: the same block editor, with blocks for buttons, sticks, triggers, motion inputs and circles; Together runs several lanes in parallel, and Preview steps through a macro frame by frame without the device.
+- **An engine on the device**: stick ramps, circles and button mashing are computed on the device, which evaluates the state each time the computer polls, about 1000 reports per second. Durations can be written in frames.
+- **What it is for**: automating controller input tests for your own game or app, practicing combos in single-player or training modes, or setting up assistive input.
+
+See [Gamepad macros](https://keyling.dev/en/docs/macros#gamepad-macros).
+
 ## Quick start
 
 You need a [Waveshare ESP32-S3-LCD-1.47](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47) (USB-A version) and a computer with desktop Chrome or Edge.
@@ -54,7 +64,7 @@ Step by step: [Quick start](https://keyling.dev/en/docs/quick-start).
 
 ## Agents and the SDK
 
-Copy the "Connect an agent" prompt from the device web app's home page and send it to your agent. It reads the device's own `llms.en.txt`, installs the tools and asks to pair; you click BOOT on the device to allow.
+Copy the "Connect an agent" prompt from the device web app's home page and send it to your agent. It reads the device's own `llms.en.txt`, installs the tools and asks to pair; you click BOOT on the device to allow. The agent can then send keyboard and mouse actions, manage macros and, in gamepad mode, send gamepad actions.
 
 The device serves the install packages itself; the computer provides the runtime and dependencies (it needs [uv](https://docs.astral.sh/uv/)):
 
@@ -105,6 +115,8 @@ Building, signing and updating the firmware over Wi-Fi: `uv run --project host s
 ## Use it responsibly
 
 Keyling types into whatever window is in the foreground. Only operate computers you are allowed to operate, and follow the terms of the software and services you use; before letting an agent run, make sure the right window is in front.
+
+In gamepad mode, input reaches whichever game or program is reading the gamepad. The project does not do in-game automation; whether automated input is allowed in a particular game is up to that game's terms, and many online games forbid it.
 
 ## License
 

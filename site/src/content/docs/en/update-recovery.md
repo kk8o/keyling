@@ -132,6 +132,18 @@ The device web app's files live in storage, separate from the firmware.
 
 Full notes, build IDs and downloads for every release are on [GitHub Releases](https://github.com/kk8o/keyling/releases). To see the version the device is running: `stick info`.
 
+### 0.1.3 (2026-12-09)
+
+Adds gamepad mode: the device can switch to being an XInput gamepad (Xbox 360 controller compatible), and gamepad macros are built in the same block editor as keyboard macros.
+
+- **Gamepad mode**: switch from the top bar of the device web app or **Settings → USB mode**, with `stick usb xinput` on the command line, or with the MCP tool `stick_usb`. The device restarts in about 5 seconds, and the mode survives power cycles. There is no keyboard or mouse in this mode; Windows uses its built-in driver.
+- **Gamepad actions and an on-device engine**: Press, Mash, Trigger, Stick, Flick, Motion, Circle, Wave and Path, plus Together for lanes that run in parallel. Durations are written in milliseconds or frames. Stick ramps, circles and mashing are computed by an engine on the device, which evaluates the state each time the computer polls, about 1000 reports per second; buttons, sticks and triggers that change at the same moment go out in the same report. On the command line, `stick pad` and `stick pad-send`; over MCP, `stick_pad` and `stick_pad_send`.
+- **Gamepad macros**: the block editor gains gamepad blocks, and **Preview** steps through sticks, triggers and buttons frame by frame without the device.
+- **Each mode remembers its own current macro**: keyboard macros are shown and run only in keyboard and mouse mode, gamepad macros only in gamepad mode, and BOOT runs the current macro of the mode the device is in.
+- **The macro interface is now documented**: macros can be created, edited, dry-walked and run over HTTP, MCP, the command line and the Python SDK; see [HTTP API: Macros](/en/docs/http-api#macros).
+- Apps are no longer held up while the screen redraws: stopping a macro from the web app or the host takes effect in about 50 ms, where it could take several hundred with the Soft glow style.
+- New diagnostic commands (Windows): `stick pad-check`, `stick pad-rate`, `stick pad-engine`, `stick pad-latency`.
+
 ### 0.1.2 (2026-12-05)
 
 Several programs on the same computer can share one Keyling to send keys without interrupting each other. The firmware only changed its version number and works the same as 0.1.1; the changes are in the host tools and the SDK.

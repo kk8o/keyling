@@ -1,6 +1,6 @@
 ---
 title: FAQ and troubleshooting
-summary: Common questions and fixes for installation, networking, pairing, the device web app, key presses, macros, agents, updates and recovery.
+summary: Common questions and fixes for installation, networking, pairing, the device web app, key presses, the gamepad, macros, agents, updates and recovery.
 group: reference
 order: 300
 ---
@@ -39,7 +39,7 @@ The official firmware supports only the Waveshare ESP32-S3-LCD-1.47; its pins an
 
 ### Which operating systems are supported
 
-- **The controlled computer**: the device is a standard driverless USB keyboard and mouse.
+- **The controlled computer**: the device is a standard driverless USB keyboard and mouse. Gamepad mode uses XInput, with the driver built into Windows; so far it has been tested only on Windows.
 - **Host tools and the SDK**: currently fully working only on Windows. Post-run verification and loopback self-tests are Windows-only.
 - **Building the firmware from scratch**: so far only done on Windows.
 
@@ -138,12 +138,46 @@ Macros, the host tools and the SDK accept only the standard 87-key set by defaul
 
 The device remembers which keys the computer sees as held. After it reconnects to the computer, it presses and releases those keys once more, and the computer returns to normal.
 
+## Gamepad
+
+### Can it be a keyboard and a gamepad at the same time
+
+No. It is one mode at a time: keyboard and mouse, or gamepad. Switching restarts the device, which takes about 5 seconds, and the mode survives power cycles. For how to switch, see [USB modes](/en/docs/hardware#usb-modes).
+
+### Does the gamepad need a driver
+
+Not on Windows. Gamepad mode is XInput (Xbox 360 controller compatible) and uses the driver built into Windows.
+
+### Device Manager shows two new entries
+
+That is expected. In gamepad mode Windows lists two entries: `Xbox 360 Controller for Windows`, and an HID device that Windows creates for the older DirectInput gamepad interface. The names come from the Windows driver, not from Keyling. Both disappear when you switch back to keyboard and mouse mode. For details, see the "XInput 模式" section of [docs/interfaces.md](https://github.com/kk8o/keyling/blob/main/docs/interfaces.md) on GitHub (in Chinese).
+
+### My keyboard macros disappeared after switching to gamepad mode
+
+The macro list shows only the kind that matches the current mode. Your keyboard macros are still on the device and come back when you switch to keyboard and mouse mode; **Show all** also reveals them. Each mode remembers its own current macro.
+
+### Switching modes says the device is busy
+
+Output is armed, or actions are still queued. Wait for the output to finish, or wrap up with `stick hid-lock`, then switch.
+
+### The stick does nothing in the game, or barely moves
+
+Games usually treat a ring around the stick's center as "not pushed", and small stick values fall inside it. On the **Start** block in the block editor, choose **Dead-zone mapped** (`"deadzone":"xinput"` at the top level of the macro JSON); a push of 0.5 then reads as about half in the game.
+
+### The game occasionally misses a button press
+
+A game reads the gamepad once per frame, and the device can't line up with the game's frames. A button or direction held for only 1 frame can be missed; make it 2 frames or more. The default Press lasts 4 frames. Inputs with a 1-frame window can't be guaranteed to land every time.
+
+### `wrong_usb_mode` error
+
+The action doesn't match the device's USB mode: a keyboard or mouse action was sent in gamepad mode, or a gamepad action in keyboard and mouse mode. Switch with `stick usb hid` or `stick usb xinput`.
+
 ## Macros
 
 ### Clicking BOOT does nothing
 
 - The macro player is not running. Open the device web app; the home page will say so. Click **Start**. You can turn on starting it at boot in **Settings**.
-- No current macro is selected. On the **Macros** page, click **Set as current** on a macro.
+- No current macro is selected. On the **Macros** page, click **Set as current** on a macro. Keyboard and mouse mode and gamepad mode each remember their own current macro, so choose one again the first time you use the other mode.
 - An agent or the CLI has armed output: pressing BOOT is then an emergency stop, and the macro player doesn't receive the click.
 - You just triggered an emergency stop: the status bar shows **App keys paused** and the macro player shows **Hold BOOT to resume**. Hold BOOT for about 1 second to resume; clicks after that run the macro. A click also resumes, but it runs the current macro at the same time.
 - A click takes effect 0.3 seconds after release, so that it can be told apart from a double-click.
@@ -174,7 +208,7 @@ Output is not armed, or the lease has expired. Arm it first: `stick hid-arm`, or
 
 ### `not_mounted` error
 
-The computer hasn't recognized the keyboard and mouse: the device isn't plugged into the computer, the computer is asleep, or the device's USB mode is `serial`.
+The computer hasn't recognized the keyboard and mouse (in gamepad mode, the gamepad): the device isn't plugged into the computer, the computer is asleep, or the device's USB mode is `serial`.
 
 ### JSON arguments fail in PowerShell
 

@@ -1,6 +1,6 @@
 ---
 title: Glossary
-summary: "Terms that recur throughout the docs: kernel, rescue firmware, Wi-Fi setup, pairing, macro, timeline, lease, emergency stop, monitor screen, screen style, and more."
+summary: "Terms that recur throughout the docs: kernel, rescue firmware, Wi-Fi setup, pairing, macro, timeline, lease, emergency stop, monitor screen, gamepad mode, screen style, and more."
 group: reference
 order: 310
 ---
@@ -59,15 +59,31 @@ order: 310
 | Live control | The label the monitor screen shows when the network source is armed or running and no app has set its content: batch progress and seconds left on the lease |
 | Stop panel | The red-bordered panel that covers the screen when output stops: states the reason, keys released |
 
+## Gamepad
+
+| Term | Meaning |
+|---|---|
+| USB mode | What the device is on USB: `hid` keyboard and mouse (the default), `xinput` gamepad, or `serial` debug serial port. One at a time; switching restarts the device. See [USB modes](/en/docs/hardware#usb-modes) |
+| Gamepad mode | USB mode `xinput`: the computer sees an XInput gamepad (Xbox 360 controller compatible) and no keyboard or mouse |
+| XInput | The interface games on Windows use to read gamepads; its driver is built into Windows |
+| Gamepad action | A single gamepad operation described in JSON, such as a press, a stick push, a circle, or a motion input. Gamepad macro steps, `stick pad-send` and the MCP tool `stick_pad_send` share one format |
+| Gamepad engine | The part of the device that works out the gamepad state over time. It evaluates the state each time the computer polls, about 1000 reports per second |
+| Segment | One stretch of change on a gamepad channel (a button, a trigger or a stick): a jump to a value, a ramp, or an oscillation |
+| Frames | One way to write a duration in a gamepad action, such as `"2f"`; converted at 60 frames per second by default |
+| Lane | One of the step sequences placed side by side in a Together block. The lanes start together, and the macro moves on when all of them have finished |
+| Neutral | The gamepad's untouched state: every button released, triggers at zero, sticks centered. The device resets the gamepad to neutral on an emergency stop, when the lease expires, and when a macro is stopped |
+| Dead zone | The ring around a stick's center that games treat as "not pushed". **Dead-zone mapped** makes light stick values register in games |
+
 ## Apps and macros
 
 | Term | Meaning |
 |---|---|
 | App | A Lua program running on the device, with hot reload |
 | Manifest | The `manifest.json` in an app directory: ID, name, entry file, permissions |
-| Macro | A JSON document stored on the device that describes a sequence of keyboard and mouse steps; steps use the same names as HID API actions |
+| Macro | A JSON document stored on the device that describes a sequence of keyboard and mouse steps, or of gamepad steps in a gamepad macro; keyboard macro steps use the same names as HID API actions |
+| Keyboard macro / gamepad macro | The two kinds of macro, told apart by `kind` at the top level. Keyboard macros are shown and run only in keyboard and mouse mode, gamepad macros only in gamepad mode; see [Gamepad macros](/en/docs/macros#gamepad-macros) |
 | Macro player | The app that runs macros, ID `macro` |
-| Current macro | The macro that runs when you click BOOT |
+| Current macro | The macro that runs when you click BOOT. Keyboard and mouse mode and gamepad mode each keep their own |
 | Block editor | The macro editor in the device web app: drag blocks from the toolbox into a stack under **Start** |
 
 ## Host and agents

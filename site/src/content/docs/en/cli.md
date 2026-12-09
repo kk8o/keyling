@@ -131,9 +131,58 @@ The action JSON is passed on standard input because Windows PowerShell 5.1 strip
 
 For every action form, see [API reference: POST /v1/hid](/en/docs/api/hid#post-v1-hid); for the macro-only extensions, see [Macro JSON](/en/docs/macros#macro-json). `hid-send` and `hid-play` accept only the standard 87-key set by default; `--extended` enables F13–F24 and NumLock, for self-tests only.
 
+## Gamepad
+
+These commands need the device in gamepad mode: `stick usb xinput`; see [USB modes](/en/docs/hardware#usb-modes). In gamepad mode the computer sees an XInput gamepad (Xbox 360 controller compatible) and no keyboard or mouse. In the wrong mode, gamepad commands and keyboard and mouse commands alike fail with `wrong_usb_mode`.
+
+You still have to arm before sending (`stick hid-arm`), and wrap up with `stick hid-lock`, which resets the gamepad to neutral and disarms.
+
+| Command | Effect |
+|---|---|
+| `stick pad press\|down\|up <button>` | Press, hold, or let go of a gamepad button. `press` holds for 100 ms by default; change it with `--hold <ms>` |
+| `stick pad trigger <lt\|rt> <value>` | Pull a trigger, 0.0–1.0. With `--hold <ms>` it is released after that long; without it, the trigger stays pulled |
+| `stick pad stick <left\|right> <x> <y>` | Push a stick; x and y each range from −1.0 to 1.0, right and up positive. With `--hold <ms>` it re-centers after that long; without it, the stick stays pushed |
+| `stick pad circle <left\|right> <turns> <ms> [radius]` | Rotate a stick in a circle |
+| `stick pad mash <button> <presses per second> <ms>` | Mash a button |
+| `stick pad neutral` | Reset the gamepad: release every button, zero the triggers, center the sticks |
+| `stick pad state` | Read-only: buttons held, triggers, sticks, plus the rumble and player LED the computer has sent |
+| `stick pad-send <actions>` | Send a list of gamepad actions (JSON) and return when they have finished |
+
+Button names: `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right`.
+
+`pad-send` takes the same action format as the steps of a gamepad macro; see [Gamepad macros](/en/docs/macros#gamepad-macros). The host expands the actions into a timeline. Stick ramps, circles and mashing are then computed on the device by its gamepad engine, so send a whole passage at once rather than frame by frame.
+
+| `pad-send` option | Effect |
+|---|---|
+| `--dry` | Dry run: compute without sending, and list the total duration and what each channel does when |
+| `--replace` | Replace what the device is doing: drop everything still queued, freeze whatever is changing (ramps, circles, mashing) at its current value, and start this batch now, without resetting the gamepad to neutral. `--replace keep` lets whatever is changing carry on |
+| `--fps 30\|60\|120` | The frame rate used for durations written in frames (`"2f"`); 60 by default |
+| `--deadzone xinput` | Map stick values past the XInput dead zone, so that a push of 0.5 reads as about half in a game; by default values are sent as written |
+| `--hold-max <seconds>` | When the actions end with `"until"` (keep going), the command stays running and renews the lease for at most this long (1–600, 60 by default); Ctrl+C or the time limit disarms and resets the gamepad |
+
+Example: switch to gamepad mode, press A, send a motion input followed by a circle, then switch back to keyboard and mouse.
+
+```powershell
+stick usb xinput        # the device restarts, about 5 seconds
+stick hid-arm 60
+stick pad press a
+'[{"motion":"left","seq":"236","hit":"x"},{"wait":"20f"},{"circle":"right","turns":1,"dur":2000},{"neutral":true}]' | stick pad-send -
+stick hid-lock
+stick usb hid
+```
+
+The diagnostic commands are Windows-only: they read the gamepad state back through XInput on the computer the device is plugged into. They arm and disarm on their own, and the computer does receive real gamepad input.
+
+| Command | Effect |
+|---|---|
+| `stick pad-check` | Press every button, pull the triggers and push the sticks one by one, and check that the computer reads the same |
+| `stick pad-rate` | Report rate: how many new reports per second the computer reads, with intervals and jitter. `--mode usb` (the default) measures the USB polling rate, `timeline` the update rate when a timeline moves a stick, and `passive` only listens |
+| `stick pad-engine` | Acceptance test for the gamepad engine: whether changes at the same moment land in the same report, whether any button edge is lost, whether a slow ramp stays continuous, the report rate while circling, and whether replacing leaves the gamepad where it is |
+| `stick pad-latency` | Latency: how long from sending a command until the device replies, and until the computer reads the change |
+
 ## Macros
 
-`stick macro ls|get|put|select|plan|run|stop|rm`: list, download, validate and upload, set as current, dry-walk (report what each step would send, steps per round and roughly how long, without pressing keys), run, stop, delete. See [Macros](/en/docs/macros).
+`stick macro ls|get|put|select|plan|run|stop|rm`: list, download, validate and upload, set as current, dry-walk (report what each step would send, steps per round and roughly how long, without pressing keys), run, stop, delete. The same commands handle keyboard macros and gamepad macros; `ls` lists only the kind that matches the device's current USB mode unless you add `--all`. See [Macros](/en/docs/macros).
 
 ## Apps
 
@@ -173,7 +222,7 @@ All `stick` output is UTF-8.
 | `stick boot rescue\|kernel` | Switch to the rescue firmware or the kernel and reboot | |
 | `stick rollback` | Go back to the other kernel slot | |
 | `stick confirm` | Confirm a pending kernel | |
-| `stick usb hid\|serial` | Switch USB mode and reboot | |
+| `stick usb hid\|xinput\|serial` | Switch USB mode and reboot: keyboard and mouse, gamepad, or debug serial; see [USB modes](/en/docs/hardware#usb-modes) | |
 | `stick keygen` | Generate a firmware signing key | Requires the repository |
 | `stick build kernel\|rescue` | Build firmware | Requires the repository and ESP-IDF |
 | `stick deploy` | Build and update the kernel over Wi-Fi | Requires the repository and ESP-IDF |

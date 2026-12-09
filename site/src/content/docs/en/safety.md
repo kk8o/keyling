@@ -15,6 +15,8 @@ To the computer, Keyling is a real keyboard and mouse. The keystrokes it sends a
 
 The device is only responsible for executing on time. What to press and which window is in front are up to you, your macros, or your agent. The mechanisms below make sure that output is visible, can be stopped at any moment, and that the device lets go on its own when something goes wrong on the host.
 
+In gamepad mode the computer sees a real gamepad and no keyboard or mouse. Gamepad input doesn't depend on the foreground window: any game or program reading the gamepad receives it. Everything on this page applies in gamepad mode too.
+
 ## Arming and leases
 
 Keyboard and mouse commands from the network are disarmed by default.
@@ -35,6 +37,7 @@ Apps on the device are a separate source. An app must declare the `hid` permissi
 
 - It takes effect the moment the button goes down. It doesn't wait for release or for gesture detection.
 - It clears the queue, releases all keys and mouse buttons, and disarms.
+- In gamepad mode it resets the gamepad to neutral: every button released, triggers at zero, sticks centered. The same happens when the lease expires, when USB is disconnected, and before a normal restart.
 - That press does not count as a click, does not count as allowing or denying a pairing, and does not enter Wi-Fi setup no matter how long you hold it.
 
 After an emergency stop:
@@ -63,6 +66,8 @@ The monitor screen shows only input that has already been sent; see [Monitor scr
 ## Stuck keys on the computer
 
 If the device restarts, crashes, or is unplugged while holding keys down, the computer may keep thinking those keys are pressed. The device records which keys the computer sees as held: after reconnecting, it presses and releases them once more. Before a normal restart, it releases everything first.
+
+Gamepad mode doesn't need this: when the gamepad reconnects, the computer treats it as a new gamepad that starts out neutral.
 
 ## Limits and rate limits
 
@@ -112,12 +117,12 @@ See [Updates and recovery](/en/docs/update-recovery) for details.
 ## Limits of the project
 
 - Not yet implemented: physical confirmation, an audit log of operations, disabling keys at the firmware level.
-- No in-game automation.
+- No in-game automation. Gamepad mode only sends, on time, the input you have laid out, for controller input testing, practice and assistive input. Whether automated input is allowed in a particular game is up to that game's terms, and many online games forbid it.
 - The hardware layer does not imitate humans, recognize UI, or check the foreground window: those belong to the [software-layer SDK](/en/docs/sdk) and the agents that use it.
 - Host tools and agents never handle Wi-Fi passwords; see [Wi-Fi setup and networking](/en/docs/wifi).
 
 When you use it:
 
-- Only control computers you are authorized to control, and follow the terms of the software and services you use.
+- Only control computers you are authorized to control, and follow the terms of the software and services you use, including those of games.
 - Before letting an agent run, make sure the foreground window is the right one.
 - Tell people around you: one press of BOOT stops it.

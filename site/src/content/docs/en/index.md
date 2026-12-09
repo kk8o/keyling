@@ -11,6 +11,7 @@ Keyling is open-source firmware and host tools for the Waveshare ESP32-S3-LCD-1.
 
 - Plug it in over USB and the computer sees an ordinary keyboard and mouse. No drivers needed.
 - Connect it to Wi-Fi and scripts or AI agents can press keys and move the mouse over the local network.
+- When you need a gamepad, switch it to gamepad mode and the computer sees an XInput gamepad (Xbox 360 controller compatible). It is one mode at a time: in gamepad mode there is no keyboard or mouse.
 - The device runs timelines on schedule. Output must be armed first, and one press of the BOOT button stops it at any time.
 
 Two ways to use it:
@@ -20,6 +21,8 @@ Two ways to use it:
 | Macros | Macros are stored on the device and run with a click of BOOT. Nothing needs to run on the computer |
 | Live control | An agent or script sends keyboard and mouse actions over Wi-Fi, through the `stick` command line, the MCP server, or the HTTP API |
 
+Both work in gamepad mode too: gamepad macros are stored on the device, and an agent or script can send gamepad actions over Wi-Fi.
+
 The device only presses keys on time. Which keys to press and which window is in the foreground are up to you, your macro, or your agent.
 
 ## Components
@@ -27,7 +30,7 @@ The device only presses keys on time. Which keys to press and which window is in
 | Part | Where | What it does |
 |---|---|---|
 | Rescue firmware | Device | Wi-Fi, Wi-Fi setup, updates, logs, minimal UI. Always present, rarely updated |
-| Kernel | Device | USB keyboard and mouse, display, microSD card, app management, Lua runtime, device web app |
+| Kernel | Device | USB keyboard and mouse and gamepad mode, display, microSD card, app management, Lua runtime, device web app |
 | Apps | Device storage | Lua apps with hot reload. The macro player is one of them |
 | Device web app | Device storage | Open the device address in a browser: macro editing, API testing, settings |
 | Host tools | Computer | The `stick` command line and the `stick-mcp` MCP server, with matching features |
@@ -48,6 +51,7 @@ The repository, command line, protocol headers, and device IDs keep the early co
 | Manage the device from a browser | [Device web app](/en/docs/device-web) |
 | Update the firmware, or recover a device that won't boot | [Updates and recovery](/en/docs/update-recovery) |
 | Write a macro and run it with BOOT | [Macros](/en/docs/macros) |
+| Use the device as a gamepad and build gamepad macros | [USB modes](/en/docs/hardware#usb-modes), [Gamepad macros](/en/docs/macros#gamepad-macros) |
 | Understand the risks and safeguards first | [Safety and limits](/en/docs/safety) |
 | Let an AI agent operate my computer | [Connect an AI agent](/en/docs/agent) |
 | Click and type by screen coordinates, and check the foreground window | [Software-layer SDK](/en/docs/sdk) |

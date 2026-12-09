@@ -1,6 +1,6 @@
 ---
 title: Device and screen
-summary: Board specs, the screens the device shows, screen style and brightness, time and time zone, the indicator light, every BOOT button gesture, the microSD card, and the two USB modes.
+summary: Board specs, the screens the device shows, screen style and brightness, time and time zone, the indicator light, every BOOT button gesture, the microSD card, and the USB modes (keyboard and mouse, gamepad, serial).
 group: start
 order: 20
 ---
@@ -30,7 +30,7 @@ Landscape, 320×172. The home screen and the monitor screen fill the whole scree
 | Screen | When it appears |
 |---|---|
 | Home screen | Normally: time, date, and network status; the Soft glow style also shows the IP address |
-| Monitor screen | During keyboard and mouse output, covering the whole screen; see below |
+| Monitor screen | During keyboard and mouse or gamepad output, covering the whole screen; see below |
 | Stop panel | After an emergency stop or when an app stops, with the reason |
 | System screens | Boot, Wi-Fi setup, pairing requests, receiving updates, find device, restarting |
 | Toasts | One-off events: paired, update written, rolled back, app error, and so on |
@@ -129,7 +129,7 @@ The LED only reports safety and faults. It is normally off.
 
 | Light | Meaning |
 |---|---|
-| Steady amber | Keyboard and mouse output in progress |
+| Steady amber | Output in progress: keyboard and mouse, or the gamepad in gamepad mode |
 | Slow amber flash | Rescue mode: the device is running rescue firmware |
 | Blue breathing | Wi-Fi setup in progress |
 | Fast cyan flash | Receiving an update |
@@ -157,7 +157,7 @@ These take priority over apps and cannot be changed.
 
 | When | Action | Effect |
 |---|---|---|
-| While armed, during output, or while the computer still has keys held down | Press | **Emergency stop**: the moment the button goes down, clears the queue, releases all keys and mouse buttons, and disarms, without waiting for gesture detection |
+| While armed, during output, or while the computer still has keys held down | Press | **Emergency stop**: the moment the button goes down, clears the queue, releases all keys and mouse buttons, and disarms, without waiting for gesture detection. In gamepad mode, the gamepad is reset to neutral |
 | While a pairing request is shown | Click / double-click | Allow / deny |
 | Within the 2 seconds the boot screen shows **Press BOOT for rescue** | Press | Enters rescue firmware |
 | Before plugging in USB | Hold, then plug in | Enters the chip's download mode, for installing firmware and unbricking |
@@ -208,14 +208,20 @@ Use `stick sd ls|get|put|rm`; see [The stick command line](/en/docs/cli). On the
 
 ## USB modes
 
-The chip has only one USB interface, so keyboard and mouse and USB serial cannot exist at the same time.
+The chip has only one USB interface, so the device is a keyboard and mouse, a gamepad, or a USB serial port: one at a time.
 
 | Mode | What appears on USB | Notes |
 |---|---|---|
-| `hid` | Keyboard, mouse, media keys, absolute pointer | Kernel default. The USB serial port disappears; updates, logs, and screenshots all go over Wi-Fi |
-| `serial` | USB serial console | For debugging the kernel. Keyboard and mouse are unavailable |
+| `hid` | Keyboard, mouse, media keys, absolute pointer | Keyboard and mouse mode, the kernel default. The USB serial port disappears; updates, logs, and screenshots all go over Wi-Fi |
+| `xinput` | One XInput gamepad (Xbox 360 controller compatible): 15 buttons, two triggers, two sticks | Gamepad mode. No keyboard or mouse, and no USB serial port; only [gamepad macros](/en/docs/macros#gamepad-macros) are shown and can run |
+| `serial` | USB serial console | For debugging the kernel. Keyboard, mouse, and gamepad are all unavailable |
 
-- Switch with `stick usb hid` or `stick usb serial`; the device then restarts.
-- Rescue firmware always keeps the USB serial port and provides no keyboard or mouse.
-- The computer sees the device as `Keyling HID`, USB VID `303A`, PID `82F0`, with the device ID as its serial number.
+- To switch between keyboard and mouse and gamepad, use the keyboard and gamepad icons at the right of the device web app's top bar, or **Settings → USB mode**; on the command line, `stick usb hid` or `stick usb xinput`; over MCP, `stick_usb`. The device then restarts, which takes about 5 seconds. There is no button on the device for switching.
+- Serial mode can't be selected in the device web app; use `stick usb serial`.
+- The mode is stored on the device and survives restarts and power cycles until you switch again. Switching goes over Wi-Fi, so you can always switch back from gamepad mode even though it has no keyboard or mouse.
+- The device refuses to switch while output is armed or actions are still queued, and reports `busy`. Wrap up with `stick hid-lock` first, or wait for the queue to drain.
+- Rescue firmware always keeps the USB serial port and provides no keyboard, mouse, or gamepad.
+- In keyboard and mouse mode, the computer sees the device as `Keyling HID`, USB VID `303A`, PID `82F0`, with the device ID as its serial number.
+- In gamepad mode, Windows uses its built-in driver, so there is nothing to install. Device Manager lists the device as `Xbox 360 Controller for Windows`; that name comes from the Windows driver. The device's home screen shows a **Gamepad** badge, and the monitor screen reads **Gamepad mode**.
+- Arming, leases, and the emergency stop work the same way in gamepad mode; whenever output stops, the gamepad is reset to neutral. See [Safety and limits](/en/docs/safety#emergency-stop).
 - The absolute pointer maps only to the computer's primary display. Targets on secondary displays are handled by the [software-layer SDK](/en/docs/sdk).

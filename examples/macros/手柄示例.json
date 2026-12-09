@@ -1,0 +1,69 @@
+{
+  "name": "手柄示例",
+  "kind": "gamepad",
+  "mode": "once",
+  "author": "hand",
+  "rev": 1,
+  "note": "手柄模式的示例：左摇杆往前推 2 秒，同时右摇杆转一圈、连按 A，最后回中。先在游戏控制器设置（joy.cpl）或手柄测试页里看效果。",
+  "steps": [
+    {
+      "btn": "a",
+      "dur": "4f",
+      "label": "按一下 A"
+    },
+    {
+      "wait": "30f"
+    },
+    {
+      "together": [
+        [
+          {
+            "stick": "left",
+            "dir": "up",
+            "dur": "6f",
+            "ease": "smooth",
+            "label": "往前走"
+          },
+          {
+            "wait": 2000
+          },
+          {
+            "stick": "left",
+            "x": 0,
+            "y": 0,
+            "dur": "6f"
+          }
+        ],
+        [
+          {
+            "circle": "right",
+            "turns": 1,
+            "dur": 2000,
+            "r": 0.7
+          }
+        ],
+        [
+          {
+            "mash": "a",
+            "hz": 5,
+            "dur": 2000
+          }
+        ]
+      ]
+    },
+    {
+      "motion": "left",
+      "seq": "236",
+      "step": "2f",
+      "hit": "x",
+      "label": "搓招 236 + X"
+    },
+    {
+      "wait": "20f"
+    },
+    {
+      "neutral": true,
+      "label": "回中"
+    }
+  ]
+}

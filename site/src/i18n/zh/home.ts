@@ -3,13 +3,13 @@
 export default {
   meta: {
     title: '键灵 Keyling · 给 Agent 一双手',
-    description: '键灵 Keyling 是开源的 USB 键盘鼠标固件与主机工具：插上电脑免驱可用，连上 Wi-Fi 由脚本或 AI Agent 驱动。按时间线准时执行，输出可核对，随时急停。',
+    description: '键灵 Keyling 是开源的 USB 键盘鼠标固件与主机工具：插上电脑免驱可用，连上 Wi-Fi 由脚本或 AI Agent 驱动，也能切换成 XInput 手柄。按时间线准时执行，输出可核对，随时急停。',
   },
   hero: {
     chip: '开源 · MIT',
     fwChip: '固件 {version}',
     titleHtml: '给 Agent <em>一双手</em>',
-    lead: '键灵 Keyling 把一块 ESP32-S3 开发板变成 Wi-Fi 可编程的 USB 键盘鼠标。插上电脑免驱可用，由脚本或 AI Agent 经局域网驱动。',
+    lead: '键灵 Keyling 把一块 ESP32-S3 开发板变成 Wi-Fi 可编程的 USB 键盘鼠标：插上电脑免驱可用，由脚本或 AI Agent 经局域网驱动。需要时还能切换成 XInput 手柄。',
     install: '在线安装',
     docs: '阅读文档',
     github: 'GitHub',
@@ -39,8 +39,8 @@ export default {
     ],
   },
   use: {
-    eyebrow: '三种用法',
-    title: '宏键盘、Agent 的手、可编程设备',
+    eyebrow: '四种用法',
+    title: '宏键盘、Agent 的手、可编程设备，还有手柄',
     macro: {
       title: '宏键盘',
       text: '在设备网页的积木编辑器里拼出点按、打字、等待、点击与重复，保存到设备。单击 BOOT 运行，双击换下一个。',
@@ -50,7 +50,7 @@ export default {
     },
     agent: {
       title: 'Agent 的手',
-      textHtml: 'MCP 服务 <code>stick-mcp</code> 把设备状态、键盘鼠标动作、宏、监视页与截屏交给 Agent。工具与命令行一一对应。',
+      textHtml: 'MCP 服务 <code>stick-mcp</code> 把设备状态、键盘鼠标与手柄动作、宏、监视页与截屏交给 Agent。工具与命令行一一对应。',
       tagsLabel: '工具示例',
       agent: '接入 AI Agent',
       sdk: '软件层 SDK',
@@ -63,6 +63,16 @@ export default {
       http: 'HTTP 接口',
       cli: '命令行',
     },
+    pad: {
+      title: '手柄',
+      text: '切到手柄模式，电脑认到的是一个 XInput 手柄（与 Xbox 360 手柄兼容），这时没有键盘鼠标。按键、摇杆与扳机同样用积木编排：给自己的游戏或程序做手柄输入测试，在单机或训练模式里练连招，或做辅助输入。很多联机游戏禁止自动输入，用之前先看条款。',
+      tagsLabel: '积木示例',
+      tags: ['按一下 A', '搓招 236', '转圈 1 圈', '同时'],
+      macros: '手柄宏',
+      macrosHref: '/docs/macros#手柄宏',
+      usb: 'USB 模式',
+      usbHref: '/docs/hardware#usb-模式',
+    },
   },
   web: {
     eyebrow: '设备网页',
@@ -72,6 +82,7 @@ export default {
     fullSize: '看原图',
     pages: {
       edit: { name: '积木编辑器', alt: '积木编辑器：左边积木箱，中间是「开始」下面的一串积木，右边是 JSON', text: '拖放积木：键盘、鼠标、等待、重复。可以录键、对照 JSON 字段名，随时试运行。' },
+      editPad: { name: '手柄宏', alt: '积木编辑器里的手柄宏：「同时」积木里几条轨从上到下排开，下面是预览条', text: '手柄宏的积木箱是手柄按键与摇杆。「同时」让几条轨一起做，「预览」不连设备，逐帧看摇杆、扳机与按键。' },
       macros: { name: '宏', alt: '宏列表：设备上四个宏、TF 卡上一个，当前宏带 BOOT 标记', text: '设备与 TF 卡上的宏。设为当前的那个由 BOOT 运行。' },
       home: { name: '首页', alt: '首页：设备地址与 Wi-Fi、当前宏、接入 Agent 的提示语', text: '设备状态、当前宏，以及一段可以直接复制给 Agent 的接入提示。' },
       api: { name: '接口', alt: '接口页：左边是接口列表，右边是 /v1/info 的返回', text: '全部接口的说明，可以在线发请求、看返回。' },
@@ -130,6 +141,7 @@ export default {
     rescue: { title: '恢复固件与救砖', textHtml: '恢复固件常驻，内核连续崩溃 3 次自动切入。按住 BOOT 插上 USB 进入芯片的下载模式，任何时候都能重装。' },
     sd: { title: 'TF 卡大宏', textHtml: '时间线文件放在 TF 卡上，设备边读边播，不经网络。单个文件最大 16 MB。' },
     web: { title: '设备自带网页', textHtml: '浏览器打开设备地址：编辑宏、在线调试接口、修改设置。同时提供主机工具安装包与给 Agent 的 <code>llms.txt</code>。' },
+    pad: { title: '设备上的手柄引擎', textHtml: '手柄模式下，摇杆的滑动、转圈与连发由设备里的小引擎算：电脑每来取一次报告就求值一次，约每秒 1000 份。时长可以按帧写，「同时」里几条轨并行，编辑器不连设备就能逐帧预览。' },
   },
   start: {
     eyebrow: '三步上手',
@@ -177,7 +189,7 @@ stick_hid_disarm  {}`,
       board: { th: '开发板', tdHtml: '微雪 ESP32-S3-LCD-1.47，USB-A 版' },
       chip: { th: '芯片', tdHtml: 'ESP32-S3R8，双核，8 MB PSRAM，16 MB Flash' },
       screen: { th: '屏幕', tdHtml: '1.47 寸，172×320，ST7789<small>默认横屏 320×172：状态栏 24 像素，应用区 320×148</small>' },
-      usb: { th: 'USB', tdHtml: 'USB-A 插头，芯片原生 USB<small>复合 HID：键盘、鼠标、多媒体键、绝对指针</small>' },
+      usb: { th: 'USB', tdHtml: 'USB-A 插头，芯片原生 USB<small>键盘鼠标模式：复合 HID（键盘、鼠标、多媒体键、绝对指针）。手柄模式：XInput（与 Xbox 360 手柄兼容），这时没有键盘鼠标。切换要重启设备</small>' },
       wireless: { th: '无线', tdHtml: 'Wi-Fi，2.4 GHz' },
       storage: { th: '存储扩展', tdHtml: 'TF 卡槽，FAT 文件系统，支持热插拔' },
       io: { th: '指示与按键', tdHtml: '一颗 RGB 灯珠；BOOT 键' },

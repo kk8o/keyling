@@ -3,6 +3,7 @@
 // 用无头 Edge / Chrome 经 DevTools 协议按桌面显示器的尺寸（1440×900）逐页截图，存到 site/public/assets/img/web/（英文版在 web/en/）。
 // 只用 Node 内置模块（Node 22 起自带 WebSocket）。浏览器用临时的用户目录，不碰你自己的浏览器资料。
 //
+// 每种语言截两轮：键盘鼠标模式一套（首页、宏、编辑器、接口、设置、说明），手柄模式另截手柄宏的编辑器（edit-pad.png）。
 // 用法（仓库根目录，先 `stick www build`）：node site/tools/web_shots.mjs [--lang zh|en]（不写就中英各出一套）
 //   环境变量 BROWSER 可指定浏览器的可执行文件。
 import { spawn, spawnSync } from 'node:child_process';
@@ -31,6 +32,14 @@ const shotsFor = (en) => [
     js: `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${en ? 'Send' : '发送'}'))?.click()` },
   { name: 'settings', hash: '#/settings' },
   { name: 'guide', hash: '#/guide' },
+];
+
+// 手柄模式（假设备 --usb xinput）下另截的：手柄宏的积木编辑器，打开预览、时间轴拖到 1.2 秒（三条轨都在动）
+const padShotsFor = (en) => [
+  { name: 'edit-pad', hash: `#/edit/fs/${encodeURIComponent(en ? 'Walk in a circle' : '绕圈走')}`,
+    js: `(async () => { [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '${en ? 'Preview' : '预览'}')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const s = document.querySelector('.bk-pv input[type=range]'); if (s) { s.value = 1200; s.dispatchEvent(new Event('input', { bubbles: true })); } })()` },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,17 +110,19 @@ async function cdp(wsUrl) {
   return { send, evaluate, close: () => ws.close() };
 }
 
-async function shoot(lang) {
+async function shoot(lang, usb = 'hid') {
   const en = lang === 'en';
   const OUT = en ? path.join(OUT_ZH, 'en') : OUT_ZH;
   if (!fs.existsSync(path.join(REPO, 'web', 'dist', 'manifest.json'))) throw new Error('web/dist 不在：先 stick www build');
   fs.mkdirSync(OUT, { recursive: true });
-  for (const port of [FAKE_PORT, WEB_PORT, CDP_PORT]) {
-    if (!await portFree(port)) throw new Error(`端口 ${port} 被占着（上次没退干净的假设备或浏览器？）先结束那个进程`);
+  for (const port of [FAKE_PORT, WEB_PORT, CDP_PORT]) {   // 上一轮的浏览器退得慢：最多等 15 秒
+    let free = false;
+    for (let i = 0; i < 30 && !(free = await portFree(port)); i++) await sleep(500);
+    if (!free) throw new Error(`端口 ${port} 被占着（上次没退干净的假设备或浏览器？）先结束那个进程`);
   }
 
   // 1. 假设备（装好宏播放器与示例宏后打印 ready）
-  const fake = run('uv', ['run', '--project', 'host', 'python', 'site/tools/shots_fake.py', '--port', String(FAKE_PORT), '--key', KEY, '--lang', lang]);
+  const fake = run('uv', ['run', '--project', 'host', 'python', 'site/tools/shots_fake.py', '--port', String(FAKE_PORT), '--key', KEY, '--lang', lang, '--usb', usb]);
   let err = '';
   fake.stderr.on('data', (d) => { err += d; });
   await new Promise((ok, bad) => {
@@ -141,7 +152,7 @@ async function shoot(lang) {
   await page.evaluate(`localStorage.setItem('stick.key', '${KEY}'); localStorage.setItem('stick.lang', '${lang}')`);
 
   console.log(`-- ${lang} → ${path.relative(REPO, OUT)}`);
-  for (const shot of shotsFor(en)) {
+  for (const shot of (usb === 'xinput' ? padShotsFor : shotsFor)(en)) {
     const s = { ...DESKTOP, ...shot };
     const scale = s.scale || SCALE;
     const metrics = (height) => page.send('Emulation.setDeviceMetricsOverride', { width: s.w, height, deviceScaleFactor: scale, mobile: !!s.mobile });
@@ -164,6 +175,7 @@ async function shoot(lang) {
     fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
     console.log(`${s.name}.png  ${s.w}×${h} @${scale}x  ${(fs.statSync(file).size / 1024).toFixed(0)} KB`);
   }
+  try { await page.send('Browser.close'); } catch {}   // 让浏览器自己退：只杀启动它的那个进程不一定带得走（12-09 留下过占着调试端口的 Edge）
   page.close();
   cleanup();
   await sleep(500);
@@ -177,6 +189,8 @@ async function main() {
     if (!['zh', 'en'].includes(lang)) throw new Error(`--lang 只认 zh / en：${lang}`);
     await shoot(lang);
     await sleep(1500);   // 等上一轮的进程树退干净、端口放出来
+    await shoot(lang, 'xinput');   // 再起一台手柄模式的假设备，截手柄宏的编辑器
+    await sleep(1500);
   }
 }
 

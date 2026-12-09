@@ -69,6 +69,7 @@ While the macro runs, the device shows the [monitor screen](/en/docs/hardware#mo
 ## Next steps
 
 - All macro blocks, loop mode and limits: [Macros](/en/docs/macros)
+- Switch the device to a gamepad and build gamepad macros with blocks: [Gamepad macros](/en/docs/macros#gamepad-macros)
 - Let an AI agent drive the device: [Connect an AI agent](/en/docs/agent)
 - Leases, emergency stop and the pairing key: [Safety and limits](/en/docs/safety)
 - The screen, every BOOT button gesture, and screen settings: [Device and screen](/en/docs/hardware)

@@ -3,13 +3,13 @@
 export default {
   meta: {
     title: 'Keyling · Give your agent a pair of hands',
-    description: 'Keyling is open-source USB keyboard-and-mouse firmware and host tools: no drivers, driven over Wi-Fi by scripts or AI agents. Timelines run on time, output can be verified, and you can stop it at any moment.',
+    description: 'Keyling is open-source USB keyboard-and-mouse firmware and host tools: no drivers, driven over Wi-Fi by scripts or AI agents, with an XInput gamepad mode. It runs on time, output is verifiable, and one press stops it.',
   },
   hero: {
     chip: 'Open source · MIT',
     fwChip: 'Firmware {version}',
     titleHtml: 'Give your agent <em>a pair of hands</em>',
-    lead: 'Keyling turns an ESP32-S3 board into a USB keyboard and mouse you can program over Wi-Fi. Plug it into a computer and it works without drivers, driven by scripts or AI agents over your local network.',
+    lead: 'Keyling turns an ESP32-S3 board into a USB keyboard and mouse you can program over Wi-Fi. Plug it into a computer and it works without drivers, driven by scripts or AI agents over your local network. When you need one, it can switch to an XInput gamepad instead.',
     install: 'Install',
     docs: 'Read the docs',
     github: 'GitHub',
@@ -39,8 +39,8 @@ export default {
     ],
   },
   use: {
-    eyebrow: 'Three ways to use it',
-    title: 'Macro keyboard, agent hands, programmable device',
+    eyebrow: 'Four ways to use it',
+    title: 'Macro keyboard, agent hands, programmable device, and a gamepad',
     macro: {
       title: 'Macro keyboard',
       text: 'Snap together taps, typing, waits, clicks and repeats in the block editor of the device web app, then save to the device. Click BOOT to run; double-click to switch to the next macro.',
@@ -50,7 +50,7 @@ export default {
     },
     agent: {
       title: 'Hands for your agent',
-      textHtml: 'The <code>stick-mcp</code> MCP server gives an agent device status, keyboard and mouse actions, macros, the monitor screen and screenshots. Every tool matches a CLI command.',
+      textHtml: 'The <code>stick-mcp</code> MCP server gives an agent device status, keyboard, mouse and gamepad actions, macros, the monitor screen and screenshots. Every tool matches a CLI command.',
       tagsLabel: 'Example tools',
       agent: 'Connect an AI agent',
       sdk: 'Software-layer SDK',
@@ -63,6 +63,16 @@ export default {
       http: 'HTTP API',
       cli: 'CLI',
     },
+    pad: {
+      title: 'Gamepad',
+      text: 'Switch to gamepad mode and the computer sees an XInput gamepad (Xbox 360 controller compatible) instead of a keyboard and mouse. You sequence buttons, sticks and triggers with the same blocks: automate controller input tests for your own game or app, practice combos in single-player or training modes, or set up assistive input. Many online games forbid automated input, so check their terms first.',
+      tagsLabel: 'Example blocks',
+      tags: ['press A', 'motion 236', 'circle 1 turn', 'together'],
+      macros: 'Gamepad macros',
+      macrosHref: '/docs/macros#gamepad-macros',
+      usb: 'USB modes',
+      usbHref: '/docs/hardware#usb-modes',
+    },
   },
   web: {
     eyebrow: 'Device web app',
@@ -72,6 +82,7 @@ export default {
     fullSize: 'View full size',
     pages: {
       edit: { name: 'Block editor', alt: 'Block editor: the toolbox on the left, the blocks under Start in the middle, the JSON on the right', text: 'Drag and drop blocks for keyboard, mouse, waits and repeats. Record keys, show the JSON field names, and test-run at any time.' },
+      editPad: { name: 'Gamepad macro', alt: 'A gamepad macro in the block editor: a Together block with its lanes stacked one under another, and the preview strip below', text: 'Gamepad macros get Buttons and Sticks blocks in the toolbox. Together runs several lanes at once, and Preview steps through sticks, triggers and buttons frame by frame without the device.' },
       macros: { name: 'Macros', alt: 'Macro list: four macros on the device and one on the microSD card, with a BOOT badge on the current macro', text: 'Macros on the device and the microSD card. BOOT runs the one set as current.' },
       home: { name: 'Home', alt: 'Home page: device address and Wi-Fi, current macro, and the prompt for connecting an agent', text: 'Device status, the current macro, and a prompt you can copy straight to an agent.' },
       api: { name: 'API', alt: 'API page: the endpoint list on the left and the response from /v1/info on the right', text: 'Docs for every endpoint, with live requests and responses.' },
@@ -130,6 +141,7 @@ export default {
     rescue: { title: 'Rescue firmware and unbricking', textHtml: 'The rescue firmware is always installed and takes over after 3 kernel crashes in a row. Hold BOOT while plugging in USB to enter the chip’s download mode and reinstall at any time.' },
     sd: { title: 'Large macros on microSD', textHtml: 'Put timeline files on the microSD card and the device plays them as it reads, without the network. Up to 16 MB per file.' },
     web: { title: 'Built-in web app', textHtml: 'Open the device’s address in a browser to edit macros, try the API and change settings. It also serves the host tools package and an <code>llms.en.txt</code> for agents.' },
+    pad: { title: 'A gamepad engine on the device', textHtml: 'In gamepad mode a small engine on the device works out stick ramps, circles and button mashing: it evaluates the state every time the computer polls, about 1000 reports per second. Durations can be written in frames, lanes run in parallel inside a Together block, and the editor previews a macro frame by frame without the device.' },
   },
   start: {
     eyebrow: 'Get started in three steps',
@@ -177,7 +189,7 @@ stick_hid_disarm  {}`,
       board: { th: 'Board', tdHtml: 'Waveshare ESP32-S3-LCD-1.47, USB-A version' },
       chip: { th: 'Chip', tdHtml: 'ESP32-S3R8, dual-core, 8 MB PSRAM, 16 MB flash' },
       screen: { th: 'Display', tdHtml: '1.47-inch, 172×320, ST7789<small>Landscape 320×172 by default: 24-pixel status bar, 320×148 app area</small>' },
-      usb: { th: 'USB', tdHtml: 'USB-A plug, native USB on the chip<small>Composite HID: keyboard, mouse, media keys, absolute pointer</small>' },
+      usb: { th: 'USB', tdHtml: 'USB-A plug, native USB on the chip<small>Keyboard and mouse mode: composite HID (keyboard, mouse, media keys, absolute pointer). Gamepad mode: XInput (Xbox 360 controller compatible), with no keyboard or mouse. Switching restarts the device</small>' },
       wireless: { th: 'Wireless', tdHtml: 'Wi-Fi, 2.4 GHz' },
       storage: { th: 'Storage', tdHtml: 'microSD card slot, FAT file system, hot-pluggable' },
       io: { th: 'Light and buttons', tdHtml: 'One RGB LED; BOOT button' },

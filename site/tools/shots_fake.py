@@ -107,6 +107,27 @@ PAINT_EN = {"name": "Paint test",
                        "画车架": "Draw frame", "画车轮": "Draw wheels", "画鹈鹕": "Draw pelican"}}
 CURRENT = {"zh": "填单", "en": "Fill form"}
 
+# 手柄模式的截图（--usb xinput）用的手柄宏：名字、备注、标签按语言
+PAD_TEXT = {"zh": ("绕圈走", "左摇杆往前走、右摇杆转视角，同时连按 A。", "起手", "跳一下"),
+            "en": ("Walk in a circle", "Walk forward with the left stick, turn the camera with the right, and tap A.", "Opener", "Jump")}
+PAD_CURRENT = {"zh": "绕圈走", "en": "Walk in a circle"}
+
+
+def pad_samples(lang: str) -> list:
+    name, note, l1, l2 = PAD_TEXT[lang]
+    walk = {"name": name, "kind": "gamepad", "mode": "once", "author": "blocks", "rev": 1, "note": note, "steps": [
+        {"motion": "left", "seq": "236", "step": "2f", "hit": "x", "label": l1}, {"wait": "20f"},
+        {"together": [
+            [{"stick": "left", "dir": "up", "r": 0.8, "dur": "5f", "ease": "smooth"}, {"wait": 2000},
+             {"flick": "left", "dir": "down", "dur": "6f"}],
+            [{"circle": "right", "turns": 2, "dur": 2000, "r": 0.6}],
+            [{"mash": "a", "hz": 10, "dur": 1500}, {"trigger": "rt", "value": 1, "dur": 300}]]},
+        {"btn": "b", "dur": "4f", "label": l2}, {"neutral": True}]}
+    combo = {"name": "连招" if lang == "zh" else "Combo", "kind": "gamepad", "mode": "loop", "author": "agent", "rev": 3, "steps": [
+        {"motion": "left", "seq": "236", "hit": "x"}, {"wait": "12f"}, {"motion": "left", "seq": "623", "hit": "y"},
+        {"wait": "30f"}, {"neutral": True}]}
+    return [walk, combo]
+
 
 def _relabel(steps: list, names: dict) -> None:
     for st in steps:
@@ -116,7 +137,7 @@ def _relabel(steps: list, names: dict) -> None:
             _relabel(st["steps"], names)
 
 
-def seed(url: str, key: bytes, lang: str = "zh") -> None:
+def seed(url: str, key: bytes, lang: str = "zh", dev=None, usb: str = "hid") -> None:
     c = Client(url, key, timeout=10)
     ops.push(c, "apps/macro", start=True, settle=0.2)             # 宏播放器装上并启动
     ops.auto(c, macro.APP_ID)                                     # 开机自动启动
@@ -132,6 +153,12 @@ def seed(url: str, key: bytes, lang: str = "zh") -> None:
         doc = {"name": name, "mode": mode, "author": "blocks", "rev": 1, "note": note, "steps": steps}
         webops.macro_put(c, doc=doc, sd=(where == "sd"))
     webops.macro_select(c, CURRENT[lang])
+    for doc in pad_samples(lang):                                 # 手柄宏哪种模式下都能放上去
+        webops.macro_put(c, doc=doc)
+    if usb == "xinput":                                           # 手柄模式：相当于切过去重启了一次，再选手柄宏
+        dev.usb_mode = dev.usb_nvs = "xinput"
+        dev.macro_boot()
+        webops.macro_select(c, PAD_CURRENT[lang])
 
 
 def main() -> None:
@@ -139,6 +166,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--key", required=True, help="64 位十六进制；截图脚本把同一把写进浏览器")
     ap.add_argument("--lang", choices=["zh", "en"], default="zh", help="示例宏与设备屏幕语言")
+    ap.add_argument("--usb", choices=["hid", "xinput"], default="hid", help="USB 模式：xinput 截手柄模式的页面")
     a = ap.parse_args()
     key = bytes.fromhex(a.key)
 
@@ -159,7 +187,7 @@ def main() -> None:
     srv = fake.make_server(dev, port=a.port)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        seed(f"http://127.0.0.1:{a.port}", key, a.lang)
+        seed(f"http://127.0.0.1:{a.port}", key, a.lang, dev, a.usb)
         print(json.dumps({"ready": True, "port": a.port, "id": DEV_ID}), flush=True)
         while True:
             time.sleep(3600)

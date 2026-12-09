@@ -69,6 +69,7 @@ order: 10
 ## 下一步
 
 - 宏的全部积木、循环模式与限制：[宏](/docs/macros)
+- 把设备切成手柄，用积木写手柄宏：[手柄宏](/docs/macros#手柄宏)
 - 让 AI Agent 驱动设备：[接入 AI Agent](/docs/agent)
 - 租约、急停与配对密钥：[安全与边界](/docs/safety)
 - 屏幕、BOOT 键的全部手势与屏幕设置：[设备与屏幕](/docs/hardware)

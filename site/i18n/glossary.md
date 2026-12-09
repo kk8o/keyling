@@ -70,6 +70,18 @@
 | 手柄按键 / 摇杆（积木箱分类） | Buttons / Sticks |
 | 推到 / 用 … 毫秒（摇杆积木，滑过去） / 死区 / 力度 / 限制在圆内 | to / over … ms / dead zone / push / keep inside circle |
 | 扳机 / 摇杆 / 十字键 | trigger / stick / D-pad |
+| 键盘鼠标模式（USB 模式 hid，与手柄模式相对） | keyboard and mouse mode |
+| 手柄动作（JSON，手柄宏的步骤、`stick pad-send`、`stick_pad_send` 同一套） | gamepad action |
+| 手柄引擎（设备里按时刻算出手柄状态的部分） | gamepad engine；首页标题写 a gamepad engine on the device |
+| 通道（一个键、一个扳机或一根摇杆） / 片段（通道上的一段变化） | channel / segment |
+| 过渡（滑过去） / 振荡 | ramp / oscillation（时间线记录的 curve 值 `ramp` / `osc` 不译） |
+| 回中（正文：键全松、扳机归零、摇杆回 0） | reset to neutral；名词 neutral。积木名仍是 Reset pad；单指摇杆写 re-center |
+| 接管（同一条通道后开始的片段） / 替换（时间线 `replace`） | take over / replace |
+| 上报频率 / 轮询率 | report rate / polling rate |
+| 震动 / 玩家灯（电脑发给手柄的） | rumble / player LED |
+| 连招 / 搓招（正文） | combo / motion input（积木名仍是 Motion） |
+| 手柄输入测试 / 辅助输入 | controller input testing / assistive input |
+| 设备管理器（Windows） | Device Manager |
 | 动作 | action |
 | 时间线 | timeline |
 | 绝对指针 | absolute pointer |
