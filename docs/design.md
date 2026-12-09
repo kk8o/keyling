@@ -69,7 +69,7 @@ ROM 下载模式   芯片固化，刷不坏；按住 BOOT 插 USB，救砖用
 - 截屏：PSRAM 里一份完整帧缓冲，`snap` 直接复制；`/v1/ui` 导出 LVGL 对象树（位置、文字）。
 - 系统字符串集中在一张表，构建时截字体子集嵌进固件（`tools/gen_font.py`，四档；另有只含数字的 72 号展示字号与 C 风格的等宽子集，只在内核）；完整中文字库是存储区一份 TTF（`/fs/fonts/cjk.ttf`），tiny_ttf 按需画字。
 - LVGL 的内存分配走 PSRAM（`stick_display/lv_mem_psram.c`），内部内存留给 Wi-Fi、任务栈与写 Flash 的代码。
-- LVGL 与系统界面在 core 1 的界面任务；Lua 在 core 1 另一个低优先级任务，操作界面时持 LVGL 锁；Wi-Fi 在 core 0。
+- LVGL 与系统界面在 core 1 的界面任务；Lua 在 core 1 另一个任务，优先级和界面任务相同（4，两边按节拍轮流；12-09 之前是 3，界面重画会把它挡住几百毫秒，见 `docs/pad-actions.md` 第 13 节），低于 HID 输出任务与 TinyUSB（5），操作界面时持 LVGL 锁；Wi-Fi 在 core 0。
 - 灯珠只给内核报安全与故障，不开放给应用。
 - 背光 GPIO48 PWM：空闲调暗、再久关闭；系统页或安全标识出现时点亮。
 

@@ -26,7 +26,11 @@
 static const char *TAG = "lua";
 
 #define TASK_STACK   (32 * 1024)
-#define TASK_PRIO    3           // 低于 LVGL 任务（esp_lvgl_port 默认 4）
+// 和 LVGL 任务同级（esp_lvgl_port 默认 4），两边按节拍轮流；低于 HID 输出任务与 TinyUSB（5）。
+// 原来是 3（低于界面任务）：界面风格 b 重画一次占核 1 约 50–60 ms，HID 持续输出时描边一直在动，Lua 就一直排着——
+// 手柄宏运行中回调最长隔 2.7 秒，经播放器停下要 54–602 ms；同级后 38–50 ms（站长 12-09 定，docs/pad-actions.md 第 13 节）。
+// 代价：Lua 回调忙的时候界面动画跟着慢（回调有 200 ms 时限）
+#define TASK_PRIO    4
 #define TASK_CORE    1
 #define QUEUE_LEN    16
 #define HOOK_COUNT   1000        // 每 1000 条指令看一次时间

@@ -517,7 +517,7 @@ JSON，UTF-8。成功 `{"ok":true,...}`；失败 HTTP 状态码 + `{"ok":false,"
 
 ### 运行时规则
 
-- 一个 Lua 任务（core 1，优先级低于 LVGL 任务），应用的回调全在这个任务里串行执行：顶层、定时器、按键、消息、`on_stop`。
+- 一个 Lua 任务（core 1，优先级 4：和 LVGL 任务同级、按节拍轮流，低于 HID 输出任务；12-09 由 3 提上来，原因见 `docs/pad-actions.md` 第 13 节），应用的回调全在这个任务里串行执行：顶层、定时器、按键、消息、`on_stop`。
 - 沙盒：只开 `base`（去掉 `dofile` `loadfile` `load` 的二进制块、`collectgarbage` 只留 `count`）、`string`、`table`、`math`、`utf8`、`coroutine`；没有 `io` `os` `debug` `package`。`require(name)` 只从应用自己目录读 `<name>.lua`。
 - 超时：每次进入 Lua（顶层或一次回调）限 200 毫秒，顶层限 1000 毫秒；超时抛 `timeout` 错误。
 - 内存：每个应用上限 2 MB（PSRAM），超了抛 `not enough memory`。
