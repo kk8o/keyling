@@ -298,6 +298,13 @@ function hid.ready() return py.hid_ready() end
 function hid.busy() return py.hid_busy() end
 function hid.paused() return py.hid_paused() end
 function hid.usb() return py.hid_usb() end
+function hid.clear() return py.hid_clear() end
+-- 应用目录里的模块：只有 pad.lua（docs/lua.md：require 只从应用自己的目录读）
+local _mods = {}
+function require(name)
+  if _mods[name] == nil then _mods[name] = py.require(name) or true end
+  return _mods[name]
+end
 monitor = {set = function(t) chk(py.monitor(t)) end, clear = function() py.monitor(nil) end,
            visible = function() return true end}
 sys = {uptime_ms = function() return py.now() end, id = function() return "stick-fake01" end,
@@ -385,6 +392,14 @@ class Sim:
                 return None, f"bad_action: button {a[0]}"
             return (len(a[0]) // 6 if kind == "play" else None), None
 
+        def hid_clear():          # 清掉自己排着的（假的队列只记时间：清到现在）
+            sim.hid_log.append((sim.now, "clear"))
+            sim.busy_until = sim.now
+            return 0
+
+        def lua_require(name):
+            return sim.lua.execute((APP / f"{name}.lua").read_text(encoding="utf-8"))
+
         def monitor(t):
             if t is None:
                 sim.mon = None
@@ -469,6 +484,7 @@ class Sim:
             "hid": hid_call, "hid_ready": lambda: sim.ready and not sim.locked,
             "hid_busy": lambda: sim.now < sim.busy_until,
             "hid_paused": lambda: sim.paused, "hid_usb": lambda: sim.usb, "lang": lambda: sim.lang,
+            "hid_clear": hid_clear, "require": lua_require,
             "monitor": monitor, "now": lambda: sim.now,
             "log": lambda lvl, *a: sim.logs.append(f"{lvl} " + " ".join(str(x) for x in a)),
         }
@@ -765,35 +781,92 @@ def test_lua_long_names_kept_whole():
     assert s.mon["line2"] == "一二三四五六七八"
 
 
-# ---- 手柄宏（kind gamepad，USB 模式 xinput；12-09） ----
+# ---- 手柄宏（kind gamepad，USB 模式 xinput；docs/pad-actions.md） ----
 GAMEPAD = {"name": "连招", "kind": "gamepad", "steps": [
-    {"btn": "a", "ms": 80}, {"trigger": "rt", "value": 1}, {"stick": "left", "x": 1, "y": 0, "ms": 32},
-    {"btn_down": "LB"}, {"btn_up": "lb"}, {"neutral": True}]}
+    {"btn": "a", "dur": 80, "label": "起手"}, {"trigger": "rt", "value": 1}, {"stick": "left", "x": 1, "y": 0, "dur": 32},
+    {"btn_down": "LB"}, {"btn_up": "lb"}, {"wait": 400}, {"neutral": True}]}
 KB = {"name": "保存", "steps": [{"tap": "S", "mods": ["ctrl"]}]}
 
 
-def _plays(s):
-    return [hidtl.decode(x[2]) for x in s.hid_log if x[1] == "play"]
+def _pad_recs(s):
+    """假 hid 收到的全部手柄记录（按入队先后接起来）。"""
+    return [r for x in s.hid_log if x[1] == "play" for r in hidtl.decode(x[2])]
 
 
-def test_lua_gamepad_macro_runs_as_pad_records():
+def test_lua_gamepad_macro_plays_expanded_records():
     s = Sim(fs={"连招.json": GAMEPAD}, usb="xinput")
     assert s.kv["cur"]["name"] == "连招"
     s.msg({"cmd": "run"})
-    s.advance(2000)
-    plays = _plays(s)
-    assert [r.op for r in plays[0]] == [hidtl.OP_PAD_DOWN, hidtl.OP_PAD_UP] and plays[0][1].dt == 80
-    assert plays[0][0].a == hidtl.PAD_BUTTONS["a"]
-    assert (plays[1][0].op, plays[1][0].a, plays[1][0].b) == (hidtl.OP_PAD_TRIGGER, 1, 255)
-    stick = plays[2]                                  # 32 ms：每 8 ms 一步，共 4 步（8 条记录），最后到 (1, 0)
-    assert len(stick) == 8 and stick[-2].op == hidtl.OP_PAD_STICK_X
-    assert hidtl.stick_value(stick[-2].b, stick[-2].c) == 32767 and hidtl.stick_value(stick[-1].b, stick[-1].c) == 0
-    assert [r.dt for r in stick[0::2]] == [0, 8, 8, 8]
-    assert plays[3][0].op == hidtl.OP_PAD_DOWN and plays[4][0].op == hidtl.OP_PAD_UP
-    assert plays[5][0].op == hidtl.OP_RELEASE_ALL
+    s.advance(1500)
+    want = hidtl.from_pad_actions(GAMEPAD["steps"], macro=True)
+    assert _pad_recs(s) == want                       # 播放器发出去的就是主机展开的那一串（分几次入队，接起来相同）
+    plays = [x for x in s.hid_log if x[1] == "play"]
+    assert plays[0][0] == 0                                                 # 一开始就把提前量以内的都发了
     done = s.evs("done")[-1]
-    assert done["sent_keys"] == 6
+    assert done["sent_keys"] == 7 and 480 <= done["ms"] <= 600             # 7 个动作组（按下 / 松开各算一个），一轮 512 ms
+    assert s.evs("step")[0]["label"] == "起手"
     assert not any(x[1] in ("tap", "down", "up") for x in s.hid_log)
+
+
+def test_lua_gamepad_loop_rounds_are_continuous():
+    doc = {"kind": "gamepad", "mode": "loop", "steps": [{"btn": "a", "dur": 100}, {"wait": 100}]}
+    s = Sim(fs={"点.json": doc}, usb="xinput")
+    s.msg({"cmd": "run", "rounds": 3})
+    s.advance(1000)
+    recs = _pad_recs(s)
+    assert recs == hidtl.from_pad_actions(doc["steps"], macro=True) * 3     # 三轮首尾相接：一轮末尾的 NOP 接下一轮
+    assert sum(r.dt for r in recs) == 600 and s.evs("done")[-1]["rounds"] == 3
+    # 每条记录都在它的时刻之前入队（跨过轮与轮的交界也一样）：队列空了再来的记录设备只能从「现在」排起，
+    # 轮与轮之间会停一下（12-09 真机回读到约 100 ms）
+    t = 0
+    for at, kind, data in [x for x in s.hid_log if x[1] == "play"]:
+        for r in hidtl.decode(data):
+            t += r.dt
+            assert at <= t, (at, t)
+    done = s.evs("done")[-1]
+    assert done["sent_keys"] == 6 and 590 <= done["ms"] <= 700
+
+
+def test_lua_gamepad_long_macro_is_sent_in_pieces_ahead_of_time():
+    doc = {"kind": "gamepad", "steps": [{"repeat": 120, "steps": [{"btn": "a", "dur": 50}, {"wait": 50}]}]}
+    s = Sim(fs={"长.json": doc}, usb="xinput")
+    s.msg({"cmd": "run"})
+    s.advance(12500)
+    plays = [x for x in s.hid_log if x[1] == "play"]
+    assert len(plays) > 10 and plays[-1][0] > 6000                          # 边走边发，不是一次全入队
+    t = 0
+    for at, _kind, data in plays:
+        for r in hidtl.decode(data):
+            t += r.dt
+            assert t - 5100 <= at <= t, (at, t)                             # 每条都在自己的时刻之前、且不早过提前量
+    assert _pad_recs(s) == hidtl.from_pad_actions(doc["steps"], macro=True)
+    assert s.evs("done")[-1]["sent_keys"] == 240
+
+
+def test_lua_gamepad_stop_clears_and_centres():
+    doc = {"kind": "gamepad", "steps": [{"btn_down": "a"}, {"circle": "right", "turns": 4, "dur": 4000}, {"btn_up": "a"}]}
+    s = Sim(fs={"转.json": doc}, usb="xinput")
+    s.msg({"cmd": "run"})
+    s.advance(300)
+    s.msg({"cmd": "stop"})
+    s.advance(50)
+    tail = [x for x in s.hid_log if x[0] >= 300]
+    assert tail[0][1] == "clear"                                            # 先清掉自己排着的
+    assert hidtl.decode(tail[1][2])[0].op == hidtl.OP_RELEASE_ALL           # 再回中
+    st = s.evs("stopped")[-1]
+    assert st["why"] == "host" and st["sent_keys"] == 2                     # 按下 A、开始转圈：两个动作已到点
+    assert not any(x[1] == "up" for x in s.hid_log)
+
+
+def test_lua_gamepad_until_runs_until_stopped():
+    doc = {"kind": "gamepad", "steps": [{"stick": "left", "dir": "up"}, {"mash": "a", "dur": "until"}]}
+    s = Sim(fs={"跑.json": doc}, usb="xinput")
+    s.msg({"cmd": "run"})
+    s.advance(3000)
+    assert not s.evs("done") and s.mon["state"] == "running" and "一直做下去" in s.mon["line2"]
+    s.msg({"cmd": "stop"})
+    s.advance(50)
+    assert s.evs("stopped")[-1]["sent_keys"] == 2
 
 
 def test_lua_kind_must_match_usb_mode():
@@ -828,12 +901,17 @@ def test_lua_double_click_cycles_only_same_kind():
     assert k.kv["cur"]["name"] == "c 撤销"
 
 
-def test_lua_stop_centres_pad():
-    s = Sim(fs={"跳.json": {"kind": "gamepad", "mode": "loop", "steps": [{"btn_down": "a"}, {"wait": 500}]}}, usb="xinput")
-    s.msg({"cmd": "run"})
-    s.advance(100)
-    s.msg({"cmd": "stop"})
+def test_lua_gamepad_plan_and_errors():
+    s = Sim(fs={"连招.json": GAMEPAD}, usb="xinput")
+    s.msg({"cmd": "plan", "name": "连招", "trace": 5})
     s.advance(50)
-    assert _plays(s)[-1][0].op == hidtl.OP_RELEASE_ALL
-    assert not any(x[1] == "up" for x in s.hid_log)
-
+    ev = s.evs("plan")[-1]
+    assert ev["ok"] and ev["kind"] == "gamepad" and ev["total"] == 7 and ev["est_ms"] == 512
+    assert ev["trace"][0] == "0 ms  a  按下" and "left  ramp 到 32767, 0 用 32" in ev["trace"][3]
+    s.msg({"cmd": "plan", "doc": {"kind": "gamepad", "steps": [{"btn": "a", "ms": 60}]}})
+    s.advance(50)
+    bad = s.evs("plan")[-1]
+    assert bad["ok"] is False and "ms" in bad["message"]
+    s.msg({"cmd": "plan", "doc": {"steps": [{"btn": "a"}]}})
+    s.advance(50)
+    assert "键盘宏里不能有手柄步骤" in s.evs("plan")[-1]["message"]

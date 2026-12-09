@@ -14,9 +14,18 @@
 local REC = "<I2BBbb"                    -- 时间线记录：dt, op, a, b, c（docs/lua.md 5.9）
 local OP_WHEEL, OP_ABS_X, OP_MOVETO, ABS_MAX = 6, 9, 10, 32767
 local OP_RELEASE_ALL = 7
--- 手柄（USB 模式 xinput，docs/interfaces.md 第 8 节「XInput 模式」）：手柄宏的步骤都转成这些时间线记录
-local OP_PAD_DOWN, OP_PAD_UP, OP_PAD_TRIGGER, OP_PAD_STICK_X, OP_PAD_STICK = 11, 12, 13, 14, 15
-local PAD_TAP_MS, PAD_MS_MAX, GLIDE_MS = 60, 5000, 8   -- btn 默认按住、btn / stick 的 ms 上限、stick 平滑推的步长
+-- 手柄宏（USB 模式 xinput，docs/pad-actions.md）：步骤就是手柄动作，pad.lua 把整轮展开成时间线的手柄记录
+--（规则同主机 hidtl.from_pad_actions，对照样例逐字节相同）；设备上的手柄引擎按时刻执行，这里边算边发。
+local pad = require("pad")
+-- 手柄记录最多提前这么久入队（不到这么长的宏一开始就整个入队）。要比 Lua 回调可能被拖住的时间长得多：
+-- 记录晚到，设备只能从「现在」排起，循环宏的轮与轮之间就会停一下。12-09 真机：监视页开着、手柄引擎在出报告时
+-- Lua 任务几乎拿不到处理器（界面任务优先级在它上面、同一个核）——4 秒里回调只跑了 9 次，最长隔 2.7 秒，
+-- 一次 hid.play 最长 2 秒；提前 250 ms / 1.5 秒时轮与轮之间随机停 20–150 ms。
+-- 提前多少不影响停下：停下时 hid.clear 立即清掉还没执行的
+local PAD_LEAD_MS = 5000
+local PAD_SHOW_MS = 1000                 -- 运行中屏幕最多这么久画一次（名称、轮次变得再快也不多画，step 事件照发）
+local PAD_TICK_MS = 40                   -- 多久补一次货、刷新一次进度
+local REL_ALL = string.pack(REC, 0, OP_RELEASE_ALL, 0, 0, 0)   -- 时间线 RELEASE_ALL：xinput 模式里是手柄回中
 local usb = hid.usb or function() return "hid" end      -- 这次开机的 USB 模式（内核 0.1.2 之后才有）
 local function want_kind() return usb() == "xinput" and "gamepad" or "keyboard" end
 local POLL_MS = 10                       -- 等 HID 队列空的查询间隔
@@ -49,19 +58,15 @@ for i = 1, 12 do KEYS87["F" .. i] = true end
 local MODS = set("ctrl shift alt gui rctrl rshift ralt rgui")
 local BUTTONS = set("left right middle back forward")
 local MEDIA = set("volume_up volume_down mute play_pause next prev stop brightness_up brightness_down")
-local TOP = set("name kind mode author rev note steps")   -- 顶层只认这些字段（v 另外给改法）
+local TOP = set("name kind fps deadzone mode author rev note steps")   -- 顶层只认这些字段（v 另外给改法；fps、deadzone 只用于手柄宏）
 local AUTHORS = set("blocks agent hand")
--- 手柄键 → XInput 按键字的位（同 host/stick/hidtl.py 的 PAD_BUTTONS；不分大小写）
-local PAD_BITS = {dpad_up = 0, dpad_down = 1, dpad_left = 2, dpad_right = 3, start = 4, back = 5, ls = 6, rs = 7,
-                  lb = 8, rb = 9, guide = 10, a = 12, b = 13, x = 14, y = 15}
-local PAD_KINDS = set("btn btn_down btn_up trigger stick neutral")
-local COMMON_KINDS = set("wait repeat")
+-- 手柄宏的步骤（只为键盘宏里写了它们时报错；手柄宏整个交给 pad.lua 查）
+local PAD_KINDS = set("btn btn_down btn_up mash trigger stick flick motion circle wave path neutral together")
 
 -- 每种步骤除了自己的字段还能带什么（别的字段一律不认，同结构 additionalProperties: false）
 local KINDS = {"tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
-               "wait", "repeat", "btn", "btn_down", "btn_up", "trigger", "stick", "neutral"}
-local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n label"), ["repeat"] = set("steps label"),
-               btn = set("ms label"), trigger = set("value label"), stick = set("x y ms label")}
+               "wait", "repeat"}
+local EXTRA = {tap = set("mods label"), down = set("mods label"), click = set("n label"), ["repeat"] = set("steps label")}
 local LABEL_ONLY = set("label")
 for _, k in ipairs(KINDS) do EXTRA[k] = EXTRA[k] or LABEL_ONLY end
 
@@ -156,27 +161,6 @@ local function check_leaf(k, s)
     if not int_in(v, -127, 127) or v == 0 then return nil, k .. " 要是 ±127 以内、不为 0 的整数" end
   elseif k == "wait" then
     return check_wait(v)
-  elseif k == "btn" or k == "btn_down" or k == "btn_up" then
-    local b = type(v) == "string" and v:lower()
-    if not (b and PAD_BITS[b]) then return nil, k .. " 要写手柄键（a b x y lb rb ls rs start back guide dpad_*）" end
-    s[k] = b
-    if k == "btn" and s.ms ~= nil and not int_in(s.ms, 0, PAD_MS_MAX) then return nil, "btn 的 ms 要是 0–5000 的整数" end
-  elseif k == "trigger" then
-    local t = type(v) == "string" and v:lower()
-    if t ~= "lt" and t ~= "rt" then return nil, "trigger 只认 lt / rt" end
-    s.trigger = t
-    if type(s.value) ~= "number" or s.value < 0 or s.value > 1 then return nil, "扳机的 value 要是 0–1 的数" end
-  elseif k == "stick" then
-    local d = type(v) == "string" and v:lower()
-    if d ~= "left" and d ~= "right" then return nil, "stick 只认 left / right" end
-    s.stick = d
-    for _, ax in ipairs({"x", "y"}) do
-      local n = s[ax]
-      if type(n) ~= "number" or n < -1 or n > 1 then return nil, "摇杆的 " .. ax .. " 要是 −1–1 的数" end
-    end
-    if s.ms ~= nil and not int_in(s.ms, 0, PAD_MS_MAX) then return nil, "stick 的 ms 要是 0–5000 的整数" end
-  elseif k == "neutral" then
-    if v ~= true then return nil, "neutral 写 true" end
   end
   return true
 end
@@ -193,6 +177,11 @@ local function check(steps, depth, path, st, yield)
     local p = path .. "[" .. (i - 1) .. "]"
     local k = kind(s)
     if not k then
+      if type(s) == "table" then
+        for f in pairs(s) do
+          if PAD_KINDS[f] then return nil, p .. "：键盘宏里不能有手柄步骤 " .. f .. "（手柄宏顶层写 \"kind\":\"gamepad\"）" end
+        end
+      end
       local old = type(s) == "table" and (s.key ~= nil and "key" or s.type ~= nil and "type" or s.scroll ~= nil and "scroll")
       if old then return nil, p .. "：" .. old .. " 改成 " .. RENAMED[old] end
       return nil, p .. "：不认识的步骤"
@@ -208,10 +197,6 @@ local function check(steps, depth, path, st, yield)
     if lb ~= nil and (type(lb) ~= "string" or #lb > LABEL_MAX) then
       return nil, p .. "：label 要是字符串，最多 " .. LABEL_MAX .. " 字节"
     end
-    if not COMMON_KINDS[k] then   -- 宏的种类与步骤合不合（同主机、网页）
-      if st.kind == "gamepad" and not PAD_KINDS[k] then return nil, p .. "：手柄宏里不能有键盘鼠标步骤 " .. k end
-      if st.kind ~= "gamepad" and PAD_KINDS[k] then return nil, p .. "：键盘宏里不能有手柄步骤 " .. k .. "（手柄宏顶层写 \"kind\":\"gamepad\"）" end
-    end
     if k == "repeat" then
       local r = s["repeat"]
       if not int_in(r, 1, 1000) then return nil, p .. "：repeat 要是 1–1000 的整数" end
@@ -226,8 +211,6 @@ local function check(steps, depth, path, st, yield)
       local v = s[k]
       if k == "wait" then ms = ms + (type(v) == "table" and (v[1] + v[2]) // 2 or v)
       elseif k == "text" then ms = ms + 30 * #v
-      elseif k == "btn" then ms = ms + math.max(8, s.ms or PAD_TAP_MS) + 8
-      elseif k == "stick" then ms = ms + math.max(8, s.ms or 0)
       else ms = ms + 20 * (s.n or 1) end
     end
   end
@@ -338,7 +321,7 @@ local function prepare(doc, name)
   if type(doc) ~= "table" then return nil, name .. " 不是 JSON 对象" end
   if doc.v ~= nil then return nil, name .. "：删掉顶层的 v（宏 JSON 不带版本字段）" end
   for k in pairs(doc) do
-    if not TOP[k] then return nil, name .. "：多余字段 " .. tostring(k) .. "（只认 name kind mode author rev note steps）" end
+    if not TOP[k] then return nil, name .. "：多余字段 " .. tostring(k) .. "（只认 name kind fps deadzone mode author rev note steps）" end
   end
   local mkind = doc.kind
   if mkind == nil then mkind = "keyboard" end
@@ -358,6 +341,16 @@ local function prepare(doc, name)
   end
   if doc.note ~= nil and not (type(doc.note) == "string" and #doc.note <= NOTE_MAX) then
     return nil, name .. "：note 要是字符串，最长 " .. NOTE_MAX .. " 字节"
+  end
+  if mkind == "gamepad" then              -- 手柄宏：整轮展开成手柄记录（查错也在这里，同主机、网页）
+    if type(doc.steps) ~= "table" or #doc.steps == 0 then return nil, name .. "：steps：要是非空数组" end
+    local c, why = pad.compile(doc.steps, {fps = doc.fps, deadzone = doc.deadzone, macro = true}, slicer())
+    if not c then return nil, name .. "：" .. ((why:find("^fps") or why:find("^deadzone")) and "" or "steps：") .. why end
+    if c.count > OBJ_MAX then return nil, name .. "：步骤对象超过 " .. OBJ_MAX .. " 个（repeat、同时本身也算）" end
+    return {doc = doc, kind = mkind, mode = mode, total = #doc.steps, est = c.ms, objs = c.count, pad = c}
+  end
+  if doc.fps ~= nil or doc.deadzone ~= nil then
+    return nil, name .. "：fps、deadzone 只用于手柄宏（顶层写 \"kind\":\"gamepad\"）"
   end
   local st = {objs = 0, kind = mkind}
   local total, est = check(doc.steps, 0, "steps", st, slicer())
@@ -507,19 +500,6 @@ local function combo(key, mods)
   return table.concat(t, "+")
 end
 
--- ---- 手柄步骤 → 时间线记录（只在 USB 模式 xinput 能执行） ----
-local function sb(v) return v > 127 and v - 256 or v end      -- 0–255 → string.pack 的 b（有符号）
-local function rec(dt, op, a, b, c) return string.pack(REC, dt, op, a or 0, sb(b or 0), sb(c or 0)) end
-local function axis(v)                                          -- −1–1 → −32768–32767（同 hidtl.stick_raw）
-  return v >= 0 and math.floor(v * 32767 + 0.5) or math.floor(v * 32768 + 0.5)
-end
-local function stick_recs(dt, side, x, y)                       -- PAD_STICK_X + PAD_STICK：一帧把摇杆推到 (x, y)
-  local ux, uy = axis(x) & 0xFFFF, axis(y) & 0xFFFF
-  return rec(dt, OP_PAD_STICK_X, side, ux & 0xFF, ux >> 8) .. rec(0, OP_PAD_STICK, side, uy & 0xFF, uy >> 8)
-end
-local PAD_CAP = {a = "A", b = "B", x = "X", y = "Y", lb = "LB", rb = "RB", ls = "LS", rs = "RS", start = "Start",
-                 back = "Back", guide = "Guide", dpad_up = "十字↑", dpad_down = "十字↓", dpad_left = "十字←", dpad_right = "十字→"}
-
 -- 执行一步（载入时已检查、规范化过）：经 r.hid 入队 HID 动作，返回 (之后要等的毫秒, 说明)
 local function exec(r, s)
   local H = r.hid
@@ -566,36 +546,6 @@ local function exec(r, s)
   elseif k == "hwheel" then               -- Lua 没有 hid.hwheel：发一条时间线 WHEEL（c = 横向，向右为正）
     H.play(string.pack(REC, 0, OP_WHEEL, 0, 0, v))
     return 0, "横向滚轮 " .. v
-  elseif k == "btn" then                  -- 按下、按住 ms（设备另守 4 ms 帧下限）、松开：一批两条
-    local bit = PAD_BITS[v]
-    H.play(rec(0, OP_PAD_DOWN, bit) .. rec(s.ms or PAD_TAP_MS, OP_PAD_UP, bit))
-    return 0, "手柄 " .. PAD_CAP[v]
-  elseif k == "btn_down" then
-    H.play(rec(0, OP_PAD_DOWN, PAD_BITS[v]))
-    return 0, "按住手柄 " .. PAD_CAP[v]
-  elseif k == "btn_up" then
-    H.play(rec(0, OP_PAD_UP, PAD_BITS[v]))
-    return 0, "松开手柄 " .. PAD_CAP[v]
-  elseif k == "trigger" then
-    H.play(rec(0, OP_PAD_TRIGGER, v == "rt" and 1 or 0, math.floor(s.value * 255 + 0.5)))
-    return 0, (v == "rt" and "右扳机 " or "左扳机 ") .. math.floor(s.value * 100 + 0.5) .. "%"
-  elseif k == "stick" then                -- 带 ms：从当前位置每 8 ms 推一步，线性插值到目标（同 hidtl.from_pad_actions）
-    local side = v == "right" and 1 or 0
-    local p = r.pos[v]
-    local n = (s.ms or 0) // GLIDE_MS
-    local parts = {}
-    for j = 1, n - 1 do
-      local f = j / n
-      parts[#parts + 1] = stick_recs(#parts == 0 and 0 or GLIDE_MS, side, p[1] + (s.x - p[1]) * f, p[2] + (s.y - p[2]) * f)
-    end
-    parts[#parts + 1] = stick_recs(#parts == 0 and 0 or GLIDE_MS, side, s.x, s.y)
-    H.play(table.concat(parts))
-    r.pos[v] = {s.x, s.y}
-    return 0, string.format("%s %.2f, %.2f", v == "right" and "右摇杆" or "左摇杆", s.x, s.y)
-  elseif k == "neutral" then
-    H.play(rec(0, OP_RELEASE_ALL))
-    r.pos = {left = {0, 0}, right = {0, 0}}
-    return 0, "手柄回中"
   end
   local msg = "不认识的步骤"   -- 不写成整行 error("…")：假设备把那种行当成顶层出错
   error(msg, 0)
@@ -640,9 +590,9 @@ local function where_text(r)
 end
 
 local function release_all(r)
-  if want_kind() == "gamepad" then         -- 手柄模式：松开全部手柄键、扳机归零、摇杆回中（键盘函数会抛 wrong_usb_mode）
-    pcall(hid.play, rec(0, OP_RELEASE_ALL))
-    if r then r.pos = {left = {0, 0}, right = {0, 0}} end
+  if want_kind() == "gamepad" then         -- 手柄模式：清掉自己排着还没执行的记录（内核 0.1.2 之后才有 hid.clear），
+    if hid.clear then pcall(hid.clear) end -- 再回中：松开全部手柄键、扳机归零、摇杆回中（键盘函数会抛 wrong_usb_mode）
+    pcall(hid.play, REL_ALL)
     return
   end
   pcall(hid.up, "all")
@@ -652,12 +602,23 @@ local function release_all(r)
   end
 end
 
+-- 手柄宏已发出的动作数：做完的轮数 × 一轮的动作数 + 这一轮里时刻已到的（提前入队、停下时被清掉的不算）
+local function pad_sent(r)
+  local c, n = r.m.pad, 0
+  local el = sys.uptime_ms() - r.t0
+  for i = 1, r.s_round > r.round and #c.chunks or r.next - 1 do   -- 已经在发下一轮的话，这一轮的都发了
+    if not c.filler[i] and c.times[i] <= el then n = n + 1 end
+  end
+  return (r.round - 1) * c.acts + n
+end
+
 local function halt(why)
   local r = run
   if not r then return end
   run = nil
   if r.t then r.t:cancel() end
-  settle(r)                              -- 急停清掉的不算；主机 / 单击停下时队列里剩的照样发完，算上
+  if r.pad then r.sent = paused() and r.sent or pad_sent(r)
+  else settle(r) end                     -- 急停清掉的不算；主机 / 单击停下时队列里剩的照样发完，算上
   release_all(r)
   app.emit{ev = "stopped", name = r.m.name, where = r.m.where, why = why, round = r.round, step = r.i,
            total = r.m.total, trial = r.trial or nil, rounds = r.rounds, sent_keys = r.sent}
@@ -669,7 +630,7 @@ local function fail(err)
   local r = run
   run = nil
   if r and r.t then r.t:cancel() end
-  if r then settle(r) end
+  if r and r.pad then r.sent = pad_sent(r) elseif r then settle(r) end
   release_all(r)
   local msg = hid_msg(err)
   app.emit{ev = "error", name = r and r.m.name or nil, message = msg, step = r and r.i or nil,
@@ -684,7 +645,7 @@ end
 
 local function finish(r)
   run = nil
-  local ms = sys.uptime_ms() - r.t0
+  local ms = sys.uptime_ms() - (r.started or r.t0)
   app.emit{ev = "done", name = r.m.name, where = r.m.where, steps = r.m.total, ms = ms, trial = r.trial or nil,
            rounds = r.rounds, sent_keys = r.sent}
   if r.trial then
@@ -738,6 +699,74 @@ local function pump()
   if not ok then fail(res) elseif res then finish(r) end
 end
 
+-- 手柄宏：整轮已经展开成按时刻排好的记录组（m.pad），这里每 PAD_TICK_MS 把「现在 + PAD_LEAD_MS」之前的组入队。
+-- 记录的 dt 接着上一条的理想时刻算，所以只要每组在它的时刻之前入队，节奏由设备掐、不受这里的定时器影响；
+-- 一轮末尾补了 NOP，下一轮的第一条紧接着它，loop 不漂。进度与 label 按时刻走。
+local function pad_pump()
+  local r = run
+  if not r then return end
+  r.t = nil
+  local c = r.m.pad
+  local now = sys.uptime_ms()
+  local el = now - r.t0
+  -- 发：r.s_round / r.s_t0 / r.next 是「发到哪了」，可以比正在做的这一轮（r.round / r.t0）靠前——
+  -- 这一轮的记录发完、还有下一轮，就接着发下一轮开头的（提前量跨过交界）。设备按记录里的间隔接着排，
+  -- 队列一旦空了再来的记录只能从「现在」排起，轮与轮之间就会停一下、整体越来越晚
+  local parts, i, sr, st0 = {}, r.next, r.s_round, r.s_t0
+  while #parts < 200 do
+    if i > #c.chunks then
+      local more
+      if r.rounds then more = sr < r.rounds else more = r.mode == "loop" end
+      if c["until"] or c.ms == 0 or not more then break end
+      sr, st0, i = sr + 1, st0 + c.ms, 1
+    end
+    if c.times[i] > now - st0 + PAD_LEAD_MS then break end
+    parts[#parts + 1] = c.chunks[i]
+    i = i + 1
+  end
+  if #parts > 0 then
+    local ok, err = pcall(hid.play, table.concat(parts))
+    if ok then
+      r.next, r.s_round, r.s_t0 = i, sr, st0
+    elseif not tostring(err):find("queue_full", 1, true) then   -- 队列满：这批没进去，位置不动，下一次再发
+      fail(err)
+      return
+    end
+  end
+  local all_sent = r.s_round > r.round or r.next > #c.chunks   -- 正在做的这一轮发完了
+  local label = r.label
+  while r.mark <= #c.marks and c.marks[r.mark].t <= el do
+    local mk = c.marks[r.mark]
+    r.i, r.label, label = mk.i, mk.label, mk.label
+    if mk.label then
+      app.emit{ev = "step", name = r.m.name, i = mk.i, total = r.m.total, round = r.round, label = mk.label}
+    end
+    r.mark = r.mark + 1
+  end
+  local prog = c.ms > 0 and math.min(100, el * 100 // c.ms) or 100
+  if c["until"] and all_sent then prog = 100 end
+  local line1, line2 = where_text(r), label or (c["until"] and all_sent and "一直做下去，单击停下" or "")
+  if not r.shown_at or now - r.shown_at >= PAD_SHOW_MS then   -- 画屏很慢（见 PAD_SHOW_MS），不每次都画
+    r.shown_at = now
+    show{m = r.m, badge = r.trial and "试跑" or nil, state = "running", line1 = line1, line2 = line2, progress = prog}
+  end
+  if not c["until"] and all_sent and el >= c.ms then   -- 这一轮做完了
+    local more
+    if r.rounds then more = r.round < r.rounds else more = r.mode == "loop" end
+    if not more then
+      r.sent = r.round * c.acts
+      finish(r)
+      return
+    end
+    r.round, r.t0, r.mark, r.i, r.label = r.round + 1, r.t0 + c.ms, 1, 0, nil
+    if r.s_round < r.round then             -- 不花时间的宏不提前发：这时才轮到下一轮，从现在算起（别让时刻落在过去越积越多）
+      r.t0 = sys.uptime_ms()
+      r.s_round, r.s_t0, r.next = r.round, r.t0, 1
+    end
+  end
+  r.t = timer.after(PAD_TICK_MS, pad_pump)
+end
+
 -- rounds：nil = 按宏的 mode（试跑时 once）；1–20 = 跑这么多轮后停
 local function start(m, trial, by, rounds)
   if run then return end
@@ -768,13 +797,14 @@ local function start(m, trial, by, rounds)
   end
   run = {m = m, trial = trial, mode = (trial and not rounds) and "once" or m.mode, rounds = rounds,
          stack = {{steps = m.doc.steps, i = 0, left = 1}}, i = 0, round = 1, t0 = sys.uptime_ms(), pump = pump,
-         held = {}, sent = 0, pending = 0, pos = {left = {0, 0}, right = {0, 0}}}
+         held = {}, sent = 0, pending = 0}
   run.hid = counted(run)
+  if m.pad then run.pad, run.next, run.mark, run.started, run.s_round, run.s_t0 = true, 1, 1, run.t0, 1, run.t0 end
   app.emit{ev = "started", name = m.name, where = m.where, mode = run.mode, total = m.total,
            trial = trial or nil, by = by, rounds = rounds}
   show{m = m, badge = trial and "试跑" or nil, state = "running", line1 = where_text(run), line2 = "开始",
        progress = 0}
-  run.t = timer.after(0, pump)
+  run.t = timer.after(0, m.pad and pad_pump or pump)
 end
 
 -- ---- 演练（plan）：不发 HID，只报会做什么；不改当前宏、不停正在跑的 ----
@@ -783,9 +813,7 @@ end
 -- 回事件 {ev:"plan", ok:true, name, where?, mode, objects（步骤对象数）, total（展开后一轮步数）,
 -- est_ms（一轮估计用时）, trace:["i [label] 说明 → hid 调用 ; 等 ms", ...], json?, json_bytes?, json_cut?, trace_cut?}
 -- 或 {ev:"plan", ok:false, name?, message}。单条事件 ≤ 4 KB，放不下先去掉 json、再砍 trace。
-local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO", [OP_RELEASE_ALL] = "RELEASE_ALL",
-                 [OP_PAD_DOWN] = "PAD_DOWN", [OP_PAD_UP] = "PAD_UP", [OP_PAD_TRIGGER] = "PAD_TRIGGER",
-                 [OP_PAD_STICK_X] = "PAD_STICK_X", [OP_PAD_STICK] = "PAD_STICK"}
+local OP_NAME = {[OP_WHEEL] = "WHEEL", [OP_ABS_X] = "ABS_X", [OP_MOVETO] = "MOVETO", [OP_RELEASE_ALL] = "RELEASE_ALL"}
 
 -- 假的 hid：把调用记成字符串（连续的 text 合成一条，写调用次数与字符数）
 local function recorder(calls)
@@ -808,11 +836,6 @@ local function recorder(calls)
         for i = 1, #s, 6 do
           local dt, op, x, y, z = string.unpack(REC, s, i)
           if op == OP_WHEEL then parts[#parts + 1] = string.format("WHEEL %d,%d", y, z)
-          elseif op == OP_PAD_TRIGGER then parts[#parts + 1] = string.format("PAD_TRIGGER %d,%d", x, y & 0xFF)
-          elseif op == OP_PAD_STICK_X or op == OP_PAD_STICK then   -- a 摇杆，b 低 8 位、c 高 8 位（有符号）
-            parts[#parts + 1] = string.format("%s %d,%d", OP_NAME[op], x, (y & 0xFF) | (z << 8))
-          elseif op == OP_PAD_DOWN or op == OP_PAD_UP or op == OP_RELEASE_ALL then
-            parts[#parts + 1] = OP_NAME[op] .. (op == OP_RELEASE_ALL and "" or (" " .. x))
           else parts[#parts + 1] = (OP_NAME[op] or op) .. " " .. (x | ((y & 0xFF) << 8)) end
           if dt > 0 then parts[#parts] = parts[#parts] .. " +" .. dt end
         end
@@ -830,8 +853,8 @@ end
 local function trace(m, limit)
   local out = {}
   local calls = {}
-  local r = {m = m, stack = {{steps = m.doc.steps, i = 0, left = 1}}, held = {}, hid = recorder(calls), i = 0,
-             pos = {left = {0, 0}, right = {0, 0}}}
+  if m.pad then return pad.describe(m.pad, limit) end   -- 手柄宏：按时刻列出每条通道做什么
+  local r = {m = m, stack = {{steps = m.doc.steps, i = 0, left = 1}}, held = {}, hid = recorder(calls), i = 0}
   local yield = slicer()
   for i = 1, limit do
     local s = next_leaf(r)
@@ -873,7 +896,8 @@ local function plan_body(d)
   coroutine.yield()
   local limit = math.type(d.trace) == "integer" and math.max(0, math.min(200, d.trace)) or 20
   local ev = {ev = "plan", ok = true, name = name, where = m.where, kind = m.kind,
-              mode = m.mode, objects = m.objs, total = m.total, est_ms = m.est, trace = trace(m, limit)}
+              mode = m.mode, objects = m.objs, total = m.total, est_ms = m.est, trace = trace(m, limit),
+              ["until"] = m.pad and m.pad["until"] or nil}
   coroutine.yield()
   if d.json then
     local js = json.encode(m.doc)

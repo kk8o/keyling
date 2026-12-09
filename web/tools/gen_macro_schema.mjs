@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const API = JSON.parse(readFileSync(join(WEB, 'spec/openapi.json'), 'utf8')).components.schemas;
-const LIM = JSON.parse(readFileSync(join(WEB, 'spec/keys.json'), 'utf8')).limits;
+const KEYS = JSON.parse(readFileSync(join(WEB, 'spec/keys.json'), 'utf8'));
+const LIM = KEYS.limits;
 
 const d = (zh, en, o = {}) => ({ description: zh, 'x-en': { description: en }, ...o });
 const t = (title, titleEn, zh, en, o = {}) => ({ title, description: zh, 'x-en': { title: titleEn, description: en }, ...o });
@@ -17,8 +18,6 @@ const ref = n => ({ $ref: `#/$defs/${n}` });
 /** 从 openapi 抄一个名字表：只留取值相关的键 */
 const table = n => { const { description, 'x-en': en, type, enum: e, 'x-case-insensitive': ci } = API[n]; return { description, 'x-en': en, type, enum: e, 'x-case-insensitive': ci, 'x-from': `openapi.json#/components/schemas/${n}` }; };
 const EXT = { 'x-macro-only': true };
-const PAD = { 'x-macro-kind': 'gamepad' };     // 只在手柄宏（kind gamepad）里；其余步骤（除 wait、repeat）只在键盘宏里
-const PAD_TAP = 60;                             // btn 省略 ms 时按住多久（同 host/stick/hidtl.py PAD_TAP_MS）
 const label = d(`名称：监视页显示它，带名称的步骤另发 step 事件；最多 ${LIM.label} 字节（扩展）`, `Label shown on the monitor screen; labelled steps also emit a step event. At most ${LIM.label} bytes (extension)`,
   { type: 'string', 'x-max-bytes': LIM.label, ...EXT });
 
@@ -56,23 +55,6 @@ const STEP = {
       { wait: { ...d('毫秒数，或 [最小, 最大]（最小 ≤ 最大）', 'Milliseconds, or [min, max] (min ≤ max)'), anyOf: [ref('Ms'), { type: 'array', minItems: 2, maxItems: 2, items: ref('Ms'), ...EXT }] } }),
     branch('repeat', '重复', 'Repeat', `把 steps 重复 n 次（1–${LIM.repeat}），最多嵌套 ${LIM.depth} 层（扩展）`, `Repeat steps n times (1–${LIM.repeat}); nests at most ${LIM.depth} levels (extension)`,
       { repeat: d('次数', 'Count', { type: 'integer', minimum: 1, maximum: LIM.repeat }), steps: ref('Steps') }, { required: ['repeat', 'steps'], ...EXT }),
-    // ---- 手柄宏（kind gamepad，USB 模式 xinput）：不是 HidAction，播放器与主机转成时间线的 pad_* 记录 ----
-    branch('btn', '按一下手柄键', 'Press a gamepad button', `按下、按住 ms 毫秒（省略 ${PAD_TAP}）再松开`, `Press, hold ms milliseconds (${PAD_TAP} when omitted), then release`,
-      { btn: { ...ref('PadButton'), ...d('手柄键', 'Gamepad button') }, ms: { ...ref('PadMs'), ...d('按住多久（毫秒）', 'How long to hold (ms)') } }, PAD),
-    branch('btn_down', '按住手柄键', 'Hold a gamepad button', '按下不松开，之后用 btn_up 松开', 'Press without releasing; release later with btn_up',
-      { btn_down: { ...ref('PadButton'), ...d('手柄键', 'Gamepad button') } }, PAD),
-    branch('btn_up', '松开手柄键', 'Release a gamepad button', '松开按住的手柄键', 'Release a held gamepad button',
-      { btn_up: { ...ref('PadButton'), ...d('手柄键', 'Gamepad button') } }, PAD),
-    branch('trigger', '扳机', 'Trigger', '扳机压到 value（0 松开，1 压到底）', 'Pull the trigger to value (0 released, 1 fully pulled)',
-      { trigger: d('lt 左 / rt 右', 'lt left / rt right', { enum: ['lt', 'rt'], 'x-case-insensitive': true }), value: ref('Unit') },
-      { required: ['trigger', 'value'], ...PAD }),
-    branch('stick', '摇杆', 'Stick', '摇杆推到 (x, y)，向右、向上为正；带 ms 时在这段时间里从当前位置平滑推过去',
-      'Move the stick to (x, y), right and up positive; with ms it glides there from its current position over that time',
-      { stick: d('left 左 / right 右', 'left / right', { enum: ['left', 'right'], 'x-case-insensitive': true }), x: ref('Axis'), y: ref('Axis'),
-        ms: { ...ref('PadMs'), ...d('推过去用时（毫秒），0 或省略 = 一下推到', 'Glide time (ms); 0 or omitted moves at once') } },
-      { required: ['stick', 'x', 'y'], ...PAD }),
-    branch('neutral', '回中', 'Centre', '松开全部手柄键、扳机归零、摇杆回中', 'Release all buttons, zero the triggers and centre the sticks',
-      { neutral: { const: true, ...d('写 true', 'Write true') } }, PAD),
   ],
 };
 
@@ -105,7 +87,13 @@ const S = {
     author: d('谁写的：blocks 积木编辑器 / agent / hand 手写', 'Written by: blocks (block editor), agent or hand', { enum: ['blocks', 'agent', 'hand'] }),
     rev: d('修订号，每次保存加 1', 'Revision, incremented on every save', { type: 'integer', minimum: 0 }),
     note: d(`备注，最多 ${LIM.note} 字节`, `Note, at most ${LIM.note} bytes`, { type: 'string', 'x-max-bytes': LIM.note }),
-    steps: ref('Steps'),
+    fps: d('只用于手柄宏：帧数（"2f"）按每秒几帧换算，省略 60', 'Gamepad macros only: frames per second used to convert frame durations ("2f"); 60 when omitted',
+      { enum: KEYS.pad.fps }),
+    deadzone: d('只用于手柄宏：xinput = 摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；省略 none 原样发',
+      'Gamepad macros only: xinput maps stick values through the XInput dead zone (strength 0.5 is about half in games); none (default) sends them as written',
+      { enum: ['none', 'xinput'] }),
+    steps: d('步骤，按顺序执行，至少 1 个：键盘宏是 Step，手柄宏（kind gamepad）是 PadStep', 'Steps, executed in order, at least 1: Step in keyboard macros, PadStep in gamepad macros (kind gamepad)',
+      { type: 'array', minItems: 1, items: { anyOf: [ref('Step'), ref('PadStep')] } }),
   },
   $defs: {
     Steps: d('步骤，按顺序执行，至少 1 个', 'Steps, executed in order, at least 1', { type: 'array', minItems: 1, items: ref('Step') }),
@@ -122,9 +110,20 @@ const S = {
     Ms: d(`毫秒，0–${LIM.wait}`, `Milliseconds, 0–${LIM.wait}`, { type: 'integer', minimum: 0, maximum: LIM.wait }),
     Label: label,
     PadButton: table('PadButton'),
-    PadMs: d(`毫秒，0–${LIM.pad_ms}`, `Milliseconds, 0–${LIM.pad_ms}`, { type: 'integer', minimum: 0, maximum: LIM.pad_ms }),
-    Unit: d('0–1', '0–1', { type: 'number', minimum: 0, maximum: 1 }),
-    Axis: d('−1–1（向右、向上为正）', '−1–1 (right and up positive)', { type: 'number', minimum: -1, maximum: 1 }),
+    // 手柄宏的步骤 = 手柄动作（docs/pad-actions.md 第 3 节）+ label / repeat。写法的唯一定义在代码与对照样例里：
+    // 主机 host/stick/hidtl.py、设备 apps/macro/pad.lua、网页 web/src/core/pad.js，样例 web/test/pad_vectors.json；这里只说明、不逐项约束
+    PadStep: d('手柄宏的一步（只在 kind 为 gamepad 时）：手柄动作，另可带 label；{"repeat":n,"steps":[…]} 重复。动作一个对象一种写法：'
+      + '{"btn":"a","dur":"4f"} 按一下；{"btn_down":"a"} / {"btn_up":"a"}；{"mash":"a","hz":15,"dur":2000} 连发；'
+      + '{"trigger":"rt","value":0–1,"dur":0}；{"stick":"left","dir":"up_right","r":0.7,"dur":"5f","ease":"smooth"} 推住（或 "x","y"）；'
+      + '{"flick":"left","dir":"down"} 拨一下；{"motion":"left","seq":"236","step":"2f","hit":"x"} 搓招；'
+      + '{"circle":"right","turns":1,"dur":4000,"r":0.6} 转圈；{"wave":"right","period":800,"dur":3200,"x":{…},"y":{…}} 摆动；'
+      + '{"path":"right","pts":[[0,0,0],[300,1,0]]} 轨迹；{"neutral":true}；{"wait":500}；{"together":[[…],[…]]} 同时。'
+      + '时长：数字是毫秒，"2f" 是帧；花时间的动作可带 "async":true（不等做完）；连发、转圈、摆动的 dur 与 wait 可写 "until"',
+      'One step of a gamepad macro (kind gamepad only): a gamepad action, optionally with a label; {"repeat":n,"steps":[…]} repeats. '
+      + 'Actions: btn, btn_down, btn_up, mash, trigger, stick, flick, motion, circle, wave, path, neutral, wait, together. '
+      + 'Durations are milliseconds or frames ("2f"); timed actions may carry "async":true; dur and wait may be "until". '
+      + 'The exact rules live in the code and shared test vectors (host/stick/hidtl.py, apps/macro/pad.lua, web/src/core/pad.js, web/test/pad_vectors.json)',
+      { type: 'object', 'x-macro-kind': 'gamepad' }),
   },
   examples: [
     { name: '保存并关闭', mode: 'once', author: 'blocks', rev: 1, steps: [
@@ -143,9 +142,14 @@ const S = {
       { media: 'volume_down' }, { wait: 1000 }, { down: 'LSHIFT' }, { tap: 'RIGHT' }, { up: 'LSHIFT' },
       { down: 'A', mods: ['ctrl'] }, { up: 'all' }, { text: 'Line 1\nLine 2\tend' }, { media: 'play_pause' }, { wait: 60000 }] },
     { name: '波动拳', kind: 'gamepad', mode: 'once', author: 'blocks', rev: 1, steps: [
-      { stick: 'left', x: 0, y: -1, label: '下' }, { stick: 'left', x: 0.71, y: -0.71, ms: 80 }, { stick: 'left', x: 1, y: 0, ms: 80 },
-      { btn: 'x', ms: 60 }, { wait: 120 }, { trigger: 'rt', value: 1 }, { btn_down: 'a' }, { wait: [200, 400] }, { btn_up: 'a' },
-      { repeat: 2, steps: [{ btn: 'dpad_up' }, { wait: 50 }] }, { neutral: true }] },
+      { motion: 'left', seq: '236', step: '2f', hit: 'x', label: '波动拳' }, { wait: '20f' },
+      { stick: 'left', dir: 'right', dur: '5f' }, { btn: 'a' }, { trigger: 'rt', value: 1 }, { wait: 300 },
+      { repeat: 2, steps: [{ flick: 'left', dir: 'down' }, { wait: '9f' }] }, { neutral: true }] },
+    { name: '绕圈走', kind: 'gamepad', mode: 'once', author: 'agent', rev: 1, fps: 60, deadzone: 'xinput', steps: [
+      { together: [
+        [{ stick: 'left', dir: 'up' }, { wait: 4000 }, { stick: 'left', x: 0, y: 0 }],
+        [{ circle: 'right', turns: 1, dur: 4000, r: 0.6 }],
+        [{ mash: 'a', hz: 2, dur: 4000 }]] }] },
   ],
 };
 

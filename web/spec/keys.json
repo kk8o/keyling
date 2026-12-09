@@ -155,9 +155,16 @@
    "btn",
    "btn_down",
    "btn_up",
+   "mash",
    "trigger",
    "stick",
-   "neutral"
+   "flick",
+   "motion",
+   "circle",
+   "wave",
+   "path",
+   "neutral",
+   "together"
   ],
   "common": [
    "wait",
@@ -176,7 +183,29 @@
   "wait": 600000,
   "move": 2000,
   "wheel": 127,
-  "click_n": 10,
-  "pad_ms": 5000
+  "click_n": 10
+ },
+ "pad": {
+  "fps": [
+   30,
+   60,
+   120
+  ],
+  "dur_ms": 65534,
+  "wait_ms": 600000,
+  "lanes": 4,
+  "seq": 16,
+  "pts": 256,
+  "records": 8000,
+  "dirs": [
+   "right",
+   "up_right",
+   "up",
+   "up_left",
+   "left",
+   "down_left",
+   "down",
+   "down_right"
+  ]
  }
 }

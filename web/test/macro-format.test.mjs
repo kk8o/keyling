@@ -42,8 +42,8 @@ test('结构里每个示例都通过', () => {
 
 test('不带扩展字段的步骤就是合法的 HidAction（openapi.json）', () => {
   let n = 0;
-  for (const ex of D.examples) for (const s of flat(ex.steps)) {
-    if (extFields(s).length || PAD_KINDS.includes(kindOf(s))) continue;   // 手柄步骤不是 HidAction（转成时间线 pad_* 记录）
+  for (const ex of D.examples.filter(e => e.kind !== 'gamepad')) for (const s of flat(ex.steps)) {   // 手柄宏的步骤是手柄动作，不是 HidAction
+    if (extFields(s).length || PAD_KINDS.includes(kindOf(s))) continue;
     assert.deepEqual(validate(SPEC, HID, s), [], JSON.stringify(s));
     n++;
   }

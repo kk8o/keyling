@@ -36,22 +36,21 @@ BUTTONS = tuple(hidtl.BUTTONS)
 MEDIA = tuple(hidtl.MEDIA)
 MODS = tuple(hidtl.MODS)                       # ctrl shift alt gui rctrl rshift ralt rgui
 KEYS87 = tuple(hidtl.KEYS_87_NAMES)            # 规范写法（大写）
-TOP_KEYS = ("name", "kind", "mode", "author", "rev", "note", "steps")
+TOP_KEYS = ("name", "kind", "mode", "author", "rev", "note", "fps", "deadzone", "steps")   # fps、deadzone 只用于手柄宏
 # 宏的种类（12-09）：键盘宏（键盘鼠标，USB 模式 hid）/ 手柄宏（USB 模式 xinput）；不写是键盘宏（以前的宏不用改）
 MACRO_KINDS = ("keyboard", "gamepad")
 USB_OF_KIND = {"keyboard": "hid", "gamepad": "xinput"}
 # 步骤种类，顺序同 macro-format.js 的 KINDS
 KINDS = ("tap", "down", "up", "text", "media", "moveto", "move", "click", "press", "release", "wheel", "hwheel",
-         "wait", "repeat", "btn", "btn_down", "btn_up", "trigger", "stick", "neutral")
-# 只在键盘宏 / 只在手柄宏里的步骤；wait、repeat 两种宏都有
-PAD_KINDS = ("btn", "btn_down", "btn_up", "trigger", "stick", "neutral")
+         "wait", "repeat")
+# 键盘宏的步骤是上面这些；wait、repeat 两种宏都有（手柄宏的 wait 还能写帧 "3f" 与 "until"）
+# 手柄宏的步骤就是手柄动作（docs/pad-actions.md 第 3 节；hidtl.from_pad_actions 的写法）加 label、repeat
+PAD_KINDS = tuple(k for k in hidtl.PAD_ACTION_KEYS if k != "wait")
 COMMON_KINDS = ("wait", "repeat")
 KB_KINDS = tuple(k for k in KINDS if k not in PAD_KINDS and k not in COMMON_KINDS)
 # 步骤里除了类型键与 label 还允许的字段
-EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"},
-         "btn": {"ms"}, "trigger": {"value"}, "stick": {"x", "y", "ms"}}
+EXTRA = {"tap": {"mods"}, "down": {"mods"}, "click": {"n"}, "repeat": {"steps"}}
 PAD_BUTTONS = tuple(hidtl.PAD_BUTTONS)       # a b x y lb rb ls rs start back guide dpad_*（不分大小写）
-PAD_MS_MAX = 5000                            # btn 按住 / stick 推过去的时长上限（毫秒）
 # 不认识的步骤键 → 该写成什么（只用来给出改法，不自动改）
 RENAMED = {"key": "tap + mods", "type": "text", "scroll": "wheel"}
 
@@ -247,10 +246,13 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int], 
     if not isinstance(s, dict):
         errs.append(f"{path}：步骤要是对象")
         return
-    kinds = [k for k in KINDS if k in s]
+    kinds = [k for k in KINDS if k in s and k not in PAD_KINDS]
     if not kinds:
+        pad = [k for k in PAD_KINDS if k in s]
         old = [k for k in RENAMED if k in s]
-        if old:
+        if pad:
+            errs.append(f"{path}：键盘宏里不能有手柄步骤 {pad[0]}（要做手柄宏，顶层写 \"kind\":\"gamepad\"）")
+        elif old:
             errs.append(f"{path}：没有 {old[0]} 这种步骤，{_fix(old[0], s[old[0]])}")
         else:
             errs.append(f"{path}：不认识的步骤（要有 {' / '.join(KINDS)} 之一）")
@@ -260,10 +262,6 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int], 
         return
     k = kinds[0]
     v = s[k]
-    if mkind == "gamepad" and k in KB_KINDS:
-        errs.append(f"{path}：手柄宏里不能有键盘鼠标步骤 {k}（手柄宏只用 {' / '.join(PAD_KINDS + COMMON_KINDS)}）")
-    elif mkind == "keyboard" and k in PAD_KINDS:
-        errs.append(f"{path}：键盘宏里不能有手柄步骤 {k}（要做手柄宏，顶层写 \"kind\":\"gamepad\"）")
     extra = set(s) - {k, "label"} - EXTRA.get(k, set())
     if extra:
         errs.append(f"{path}：多余字段 {', '.join(sorted(extra))}")
@@ -338,27 +336,6 @@ def _step_errors(s, path: str, depth: int, errs: list[str], counter: list[int], 
             return
         for i, x in enumerate(sub):            # 超了层数也往里数（步骤对象总数同网页的算法）
             _step_errors(x, f"{path}.steps[{i}]", depth + 1, errs, counter, mkind)
-    elif k in ("btn", "btn_down", "btn_up"):
-        if not _ci_in(v, PAD_BUTTONS):
-            errs.append(f"{path}：{k} 只认手柄键 {' '.join(PAD_BUTTONS)}")
-        if k == "btn" and "ms" in s and not (_int(s["ms"]) and 0 <= s["ms"] <= PAD_MS_MAX):
-            errs.append(f"{path}.ms：按住多久要是 0–{PAD_MS_MAX} 的整数毫秒")
-    elif k == "trigger":
-        if not _ci_in(v, ("lt", "rt")):
-            errs.append(f"{path}：trigger 只认 lt / rt")
-        if "value" not in s or not _unit(s["value"], 0):
-            errs.append(f"{path}.value：扳机要写 0–1 的数（0 松开，1 压到底）")
-    elif k == "stick":
-        if not _ci_in(v, ("left", "right")):
-            errs.append(f"{path}：stick 只认 left / right")
-        for ax in ("x", "y"):
-            if ax not in s or not _unit(s[ax], -1):
-                errs.append(f"{path}.{ax}：要写 −1–1 的数（向右、向上为正）")
-        if "ms" in s and not (_int(s["ms"]) and 0 <= s["ms"] <= PAD_MS_MAX):
-            errs.append(f"{path}.ms：推过去用时要是 0–{PAD_MS_MAX} 的整数毫秒")
-    elif k == "neutral":
-        if v is not True:
-            errs.append(f"{path}：neutral 写 true")
 
 
 def _fix(old: str, v) -> str:
@@ -392,6 +369,15 @@ def check(doc: Any) -> list[str]:
     if "kind" in doc and doc["kind"] not in MACRO_KINDS:
         errs.append(f"kind：只认 {' / '.join(MACRO_KINDS)}（不写是 keyboard）")
     mkind = doc.get("kind") if doc.get("kind") in MACRO_KINDS else "keyboard"
+    if mkind == "gamepad":
+        if "fps" in doc and doc["fps"] not in hidtl.PAD_FPS:
+            errs.append(f"fps：只认 {' / '.join(map(str, hidtl.PAD_FPS))}（不写是 60）")
+        if "deadzone" in doc and doc["deadzone"] not in ("none", "xinput"):
+            errs.append('deadzone：只认 "none" / "xinput"（不写是 none）')
+    else:
+        for k in ("fps", "deadzone"):
+            if k in doc:
+                errs.append(f"{k}：只用于手柄宏（顶层写 \"kind\":\"gamepad\"）")
     if "mode" in doc and doc["mode"] not in MODES:
         errs.append(f"mode：只认 {' / '.join(MODES)}")
     if "author" in doc and doc["author"] not in AUTHORS:
@@ -405,8 +391,15 @@ def check(doc: Any) -> list[str]:
         errs.append("steps：要是非空数组")
     else:
         counter = [0]
-        for i, s in enumerate(steps):
-            _step_errors(s, f"steps[{i}]", 0, errs, counter, mkind)
+        if mkind == "gamepad":      # 手柄宏的步骤：同一套展开规则来查（设备上的播放器、网页也是它），只报第一处
+            fps = doc.get("fps") if doc.get("fps") in hidtl.PAD_FPS else 60
+            dz = doc.get("deadzone") if doc.get("deadzone") in ("none", "xinput") else "none"
+            why, counter[0] = hidtl.pad_check(steps, fps, dz)
+            if why:
+                errs.append(f"steps：{why}")
+        else:
+            for i, s in enumerate(steps):
+                _step_errors(s, f"steps[{i}]", 0, errs, counter, mkind)
         if counter[0] > STEPS_MAX:
             errs.append(f"steps：展开前共 {counter[0]} 个步骤对象，最多 {STEPS_MAX}")
     size = len(compact(doc))
@@ -419,19 +412,28 @@ validate = check
 
 
 def count_steps(doc: dict) -> int:
-    """展开前的步骤对象总数（含 repeat 本身）。"""
+    """展开前的步骤对象总数（含 repeat 本身；手柄宏的「同时」连同各条轨里的步骤）。"""
     def n(steps) -> int:
-        return sum(1 + (n(s.get("steps") or []) if isinstance(s, dict) and "repeat" in s else 0) for s in steps)
+        total = 0
+        for s in steps:
+            total += 1
+            if isinstance(s, dict) and "repeat" in s:
+                total += n(s.get("steps") or [])
+            elif isinstance(s, dict) and isinstance(s.get("together"), list):
+                total += sum(n(lane) for lane in s["together"] if isinstance(lane, list))
+        return total
     return n(doc.get("steps") or [])
 
 
 def expand_count(doc: dict) -> int:
-    """展开 repeat 后实际执行的步数（repeat 本身不算）；一轮的步数，loop 每轮都是这么多。"""
+    """展开 repeat 后实际执行的步数（repeat、手柄宏的「同时」本身不算）；一轮的步数，loop 每轮都是这么多。"""
     def n(steps) -> int:
         total = 0
         for s in steps:
             if isinstance(s, dict) and "repeat" in s:
                 total += int(s["repeat"]) * n(s.get("steps") or [])
+            elif isinstance(s, dict) and isinstance(s.get("together"), list):   # 「同时」本身不算，算各条轨里的
+                total += sum(n(lane) for lane in s["together"] if isinstance(lane, list))
             else:
                 total += 1
         return total
@@ -467,7 +469,11 @@ def web_tables() -> dict:
         "kinds": {"keyboard": list(KB_KINDS), "gamepad": list(PAD_KINDS), "common": list(COMMON_KINDS)},
         "limits": {"steps": STEPS_MAX, "file": FILE_MAX, "depth": DEPTH_MAX, "repeat": REPEAT_MAX, "label": LABEL_MAX,
                    "name": NAME_MAX, "note": NOTE_MAX, "type": TEXT_MAX, "wait": WAIT_MAX, "move": MOVE_MAX,
-                   "wheel": WHEEL_MAX, "click_n": CLICK_N_MAX, "pad_ms": PAD_MS_MAX},
+                   "wheel": WHEEL_MAX, "click_n": CLICK_N_MAX},
+        # 手柄宏（docs/pad-actions.md）：帧率、片段时长上限、一轮展开后的记录数上限等（来源 hidtl）
+        "pad": {"fps": list(hidtl.PAD_FPS), "dur_ms": hidtl.PAD_DUR_MAX_MS, "wait_ms": hidtl.PAD_WAIT_MAX_MS,
+                "lanes": hidtl.PAD_LANES_MAX, "seq": hidtl.PAD_SEQ_MAX, "pts": hidtl.PAD_PTS_MAX,
+                "records": hidtl.PAD_RECORDS_MAX, "dirs": list(hidtl.PAD_DIRS)},
     }
 
 

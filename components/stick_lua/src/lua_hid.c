@@ -266,6 +266,14 @@ static int h_usb(lua_State *L)
     return 1;
 }
 
+// 清掉本应用排着还没执行的 HID 项，把它正在变化的手柄片段停在当前值；不松开、不上锁、不算急停。返回清掉几项。
+// 宏播放器停下手柄宏时用：记录是提前入队的，不清的话停下之后还会接着做（docs/pad-actions.md 第 8.4 节）
+static int h_clear(lua_State *L)
+{
+    lua_pushinteger(L, lrt_app(L)->perm_hid ? (lua_Integer)hid_clear(HID_SRC_APP) : 0);
+    return 1;
+}
+
 static int h_ready(lua_State *L)
 {
     bool ok = false;
@@ -289,7 +297,7 @@ void lrt_open_hid(lua_State *L)
         {"wheel", h_wheel}, {"media", h_media}, {"ready", h_ready}, {"wait", h_wait},
         {"play", h_play},   {"busy", h_busy},   {"play_file", h_play_file},
         {"play_status", h_play_status},         {"play_stop", h_play_stop},           {"paused", h_paused},
-        {"usb", h_usb},
+        {"usb", h_usb},     {"clear", h_clear},
         {NULL, NULL},
     };
     luaL_newlib(L, fns);

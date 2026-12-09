@@ -562,25 +562,40 @@ def engine_check(c: Client, rounds: int = 100, ramp_s: float = 5.0) -> dict:
         full = (0x1000, 0, 200, 20000, -15000, -9000, 12000)
         batch = (hidtl.pad_stick("left", 20000, -15000) + hidtl.pad_stick("right", -9000, 12000)
                  + [hidtl.pad_trigger("rt", 200), hidtl.pad_down("a")])
-        good, partial = 0, []
+        # 窗口里什么都没变 = 这一批来得晚（Wi-Fi 尖峰，12-09 实测约 1–2%）：接着再读一会儿。晚不是「只变了一部分」，另记 late
+        zero = (0, 0, 0, 0, 0, 0, 0)
+
+        def watch(window: float, recs: list) -> tuple[list, bool]:
+            cap, _t0 = _during(xi, slot, window, lambda: _raw(c, recs))
+            states = [st for _t, st in cap]
+            if any(st != zero for st in states):
+                return states, False
+            return states + [st for _t, st in capture(xi, slot, 0.6)], True
+
+        good, partial, late = 0, [], 0
         for _ in range(rounds):
             _neutral(c, xi, slot)
-            cap, _t0 = _during(xi, slot, 0.12, lambda: _raw(c, batch))
-            states = [st for _t, st in cap]
-            changed = [st for st in states if st != (0, 0, 0, 0, 0, 0, 0)]
+            states, was_late = watch(0.12, batch)
+            late += was_late
+            changed = [st for st in states if st != zero]
             if changed and all(st == full for st in changed):
                 good += 1
             elif len(partial) < 3:
                 partial.append(states[:6])
-        add("same_report", good == rounds, good=good, rounds=rounds, partial=partial)
+        add("same_report", good == rounds, good=good, rounds=rounds, late=late, partial=partial)
         # 2. 不丢边
-        seen = 0
-        for _ in range(20):
+        # 这一下只有一份报告（约 1 毫秒）；来得晚的那一轮要换一次读取才接得上，中间可能正好漏掉——晚的不算、重做（最多多做 10 轮）
+        seen, late, done = 0, 0, 0
+        while done < 20 and done + late < 30:
             _neutral(c, xi, slot)
-            cap, _t0 = _during(xi, slot, 0.1, lambda: _raw(c, [hidtl.pad_down("x"), hidtl.pad_up("x")]))
-            b = [st[0] for _t, st in cap]
+            states, was_late = watch(0.1, [hidtl.pad_down("x"), hidtl.pad_up("x")])
+            if was_late:
+                late += 1
+                continue
+            done += 1
+            b = [st[0] for st in states]
             seen += 0x4000 in b and b[-1] == 0
-        add("edge", seen == 20, seen=seen, rounds=20)
+        add("edge", done == 20 and seen == 20, seen=seen, rounds=done, late=late)
         # 3. 慢速过渡
         _neutral(c, xi, slot)
         ms = int(ramp_s * 1000)

@@ -986,7 +986,7 @@ PAD_LANES_MAX = 4
 PAD_DEPTH_MAX = 4                         # together / repeat 最多嵌套几层
 PAD_SEQ_MAX = 16                          # 搓招最多几格
 PAD_PTS_MAX = 256
-PAD_RECORDS_MAX = 60000                   # 展开后最多几条记录（防 repeat 写爆）
+PAD_RECORDS_MAX = 8000                    # 展开后一轮最多几条记录（设备上的播放器要整轮放进 2 MB 的 Lua 内存）
 PAD_REPEAT_MAX = 1000
 PAD_DIRS = {"right": 0, "up_right": 45, "up": 90, "up_left": 135, "left": 180, "down_left": 225, "down": 270,
             "down_right": 315}
@@ -1116,6 +1116,8 @@ class _Pad:
 def _leaf(pad: _Pad, k: str, v, a: dict) -> tuple:
     """一个动作 → (时长〔拍，None = 一直〕, emit(t) → [(开始时刻, [Rec…]), …])。"""
     smooth = False
+    if isinstance(v, str) and k not in ("btn", "btn_down", "btn_up", "mash"):
+        v = v.lower()                    # 通道名不分大小写（按钮名在 _btn 里转）
     if "ease" in a:
         if a["ease"] not in ("linear", "smooth"):
             raise ValueError('ease 只认 "linear" / "smooth"')
@@ -1479,6 +1481,19 @@ def _pad_build(actions, fps, deadzone, macro) -> tuple[list, int, bool]:
     if len(out) > PAD_RECORDS_MAX:
         raise ValueError(f"展开后太长（超过 {PAD_RECORDS_MAX} 条记录）")
     return out, beats_ms(total), _seq_dur(seq) is _UNTIL
+
+
+def pad_check(steps, fps=60, deadzone="none", macro: bool = True) -> tuple[Optional[str], int]:
+    """宏的手柄步骤对不对：→ (原因或 None, 步骤对象数〔含嵌套的〕)。"""
+    try:
+        f, dz = _pad_opts(fps, deadzone)
+        pad = _Pad(f, dz, macro)
+        seq = _parse_seq(steps, pad, 0, "步骤" if macro else "动作")
+        out: list = []
+        _emit_seq(seq, 0, out)
+        return None, pad.n
+    except ValueError as e:
+        return str(e), 0
 
 
 def pad_action_error(a, fps: int = 60, macro: bool = False) -> Optional[str]:

@@ -142,25 +142,35 @@ Macro-only extensions:
 
 When the device is switched to gamepad mode (XInput), the computer sees a gamepad, and only **gamepad macros** are shown and can run; in keyboard and mouse mode only keyboard macros are. The keyboard and gamepad icons at the right of the web app's top bar show the current mode; click the other one to switch (the device restarts, about 5 seconds).
 
-A gamepad macro has `"kind":"gamepad"` at the top level. You build it with blocks in the same editor as a keyboard macro; the toolbox shows Gamepad blocks instead:
+A gamepad macro has `"kind":"gamepad"` at the top level. You build it with blocks in the same editor as a keyboard macro; the toolbox shows Buttons and Sticks blocks instead:
 
 ```json
-{"name": "Fireball", "kind": "gamepad", "steps": [
-  {"stick": "left", "x": 0, "y": -1},
-  {"stick": "left", "x": 0.71, "y": -0.71, "ms": 80},
-  {"stick": "left", "x": 1, "y": 0, "ms": 80},
-  {"btn": "x"},
-  {"neutral": true}
-]}
+{"name": "Walk in a circle", "kind": "gamepad", "steps": [
+  {"motion": "left", "seq": "236", "step": "2f", "hit": "x"}, {"wait": "20f"},
+  {"together": [
+    [{"stick": "left", "dir": "up"}, {"wait": 4000}, {"stick": "left", "x": 0, "y": 0}],
+    [{"circle": "right", "turns": 1, "dur": 4000, "r": 0.6}],
+    [{"mash": "a", "hz": 2, "dur": 4000}]]},
+  {"neutral": true}]}
 ```
 
 | Step | Meaning |
 |---|---|
-| `{"btn":"a","ms":60}` | Press a button and hold it for `ms` milliseconds (default 60). Names: `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right` |
-| `{"btn_down":"lb"}` / `{"btn_up":"lb"}` | Hold / let go of a button |
-| `{"trigger":"rt","value":1}` | Pull trigger `lt` / `rt` to 0–1 |
-| `{"stick":"left","x":0.7,"y":-0.7,"ms":80}` | Push stick `left` / `right` to (x, y), each −1 to 1, right and up positive; `ms` glides there from the previous position, omitted means at once. In the editor, pick the point on the dial |
-| `{"neutral":true}` | Release all buttons, zero the triggers, center both sticks |
+| `{"btn":"a","dur":"4f"}` | Press a button, hold it for `dur` (`"4f"` when omitted), release. Names: `a` `b` `x` `y` `lb` `rb` `ls` `rs` `start` `back` `guide` `dpad_up` `dpad_down` `dpad_left` `dpad_right` |
+| `{"btn_down":"lb"}` / `{"btn_up":"lb"}` | Hold / release a button |
+| `{"mash":"a","hz":15,"dur":2000}` | Press `hz` times a second for `dur` |
+| `{"trigger":"rt","value":1,"dur":0}` | Pull `lt` / `rt` to `value` (0–1); with a `dur` it moves there over that time |
+| `{"stick":"left","dir":"up_right","r":0.7,"dur":"5f"}` | Push `left` / `right` and hold. Give a direction `dir` with strength `r` (0–1), or `x` and `y` (−1–1, right and up positive); with a `dur` it glides there |
+| `{"flick":"left","dir":"down","dur":"6f"}` | Push, then return to center after `dur` |
+| `{"motion":"left","seq":"236","step":"2f","hit":"x"}` | Push through the directions in `seq` (numpad positions: 6 right, 2 down, 4 left, 8 up, 5 center), each for `step`, press `hit` on the last one, then center |
+| `{"circle":"right","turns":1,"dur":4000,"r":0.6}` | Go around `turns` times starting at `from`; `"cw":false` for counter-clockwise |
+| `{"wave":"right","period":800,"dur":3200,"x":{..},"y":{..}}` | Swing: value = center + amplitude × sine. Sticks take `x` and `y` components `{"c","a","f","phase"}`; triggers take `c` `a` `f` `phase` directly |
+| `{"path":"right","pts":[[0,0,0],[300,1,0]]}` | Follow points `[time ms, x, y]` (triggers: `[time, value]`), moving evenly between them |
+| `{"neutral":true}` | Release all buttons, zero the triggers, center the sticks |
+| `{"wait":500}` / `{"wait":"20f"}` | Wait |
+| `{"together":[[..],[..]]}` | 2–4 lanes that start together; continues when all are done |
+
+A number is milliseconds; a string like `"2f"` is frames (60 per second by default; set top-level `fps` to 30 or 120). A timed step with `"async":true` doesn't block: the steps after it start at once. `dur` of mash, circle and wave, and `wait`, can be `"until"`, which runs until you stop the macro. Top-level `"deadzone":"xinput"` maps stick strength through the XInput dead zone, so 0.5 feels like half in games. The editor has a Preview: step through the sticks, triggers and buttons frame by frame without the device.
 
 Both kinds can use `wait` and `repeat`. A keyboard macro can't contain gamepad steps, and a gamepad macro can't contain keyboard or mouse steps. When a macro stops or fails, the gamepad is reset to neutral.
 

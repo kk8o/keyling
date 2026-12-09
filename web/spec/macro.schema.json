@@ -76,8 +76,44 @@
    "type": "string",
    "x-max-bytes": 1000
   },
+  "fps": {
+   "description": "只用于手柄宏：帧数（\"2f\"）按每秒几帧换算，省略 60",
+   "x-en": {
+    "description": "Gamepad macros only: frames per second used to convert frame durations (\"2f\"); 60 when omitted"
+   },
+   "enum": [
+    30,
+    60,
+    120
+   ]
+  },
+  "deadzone": {
+   "description": "只用于手柄宏：xinput = 摇杆值按 XInput 死区映射（力度 0.5 在游戏里约等于推一半）；省略 none 原样发",
+   "x-en": {
+    "description": "Gamepad macros only: xinput maps stick values through the XInput dead zone (strength 0.5 is about half in games); none (default) sends them as written"
+   },
+   "enum": [
+    "none",
+    "xinput"
+   ]
+  },
   "steps": {
-   "$ref": "#/$defs/Steps"
+   "description": "步骤，按顺序执行，至少 1 个：键盘宏是 Step，手柄宏（kind gamepad）是 PadStep",
+   "x-en": {
+    "description": "Steps, executed in order, at least 1: Step in keyboard macros, PadStep in gamepad macros (kind gamepad)"
+   },
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Step"
+     },
+     {
+      "$ref": "#/$defs/PadStep"
+     }
+    ]
+   }
   }
  },
  "$defs": {
@@ -516,196 +552,6 @@
      },
      "additionalProperties": false,
      "x-macro-only": true
-    },
-    {
-     "title": "按一下手柄键",
-     "description": "按下、按住 ms 毫秒（省略 60）再松开",
-     "x-en": {
-      "title": "Press a gamepad button",
-      "description": "Press, hold ms milliseconds (60 when omitted), then release"
-     },
-     "type": "object",
-     "required": [
-      "btn"
-     ],
-     "properties": {
-      "btn": {
-       "$ref": "#/$defs/PadButton",
-       "description": "手柄键",
-       "x-en": {
-        "description": "Gamepad button"
-       }
-      },
-      "ms": {
-       "$ref": "#/$defs/PadMs",
-       "description": "按住多久（毫秒）",
-       "x-en": {
-        "description": "How long to hold (ms)"
-       }
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
-    },
-    {
-     "title": "按住手柄键",
-     "description": "按下不松开，之后用 btn_up 松开",
-     "x-en": {
-      "title": "Hold a gamepad button",
-      "description": "Press without releasing; release later with btn_up"
-     },
-     "type": "object",
-     "required": [
-      "btn_down"
-     ],
-     "properties": {
-      "btn_down": {
-       "$ref": "#/$defs/PadButton",
-       "description": "手柄键",
-       "x-en": {
-        "description": "Gamepad button"
-       }
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
-    },
-    {
-     "title": "松开手柄键",
-     "description": "松开按住的手柄键",
-     "x-en": {
-      "title": "Release a gamepad button",
-      "description": "Release a held gamepad button"
-     },
-     "type": "object",
-     "required": [
-      "btn_up"
-     ],
-     "properties": {
-      "btn_up": {
-       "$ref": "#/$defs/PadButton",
-       "description": "手柄键",
-       "x-en": {
-        "description": "Gamepad button"
-       }
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
-    },
-    {
-     "title": "扳机",
-     "description": "扳机压到 value（0 松开，1 压到底）",
-     "x-en": {
-      "title": "Trigger",
-      "description": "Pull the trigger to value (0 released, 1 fully pulled)"
-     },
-     "type": "object",
-     "required": [
-      "trigger",
-      "value"
-     ],
-     "properties": {
-      "trigger": {
-       "description": "lt 左 / rt 右",
-       "x-en": {
-        "description": "lt left / rt right"
-       },
-       "enum": [
-        "lt",
-        "rt"
-       ],
-       "x-case-insensitive": true
-      },
-      "value": {
-       "$ref": "#/$defs/Unit"
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
-    },
-    {
-     "title": "摇杆",
-     "description": "摇杆推到 (x, y)，向右、向上为正；带 ms 时在这段时间里从当前位置平滑推过去",
-     "x-en": {
-      "title": "Stick",
-      "description": "Move the stick to (x, y), right and up positive; with ms it glides there from its current position over that time"
-     },
-     "type": "object",
-     "required": [
-      "stick",
-      "x",
-      "y"
-     ],
-     "properties": {
-      "stick": {
-       "description": "left 左 / right 右",
-       "x-en": {
-        "description": "left / right"
-       },
-       "enum": [
-        "left",
-        "right"
-       ],
-       "x-case-insensitive": true
-      },
-      "x": {
-       "$ref": "#/$defs/Axis"
-      },
-      "y": {
-       "$ref": "#/$defs/Axis"
-      },
-      "ms": {
-       "$ref": "#/$defs/PadMs",
-       "description": "推过去用时（毫秒），0 或省略 = 一下推到",
-       "x-en": {
-        "description": "Glide time (ms); 0 or omitted moves at once"
-       }
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
-    },
-    {
-     "title": "回中",
-     "description": "松开全部手柄键、扳机归零、摇杆回中",
-     "x-en": {
-      "title": "Centre",
-      "description": "Release all buttons, zero the triggers and centre the sticks"
-     },
-     "type": "object",
-     "required": [
-      "neutral"
-     ],
-     "properties": {
-      "neutral": {
-       "const": true,
-       "description": "写 true",
-       "x-en": {
-        "description": "Write true"
-       }
-      },
-      "label": {
-       "$ref": "#/$defs/Label"
-      }
-     },
-     "additionalProperties": false,
-     "x-macro-kind": "gamepad"
     }
    ]
   },
@@ -937,32 +783,13 @@
    "x-case-insensitive": true,
    "x-from": "openapi.json#/components/schemas/PadButton"
   },
-  "PadMs": {
-   "description": "毫秒，0–5000",
+  "PadStep": {
+   "description": "手柄宏的一步（只在 kind 为 gamepad 时）：手柄动作，另可带 label；{\"repeat\":n,\"steps\":[…]} 重复。动作一个对象一种写法：{\"btn\":\"a\",\"dur\":\"4f\"} 按一下；{\"btn_down\":\"a\"} / {\"btn_up\":\"a\"}；{\"mash\":\"a\",\"hz\":15,\"dur\":2000} 连发；{\"trigger\":\"rt\",\"value\":0–1,\"dur\":0}；{\"stick\":\"left\",\"dir\":\"up_right\",\"r\":0.7,\"dur\":\"5f\",\"ease\":\"smooth\"} 推住（或 \"x\",\"y\"）；{\"flick\":\"left\",\"dir\":\"down\"} 拨一下；{\"motion\":\"left\",\"seq\":\"236\",\"step\":\"2f\",\"hit\":\"x\"} 搓招；{\"circle\":\"right\",\"turns\":1,\"dur\":4000,\"r\":0.6} 转圈；{\"wave\":\"right\",\"period\":800,\"dur\":3200,\"x\":{…},\"y\":{…}} 摆动；{\"path\":\"right\",\"pts\":[[0,0,0],[300,1,0]]} 轨迹；{\"neutral\":true}；{\"wait\":500}；{\"together\":[[…],[…]]} 同时。时长：数字是毫秒，\"2f\" 是帧；花时间的动作可带 \"async\":true（不等做完）；连发、转圈、摆动的 dur 与 wait 可写 \"until\"",
    "x-en": {
-    "description": "Milliseconds, 0–5000"
+    "description": "One step of a gamepad macro (kind gamepad only): a gamepad action, optionally with a label; {\"repeat\":n,\"steps\":[…]} repeats. Actions: btn, btn_down, btn_up, mash, trigger, stick, flick, motion, circle, wave, path, neutral, wait, together. Durations are milliseconds or frames (\"2f\"); timed actions may carry \"async\":true; dur and wait may be \"until\". The exact rules live in the code and shared test vectors (host/stick/hidtl.py, apps/macro/pad.lua, web/src/core/pad.js, web/test/pad_vectors.json)"
    },
-   "type": "integer",
-   "minimum": 0,
-   "maximum": 5000
-  },
-  "Unit": {
-   "description": "0–1",
-   "x-en": {
-    "description": "0–1"
-   },
-   "type": "number",
-   "minimum": 0,
-   "maximum": 1
-  },
-  "Axis": {
-   "description": "−1–1（向右、向上为正）",
-   "x-en": {
-    "description": "−1–1 (right and up positive)"
-   },
-   "type": "number",
-   "minimum": -1,
-   "maximum": 1
+   "type": "object",
+   "x-macro-kind": "gamepad"
   }
  },
  "examples": [
@@ -1169,59 +996,88 @@
    "rev": 1,
    "steps": [
     {
-     "stick": "left",
-     "x": 0,
-     "y": -1,
-     "label": "下"
+     "motion": "left",
+     "seq": "236",
+     "step": "2f",
+     "hit": "x",
+     "label": "波动拳"
+    },
+    {
+     "wait": "20f"
     },
     {
      "stick": "left",
-     "x": 0.71,
-     "y": -0.71,
-     "ms": 80
+     "dir": "right",
+     "dur": "5f"
     },
     {
-     "stick": "left",
-     "x": 1,
-     "y": 0,
-     "ms": 80
-    },
-    {
-     "btn": "x",
-     "ms": 60
-    },
-    {
-     "wait": 120
+     "btn": "a"
     },
     {
      "trigger": "rt",
      "value": 1
     },
     {
-     "btn_down": "a"
-    },
-    {
-     "wait": [
-      200,
-      400
-     ]
-    },
-    {
-     "btn_up": "a"
+     "wait": 300
     },
     {
      "repeat": 2,
      "steps": [
       {
-       "btn": "dpad_up"
+       "flick": "left",
+       "dir": "down"
       },
       {
-       "wait": 50
+       "wait": "9f"
       }
      ]
     },
     {
      "neutral": true
+    }
+   ]
+  },
+  {
+   "name": "绕圈走",
+   "kind": "gamepad",
+   "mode": "once",
+   "author": "agent",
+   "rev": 1,
+   "fps": 60,
+   "deadzone": "xinput",
+   "steps": [
+    {
+     "together": [
+      [
+       {
+        "stick": "left",
+        "dir": "up"
+       },
+       {
+        "wait": 4000
+       },
+       {
+        "stick": "left",
+        "x": 0,
+        "y": 0
+       }
+      ],
+      [
+       {
+        "circle": "right",
+        "turns": 1,
+        "dur": 4000,
+        "r": 0.6
+       }
+      ],
+      [
+       {
+        "mash": "a",
+        "hz": 2,
+        "dur": 4000
+       }
+      ]
+     ]
     }
    ]
   }

@@ -64,6 +64,10 @@
 | 手柄 / 手柄模式（USB 模式 xinput） | gamepad / gamepad mode。对外写「XInput（与 Xbox 360 手柄兼容）」/ "XInput (Xbox 360 controller compatible)"，不拿 Xbox 当产品名 |
 | 键盘宏 / 手柄宏（宏 JSON 顶层 kind） | keyboard macro / gamepad macro |
 | 按一下手柄 / 按住手柄 / 松开手柄 / 扳机 / 摇杆 / 手柄回中（手柄积木） | Press / Hold / Let go / Trigger / Stick / Reset pad |
+| 连发 / 拨一下 / 搓招 / 转圈 / 摆动 / 轨迹 / 同时（手柄积木，12-09） | Mash / Flick / Motion / Circle / Wave / Path / Together |
+| 轨（「同时」里的一条）/ 不等做完（`async`）/ 一直（`until`）/ 帧 / 力度 / 补偿死区 / 摇杆原样发 | lane / Don't wait / until stopped / frames / strength / Dead-zone mapped / Raw stick values |
+| 预览（积木编辑器，手柄宏）/ 上一帧 / 下一帧 | Preview / Previous frame / Next frame |
+| 手柄按键 / 摇杆（积木箱分类） | Buttons / Sticks |
 | 推到 / 用 … 毫秒（摇杆积木，滑过去） / 死区 / 力度 / 限制在圆内 | to / over … ms / dead zone / push / keep inside circle |
 | 扳机 / 摇杆 / 十字键 | trigger / stick / D-pad |
 | 动作 | action |

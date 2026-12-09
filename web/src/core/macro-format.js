@@ -4,6 +4,7 @@
 import D from '../../spec/macro.schema.json' with { type: 'json' };
 import { validate, asciiLower } from './schema.js';
 import { L } from './i18n.js';
+import * as pad from './pad.js';
 
 export const SCHEMA = D;
 export const LIM = D['x-limits'];
@@ -17,21 +18,20 @@ export const TEXT_MAX = defs.Text.maxLength;
 const KEYSET = new Set(KEYS);
 
 /** 步骤种类，顺序 = 类型键优先级；wait 是数组时种类记作 waitr（随机等待） */
-export const KINDS = ['tap', 'down', 'up', 'text', 'media', 'moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel', 'wait', 'repeat',
-  'btn', 'btn_down', 'btn_up', 'trigger', 'stick', 'neutral'];
-/** 宏的种类（12-09）：键盘宏 / 手柄宏；手柄步骤只在手柄宏、键盘鼠标步骤只在键盘宏，wait、repeat 两边都有 */
+export const KINDS = ['tap', 'down', 'up', 'text', 'media', 'moveto', 'move', 'click', 'press', 'release', 'wheel', 'hwheel', 'wait', 'repeat'];
+/** 宏的种类（12-09）：键盘宏 / 手柄宏。手柄宏的步骤是手柄动作（docs/pad-actions.md，core/pad.js）加 label、repeat；
+ * 键盘鼠标步骤只在键盘宏，wait、repeat 两边都有（手柄宏的 wait 还能写帧与 "until"） */
 export const MACRO_KINDS = ['keyboard', 'gamepad'];
-export const PAD_KINDS = ['btn', 'btn_down', 'btn_up', 'trigger', 'stick', 'neutral'];
+export const PAD_KINDS = pad.KINDS.filter(k => k !== 'wait');
 export const COMMON_KINDS = ['wait', 'repeat'];
 export const PAD_BUTTONS = defs.PadButton.enum;
-export const PAD_MS_MAX = defs.PadMs.maximum;
 /** 宏的种类：顶层 kind，不写或写错按 keyboard */
 export const macroKind = doc => (doc && MACRO_KINDS.includes(doc.kind) ? doc.kind : 'keyboard');
 /** USB 模式（/v1/info 的 hid.usb）下该显示、能运行哪种宏：xinput → gamepad，其余 → keyboard */
 export const kindForUsb = usb => (usb === 'xinput' ? 'gamepad' : 'keyboard');
 export function kindOf(s) {
   if (!s || typeof s !== 'object') return null;
-  const k = KINDS.find(x => x in s);
+  const k = PAD_KINDS.find(x => x in s) || KINDS.find(x => x in s);   // 手柄动作在前：motion 里的字段不会被当成别的
   return k === 'wait' && Array.isArray(s.wait) ? 'waitr' : k || null;
 }
 /** 新积木的默认值 */
@@ -40,8 +40,11 @@ export function make(kind) {
     tap: { tap: 'ENTER' }, down: { down: 'LSHIFT' }, up: { up: 'LSHIFT' }, text: { text: 'hello' }, media: { media: 'volume_up' },
     moveto: { moveto: [50, 50] }, move: { move: [100, 0] }, click: { click: 'left' }, press: { press: 'left' }, release: { release: 'left' },
     wheel: { wheel: -3 }, hwheel: { hwheel: 3 }, wait: { wait: 500 }, waitr: { wait: [300, 800] }, repeat: { repeat: 3, steps: [] },
-    btn: { btn: 'a' }, btn_down: { btn_down: 'a' }, btn_up: { btn_up: 'a' }, trigger: { trigger: 'rt', value: 1 },
-    stick: { stick: 'left', x: 1, y: 0 }, neutral: { neutral: true },
+    btn: { btn: 'a', dur: '4f' }, btn_down: { btn_down: 'a' }, btn_up: { btn_up: 'a' }, mash: { mash: 'a', hz: 15, dur: 1000 },
+    trigger: { trigger: 'rt', value: 1, dur: 0 }, stick: { stick: 'left', dir: 'up', dur: 0 }, flick: { flick: 'left', dir: 'down', dur: '6f' },
+    motion: { motion: 'left', seq: '236', step: '2f', hit: 'x' }, circle: { circle: 'right', turns: 1, dur: 1000 },
+    wave: { wave: 'right', period: 800, dur: 1600, x: { f: 1 }, y: { f: 2 } }, path: { path: 'right', pts: [[0, 0, 0], [300, 1, 0]] },
+    neutral: { neutral: true }, together: { together: [[], []] },
   }[kind];
 }
 
@@ -73,18 +76,16 @@ export function ruleErrors(doc) {
   const out = [];
   const push = (path, zh, en) => out.push({ kind: 'rule', path, zh, en });
   let n = 0;
-  const mk = macroKind(doc);
+  if (macroKind(doc) === 'gamepad') return padErrors(doc);
+  for (const k of ['fps', 'deadzone']) if (doc && k in doc) push([k], `${k} 只用于手柄宏（顶层写 "kind":"gamepad"）`, `${k} is for gamepad macros only (set "kind":"gamepad")`);
   const walk = (steps, path, depth) => {
     if (!Array.isArray(steps)) return;
     steps.forEach((s, i) => {
       n++;
       const p = [...path, i];
       if (!s || typeof s !== 'object') return;
-      const k = KINDS.filter(x => x in s);
-      if (k.length === 1 && !COMMON_KINDS.includes(k[0])) {   // 宏的种类与步骤合不合（两种以上写法另由结构报）
-        if (mk === 'gamepad' && !PAD_KINDS.includes(k[0])) push([...p, k[0]], `手柄宏里不能有键盘鼠标步骤 ${k[0]}`, `A gamepad macro can't have the keyboard/mouse step ${k[0]}`);
-        if (mk === 'keyboard' && PAD_KINDS.includes(k[0])) push([...p, k[0]], `键盘宏里不能有手柄步骤 ${k[0]}（手柄宏顶层写 "kind":"gamepad"）`, `A keyboard macro can't have the gamepad step ${k[0]} (set "kind":"gamepad" for a gamepad macro)`);
-      }
+      const pk = PAD_KINDS.find(x => x in s);   // 键盘宏里写了手柄步骤（结构那边只会说「不认识」）
+      if (pk) push([...p, pk], `键盘宏里不能有手柄步骤 ${pk}（手柄宏顶层写 "kind":"gamepad"）`, `A keyboard macro can't have the gamepad step ${pk} (set "kind":"gamepad" for a gamepad macro)`);
       if (Array.isArray(s.wait) && s.wait.length === 2 && s.wait[0] > s.wait[1]) push([...p, 'wait'], '等待区间要先小后大', 'Wait range must be min ≤ max');
       for (const k of ['wheel', 'hwheel']) if (s[k] === 0) push([...p, k], '滚轮格数不能为 0', 'Wheel steps cannot be 0');
       if (Array.isArray(s.mods) && new Set(s.mods.map(m => asciiLower(String(m)))).size !== s.mods.length) push([...p, 'mods'], '修饰键重复了', 'Duplicate modifier');
@@ -101,8 +102,36 @@ export function ruleErrors(doc) {
   return out;
 }
 
+/** 手柄宏的步骤：照手柄动作的规则展开一遍（core/pad.js，同主机、设备），只报第一处；再查步骤数与文件大小 */
+function padErrors(doc) {
+  const out = [];
+  const push = (path, zh, en) => out.push({ kind: 'rule', path, zh, en });
+  if (Array.isArray(doc.steps) && doc.steps.length) {
+    try {
+      const r = pad.expand(doc.steps, { fps: doc.fps, deadzone: doc.deadzone, macro: true });
+      if (r.count > LIM.steps) push(['steps'], `共 ${r.count} 个步骤对象，最多 ${LIM.steps}`, `${r.count} step objects; the limit is ${LIM.steps}`);
+    } catch (e) {
+      if (!(e instanceof pad.PadError)) throw e;
+      push(e.path[0] === 'fps' || e.path[0] === 'deadzone' ? e.path : ['steps', ...e.path], e.zh, e.en);
+    }
+  }
+  const size = bytes(JSON.stringify(doc));
+  if (size > LIM.file) push([], `文件 ${size} 字节，最多 ${LIM.file}（16 KB）`, `File is ${size} bytes; the limit is ${LIM.file} (16 KB)`);
+  return out;
+}
+
+// 结构检查时按宏的种类换掉 steps 的结构：键盘宏逐步对照 Step；手柄宏的步骤由 padErrors 查，这里只要是非空数组
+const TOP = {
+  keyboard: { ...D, properties: { ...D.properties, steps: { $ref: '#/$defs/Steps' } } },
+  gamepad: { ...D, properties: { ...D.properties, steps: { type: 'array', minItems: 1 } } },
+};
 /** 全部错误：结构（schema.js）+ 规则 */
-export const check = doc => [...validate(D, D, doc), ...ruleErrors(doc)];
+export const schemaOf = doc => TOP[macroKind(doc)];
+export const check = doc => [...validate(D, schemaOf(doc), doc), ...ruleErrors(doc)];
+/** 手柄宏展开后的时长与每一步的起止（预览、估时、同时条用）；写得不对返回 null */
+export function padPlan(doc) {
+  try { return pad.expand(doc.steps || [], { fps: doc.fps, deadzone: doc.deadzone, macro: true }); } catch { return null; }
+}
 
 /** 步骤里用到的扩展字段（不带扩展、数值在接口范围内的步骤就是一个 HidAction） */
 export function extFields(s) {
@@ -128,8 +157,10 @@ export function nameError(name) {
 }
 
 // ---- 统计 ----
-export const countSteps = steps => (steps || []).reduce((n, s) => n + 1 + (s && s.repeat ? countSteps(s.steps) : 0), 0);
-export const expandCount = steps => (steps || []).reduce((n, s) => n + (s && 'repeat' in s ? (s.repeat || 0) * expandCount(s.steps) : 1), 0);
+export const countSteps = steps => (steps || []).reduce((n, s) => n + 1 + (s && s.repeat ? countSteps(s.steps) : 0)
+  + (s && Array.isArray(s.together) ? s.together.reduce((m, lane) => m + countSteps(lane), 0) : 0), 0);
+export const expandCount = steps => (steps || []).reduce((n, s) => n + (s && 'repeat' in s ? (s.repeat || 0) * expandCount(s.steps)
+  : s && Array.isArray(s.together) ? s.together.reduce((m, lane) => m + expandCount(lane), 0) : 1), 0);
 /** 粗估一轮多久（毫秒）：等待取中值、打字按每字 30 ms、手柄按住 / 推过去按 ms、其它每步 20 ms */
 export function estimateMs(steps) {
   let t = 0;
@@ -138,8 +169,6 @@ export function estimateMs(steps) {
     if ('repeat' in s) t += (s.repeat || 0) * estimateMs(s.steps);
     else if ('wait' in s) t += Array.isArray(s.wait) ? ((+s.wait[0] || 0) + (+s.wait[1] || 0)) / 2 : +s.wait || 0;
     else if ('text' in s) t += 30 * String(s.text || '').length;
-    else if ('btn' in s) t += Math.max(8, s.ms ?? 60) + 8;
-    else if ('stick' in s) t += Math.max(8, +s.ms || 0);
     else t += 20 * (s.n || 1);
   }
   return t;

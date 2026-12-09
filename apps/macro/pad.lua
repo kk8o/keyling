@@ -14,7 +14,7 @@ local CURVE_HOLD, CURVE_RAMP, CURVE_OSC = 0, 1, 2
 local SEG_SMOOTH, SEG_DEADZONE = 1, 2
 local DUR_UNTIL, DT_MAX = 0xFFFF, 5000
 local DUR_MAX_MS, WAIT_MAX_MS = 65534, 600000
-local LANES_MAX, DEPTH_MAX, SEQ_MAX, PTS_MAX, RECORDS_MAX, REPEAT_MAX, LABEL_MAX = 4, 4, 16, 256, 60000, 1000, 24
+local LANES_MAX, DEPTH_MAX, SEQ_MAX, PTS_MAX, RECORDS_MAX, REPEAT_MAX, LABEL_MAX = 4, 4, 16, 256, 8000, 1000, 24
 local DEFAULT_TAP, DEFAULT_FLICK, DEFAULT_STEP, MASH_HZ = "4f", "6f", "2f", 15
 local UNTIL = false                       -- 时长：一直做下去（数字 = 拍）
 
@@ -125,6 +125,9 @@ end
 -- 一个动作 → 时长（拍，UNTIL = 一直）、emit(t, out)：往 out 里放 {开始时刻（拍）, 记录}
 local function leaf(P, k, v, a)
   local smooth = false
+  if type(v) == "string" and k ~= "btn" and k ~= "btn_down" and k ~= "btn_up" and k ~= "mash" then
+    v = v:lower()                         -- 通道名不分大小写（按钮名在 btn() 里转）
+  end
   if a.ease ~= nil then
     if a.ease ~= "linear" and a.ease ~= "smooth" then fail('ease 只认 "linear" / "smooth"') end
     smooth = a.ease == "smooth"
@@ -258,9 +261,9 @@ local function leaf(P, k, v, a)
     if fade == nil then fade = {1, 1} end
     if not is_list(fade) or #fade ~= 2 then fail("fade 写 [起, 止]，各 0–1") end
     local f0, f1 = floor(num(fade[1], 0, 1, "fade") * 255 + 0.5), floor(num(fade[2], 0, 1, "fade") * 255 + 0.5)
-    local function comp(o, is_stick)
+    local function comp(o, is_stick, built)   -- built：自己拼的表（扳机的四个字段），不用查是不是对象
       if o == nil then return {0, 0, 0, 0} end
-      if not is_obj(o) then fail('分量只有 "c" 中心、"a" 幅度、"f" 倍频、"phase" 相位') end
+      if not built and not is_obj(o) then fail('分量只有 "c" 中心、"a" 幅度、"f" 倍频、"phase" 相位') end
       for key in pairs(o) do
         if key ~= "c" and key ~= "a" and key ~= "f" and key ~= "phase" then fail('分量只有 "c" 中心、"a" 幅度、"f" 倍频、"phase" 相位') end
       end
@@ -281,7 +284,7 @@ local function leaf(P, k, v, a)
       s = osc_stick(CH[v], period, ms, comp(a.x, true), comp(a.y, true), f0, f1, P.dz)
     else
       if a.x ~= nil or a.y ~= nil then fail('扳机的摆动直接写 "c" "a" "f" "phase"') end
-      local c = comp({c = a.c, a = a.a, f = a.f, phase = a.phase}, false)
+      local c = comp({c = a.c, a = a.a, f = a.f, phase = a.phase}, false, true)
       s = pad_seg(CH[v], CURVE_OSC, {{period, 0}, {ms, 0}, {c[1], c[3]}, {c[2], 255 - f0}, {c[4], 255 - f1}})
     end
     return d, function(t, out) out[#out + 1] = {t, s} end
@@ -523,9 +526,10 @@ function M.compile(steps, opt, yield)
       if tx ~= ty then return tx < ty end
       return x < y
     end)
-    local chunks, times, last, nrec = {}, {}, 0, 0
-    local function put(t, s)
+    local chunks, times, filler, last, nrec, acts = {}, {}, {}, 0, 0, 0
+    local function put(t, s, fill)
       chunks[#chunks + 1], times[#times + 1] = s, t
+      if fill then filler[#chunks] = true else acts = acts + 1 end
       nrec = nrec + #s // 6
     end
     for _, i in ipairs(order) do
@@ -533,7 +537,7 @@ function M.compile(steps, opt, yield)
       local gap = t - last
       while gap > DT_MAX do
         last = last + DT_MAX
-        put(last, rec(DT_MAX, OP_NOP))
+        put(last, rec(DT_MAX, OP_NOP), true)
         gap = gap - DT_MAX
       end
       put(t, with_dt(emits[i][2], gap))
@@ -544,13 +548,13 @@ function M.compile(steps, opt, yield)
     while tail > 0 do
       local n = tail > DT_MAX and DT_MAX or tail
       last = last + n
-      put(last, rec(n, OP_NOP))
+      put(last, rec(n, OP_NOP), true)
       tail = tail - n
     end
     if nrec > RECORDS_MAX then fail("展开后太长（超过 " .. RECORDS_MAX .. " 条记录）") end
     for _, m in ipairs(marks) do m.t = beats_ms(m.t) end
-    return {chunks = chunks, times = times, ms = beats_ms(total), until_ = seq_dur(seq) == UNTIL, count = P.n,
-            marks = marks, records = nrec}
+    return {chunks = chunks, times = times, filler = filler, acts = acts, ms = beats_ms(total),
+            until_ = seq_dur(seq) == UNTIL, count = P.n, marks = marks, records = nrec}
   end)
   if ok then
     res["until"] = res.until_
@@ -562,5 +566,41 @@ function M.compile(steps, opt, yield)
 end
 
 function M.records(c) return table.concat(c.chunks) end
+
+-- 试走用：按时刻列出每条通道做什么（最多 limit 行），如 "67 ms  x  按下"、"0 ms  right  osc 周期 4000 共 4000"
+local CH_NAME = {[16] = "lt", [17] = "rt", [18] = "left", [19] = "right"}
+for name, bit in pairs(BUTTONS) do CH_NAME[bit] = name end
+local CURVE_NAME = {[0] = "hold", "ramp", "osc"}
+local function s16(v) return v > 32767 and v - 65536 or v end
+function M.describe(c, limit)
+  local out, px = {}, {}
+  for i, s in ipairs(c.chunks) do
+    if #out >= limit then break end
+    if not c.filler[i] then
+      local _, op, a, b, cc = string.unpack(REC, s)
+      local t, line = c.times[i] .. " ms  ", nil
+      if op == OP_PAD_DOWN or op == OP_PAD_UP then line = CH_NAME[a] .. "  " .. (op == OP_PAD_DOWN and "按下" or "松开")
+      elseif op == OP_PAD_TRIGGER then line = (a == 1 and "rt" or "lt") .. "  到 " .. (b & 0xFF)
+      elseif op == OP_PAD_STICK_X then
+        local _, _, _, yb, yc = string.unpack(REC, s, 7)
+        line = (a == 1 and "right" or "left") .. "  到 " .. s16((b & 0xFF) | ((cc & 0xFF) << 8)) .. ", " .. s16((yb & 0xFF) | ((yc & 0xFF) << 8))
+      elseif op == OP_RELEASE_ALL then line = "全部  回中"
+      elseif op == OP_PAD_SEG then
+        local p = {}
+        for j = 1, cc & 0xFF do
+          local _, _, da, db = string.unpack(REC, s, 1 + 6 * j)
+          p[j] = (da & 0xFF) | ((db & 0xFF) << 8)
+        end
+        local curve = b & 0x0F
+        line = CH_NAME[a] .. "  " .. CURVE_NAME[curve]
+        if curve == CURVE_OSC then line = line .. " 周期 " .. p[1] .. (p[2] == DUR_UNTIL and " 一直" or " 共 " .. p[2])
+        elseif curve == CURVE_RAMP then line = line .. " 到 " .. (a >= 18 and (s16(p[1]) .. ", " .. s16(p[2])) or p[1]) .. " 用 " .. p[3]
+        else line = line .. " " .. (a >= 18 and (s16(p[1]) .. ", " .. s16(p[2])) or p[1]) end
+      end
+      if line then out[#out + 1] = t .. line end
+    end
+  end
+  return out
+end
 
 return M
