@@ -462,7 +462,7 @@ Agent 让角色一直往前走、视角慢慢转，几秒后改成停下、视�
 - SDK：`session.pad`（`send`、`press`、`hold`、`release`、`stick`、`trigger`、`neutral`、`state`、`stop`）、`session.macros`（`list`、`get`、`check`、`put`、`plan`、`select`、`run`、`stop`、`delete`）、`session.usb()`；键盘鼠标计划在手柄模式下回 `wrong_usb_mode`。SDK 的 MCP 没加手柄工具（用 `stick-mcp` 的 `stick_pad_send`）。
 - 编辑器：「同时」里的轨改成一条一行、从上到下排（并排时三条轨就要横向滚动）。
 - 文档与文案：设备上的 `llms.txt`（中英）、MCP 总说明与宏工具说明、设备网页说明页、官网首页 / 文档 / 接口参考、README（中英）、术语表；自带示例宏加「手柄示例」。
-- 发布包 `out/release/firmware/0.1.3-a6faca40` 已在本机打好（beta、未验证），没发布；见 docs/web-flash.md。
+- 发布包 `out/release/firmware/0.1.3-a6faca40` 在真机上验过全新安装、只更新固件、恢复固件启动与两种 USB 模式后，按 stable、verified 重新打包；见 docs/web-flash.md。
 
 ## 14. 二期
 
